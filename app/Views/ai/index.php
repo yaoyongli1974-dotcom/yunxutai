@@ -53,7 +53,7 @@ $familyId = (int) $family['id'];
             <?php foreach ($workflows as $workflow): ?>
                 <tr>
                     <td><a class="text-link" href="<?= e(url('/families/' . $familyId . '/ai/workflows/' . (int) $workflow['id'])) ?>">#<?= (int) $workflow['id'] ?> <?= e($types[$workflow['workflow_type']][0] ?? $workflow['workflow_type']) ?></a></td>
-                    <td><?= e($workflow['status']) ?></td>
+                    <td><?= e($statusLabels[$workflow['status']] ?? $workflow['status']) ?></td>
                     <td class="muted small"><?= e($workflow['current_step'] ?? '') ?> · 重试 <?= (int) $workflow['retry_count'] ?></td>
                 </tr>
             <?php endforeach; ?>

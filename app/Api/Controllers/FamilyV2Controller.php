@@ -311,6 +311,20 @@ final class FamilyV2Controller extends BaseController
             }
         }
         $status = (string) ($wf['status'] ?? '');
+        // v2.1.4：步骤响应只暴露前端所需字段，execution_id 等内部 fencing 信息不得出网。
+        $publicSteps = array_map(static function (array $step): array {
+            return [
+                'id' => (int) $step['id'],
+                'step_no' => (int) $step['step_no'],
+                'name' => $step['name'] ?? null,
+                'status' => $step['status'] ?? null,
+                'step_attempt' => (int) ($step['step_attempt'] ?? 0),
+                'error_message' => $step['error_message'] ?? null,
+                'started_at' => $step['started_at'] ?? null,
+                'finished_at' => $step['finished_at'] ?? null,
+                'has_output' => !empty($step['output_ref']),
+            ];
+        }, $steps);
         return Api::ok([
             'workflow' => [
                 'id' => (int) $wf['id'],
@@ -324,13 +338,16 @@ final class FamilyV2Controller extends BaseController
                 'progress' => $steps === [] ? 0 : (int) round($done * 100 / count($steps)),
                 'step_total' => count($steps),
                 'step_done' => $done,
-                'can_cancel' => in_array($status, ['queued', 'processing', 'failed'], true),
+                // v2.1.4：与 AiWorkflowService::cancel() 的授权规则保持一致，避免对无权限成员显示可取消。
+                'can_cancel' => in_array($status, ['queued', 'processing', 'failed'], true)
+                    && (in_array(\App\Core\Policy::familyRole((int) $wf['family_id'], (int) ($this->user()['id'] ?? 0)), ['owner', 'admin'], true)
+                        || (int) ($wf['created_by'] ?? 0) === (int) ($this->user()['id'] ?? 0)),
                 'can_retry' => $status === 'failed',
                 'deadline_at' => $wf['deadline_at'] ?? null,
                 'last_updated_at' => $wf['updated_at'] ?? null,
                 'error_message' => $wf['error_message'] ?? null,
             ],
-            'steps' => $steps,
+            'steps' => $publicSteps,
         ]);
     }
 

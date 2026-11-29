@@ -35,8 +35,8 @@ final class AiWorkflowService
     private const STEP_TRANSITIONS = [
         'queued' => ['processing', 'cancelled'],
         'processing' => ['completed', 'awaiting_review', 'failed', 'cancelled', 'queued'],
-        'failed' => ['processing', 'cancelled'],
-        'awaiting_review' => ['approved', 'rejected'],
+        'failed' => ['processing', 'queued', 'cancelled'],
+        'awaiting_review' => ['approved', 'rejected', 'cancelled'],
         'completed' => [],
         'skipped' => [],
         'cancelled' => [],
@@ -275,18 +275,12 @@ final class AiWorkflowService
             [$workflowId]
         );
         foreach ($steps as $step) {
-            $updated = Db::update('ai_workflow_steps', [
-                'status' => 'queued',
-                'step_updated_at' => date('Y-m-d H:i:s'),
-                'step_error_code' => 'lease_reclaim',
-            ], 'id = ? AND status = ?', [(int) $step['id'], 'processing']);
-            if ($updated === 1) {
-                self::recordStepTransition($workflowId, (int) $step['id'], (string) $step['name'], 'processing', 'queued', [
-                    'actor_type' => 'system',
-                    'worker_id' => $workerId,
-                    'error_code' => 'lease_reclaim',
-                ]);
-            }
+            // v2.1.4：即使是崩溃恢复路径也必须经过统一状态机（校验 + CAS + 历史）。
+            self::applyStepTransition($workflowId, (int) $step['id'], 'queued', [
+                'actor_type' => 'system',
+                'worker_id' => $workerId,
+                'error_code' => 'lease_reclaim',
+            ]);
         }
     }
 
@@ -324,7 +318,11 @@ final class AiWorkflowService
                 $data['finished_at'] = null;
                 $data['step_error_code'] = null;
                 $data['step_attempt'] = (int) ($step['step_attempt'] ?? 0) + 1;
-            } elseif ($to !== 'queued') {
+            } elseif ($to === 'queued') {
+                // 回队即作废上一次执行标识，旧 Worker 即使延迟返回也无法覆盖新执行。
+                $data['finished_at'] = null;
+                $data['execution_id'] = null;
+            } else {
                 $data['finished_at'] = $now;
             }
             if (isset($context['execution_id'])) {
@@ -334,7 +332,10 @@ final class AiWorkflowService
                 $data['step_error_code'] = $context['error_code'];
             }
             foreach ((array) ($context['set'] ?? []) as $column => $value) {
-                $data[(string) $column] = $value;
+                // status 只能由状态机自身决定，禁止调用方通过 set 覆盖。
+                if ((string) $column !== 'status') {
+                    $data[(string) $column] = $value;
+                }
             }
             $updated = Db::update(
                 'ai_workflow_steps',
@@ -547,7 +548,12 @@ final class AiWorkflowService
         return ['expired' => $recovered, 'requeued' => $retried];
     }
 
-    /** 执行任务；online handler 走 AI Provider，未配置时用本地草稿模板，绝不编造为事实。 */
+    /**
+     * 执行任务：逐步「领取 → 事务外执行 → 独立事务原子提交 → 推进工作流」。
+     *
+     * v2.1.4：每个步骤的终态在该步骤执行完成后立即持久化，不在工作流末尾统一提交；
+     * 因此任一时刻一个工作流最多只有一个 processing 步骤，崩溃后可准确恢复到最后成功位置。
+     */
     public static function process(int $id, string $workerId = 'inline', ?int $lockVersion = null): array
     {
         if ($lockVersion !== null && !self::owns($id, $workerId, $lockVersion)) {
@@ -561,7 +567,7 @@ final class AiWorkflowService
             throw new RuntimeException('该任务当前不可执行');
         }
         if ($workflow['status'] !== 'processing') {
-            // Phase 2：Web 入口只允许领取当前指定任务，禁止 claim($workerId, 1000) 顺带锁定其他任务。
+            // Web 入口只允许领取当前指定任务，禁止批量锁定其他任务。
             $claim = self::claimOneById($id, $workerId);
             if ($claim === null) {
                 throw new RuntimeException('任务已被其他 Worker 领取或当前不可领取');
@@ -582,131 +588,40 @@ final class AiWorkflowService
         $type = (string) $workflow['workflow_type'];
         $input = json_decode((string) $workflow['input_json'], true) ?: [];
         $familyId = (int) $workflow['family_id'];
+        $currentStepName = null;
         try {
             self::assertRunAuthorized($type, $input, $familyId);
-            $deadlineAt = $workflow['deadline_at'] ?? null;
-            if ($deadlineAt !== null && strtotime((string) $deadlineAt) <= time()) {
-                throw new RuntimeException('workflow_timeout');
-            }
+            self::assertExecutionDeadlines($workflow);
             $stepBudgetEnd = time() + self::stepTimeout();
-            // R-10：步骤状态由真实执行过程驱动；执行在事务外，最终一次性原子写入。
-            $executionId = bin2hex(random_bytes(16));
-            $currentStepName = null;
-            $stepWrites = [];
             $output = null;
-            $steps = Db::fetchAll('SELECT * FROM ai_workflow_steps WHERE workflow_id = ? ORDER BY step_no', [$id]);
             $generatingSteps = ['recognize', 'transcribe', 'extract_candidates', 'compose', 'validate_consent'];
-            foreach ($steps as $step) {
+            foreach (self::steps($id) as $step) {
                 $currentStepName = (string) $step['name'];
-                if (!self::owns($id, $workerId, $lockVersion)) {
-                    throw new RuntimeException('任务持有权在步骤执行前失效');
-                }
-                // 每步执行前重新读取任务状态：取消/全局超时/步骤预算耗尽都必须停止。
-                $live = Db::fetch('SELECT status, deadline_at FROM ai_workflows WHERE id = ? LIMIT 1', [$id]);
-                if ($live === null || (string) $live['status'] === 'cancelled') {
-                    throw new HttpException(409, '任务已取消，不再继续执行');
-                }
-                if (($live['deadline_at'] ?? null) !== null && strtotime((string) $live['deadline_at']) <= time()) {
-                    throw new RuntimeException('workflow_timeout');
-                }
-                if (time() >= $stepBudgetEnd) {
-                    throw new RuntimeException('step_timeout');
-                }
-                $from = (string) $step['status'];
-                if (!isset(self::STEP_TRANSITIONS[$from]) || !in_array('processing', self::STEP_TRANSITIONS[$from], true)) {
-                    throw new RuntimeException('步骤当前状态不允许执行：' . $currentStepName);
-                }
-                $attempt = (int) ($step['step_attempt'] ?? 0) + 1;
-                // Phase A：执行前先把 processing 真实落库（独立事务 + CAS），并写入转换历史。
-                // 崩溃后该步骤会停留在 processing，可由租约回收/领取重置安全回到 queued。
-                if ($from !== 'processing') {
-                    if (!self::applyStepTransition($id, (int) $step['id'], 'processing', [
-                        'actor_type' => 'worker',
-                        'worker_id' => $workerId,
-                        'execution_id' => $executionId,
-                        'attempt' => $attempt,
-                    ])) {
-                        throw new RuntimeException('步骤领取冲突：' . $currentStepName);
+                $stepStatus = (string) $step['status'];
+                // 终态步骤永不重复执行：幂等跳过；但伪造的终态（无执行历史）必须拒绝。
+                if (in_array($stepStatus, ['completed', 'awaiting_review', 'approved', 'rejected', 'cancelled', 'skipped'], true)) {
+                    if (!self::isStepTerminalStateValid($id, (int) $step['id'], $stepStatus, (int) ($step['step_attempt'] ?? 0))) {
+                        throw new RuntimeException('步骤状态不允许执行：伪造的终态 ' . $stepStatus . '（' . $currentStepName . '）');
                     }
+                    continue;
                 }
-                $startedAt = (string) Db::value('SELECT started_at FROM ai_workflow_steps WHERE id = ?', [(int) $step['id']]);
-                // 真正的模型/OCR 调用只发生一次，且发生在需要产出内容的步骤。
+                self::assertStepRunnable($id, $workerId, $lockVersion, $stepBudgetEnd);
+                // 每次执行生成独立 execution_id；提交时只接受同一标识，旧 Worker 无法覆盖。
+                $stepExecutionId = bin2hex(random_bytes(16));
+                self::startStep($id, (int) $step['id'], $workerId, $lockVersion, $stepExecutionId);
+                // 模型/OCR 调用在事务外执行，不持有任何数据库行锁。
                 if ($output === null && in_array($currentStepName, $generatingSteps, true)) {
                     $output = self::run($type, $input);
                 }
                 $target = $currentStepName === 'review_draft' ? 'awaiting_review' : 'completed';
-                $stepWrites[] = [
-                    'id' => (int) $step['id'],
-                    'name' => $currentStepName,
-                    'from' => 'processing',
-                    'to' => $target,
-                    'started_at' => $startedAt,
-                    'finished_at' => date('Y-m-d H:i:s'),
-                    'attempt' => $attempt,
-                    'output_ref' => $target === 'awaiting_review' ? 'pending_review' : 'output_json',
-                    'execution_id' => $executionId,
-                ];
+                self::commitStepResult($id, (int) $step['id'], $target, $workerId, $lockVersion, $stepExecutionId, $output, $type);
             }
             if ($output === null) {
                 $output = self::run($type, $input);
             }
-            Db::transaction(static function () use ($id, $familyId, $workflow, $input, $output, $workerId, $lockVersion, $stepWrites, $executionId): void {
-                if (!self::owns($id, $workerId, $lockVersion)) {
-                    throw new RuntimeException('任务持有权在提交前失效');
-                }
-                foreach ($stepWrites as $write) {
-                    // Phase B：processing -> completed / awaiting_review，与业务结果同一事务提交。
-                    // 转换合法性、CAS、历史全部由 applyStepTransition 保证；0 行更新必须终止提交。
-                    $transitioned = self::applyStepTransition($id, (int) $write['id'], (string) $write['to'], [
-                        'actor_type' => 'worker',
-                        'worker_id' => $workerId,
-                        'execution_id' => $executionId,
-                        'attempt' => $write['attempt'],
-                        'set' => [
-                            'input_ref' => json_encode(['workflow_id' => $id, 'family_id' => $familyId], JSON_UNESCAPED_UNICODE),
-                            'output_ref' => $write['output_ref'],
-                            'error_message' => null,
-                            'step_error_code' => null,
-                            'step_attempt' => $write['attempt'],
-                            'started_at' => $write['started_at'],
-                            'finished_at' => $write['finished_at'],
-                        ],
-                    ]);
-                    if (!$transitioned) {
-                        throw new RuntimeException('步骤状态已被其他执行者更新：' . (string) $write['name']);
-                    }
-                }
-                $finalUpdated = Db::update('ai_workflows', [
-                    'status' => 'completed',
-                    'output_json' => json_encode($output, JSON_UNESCAPED_UNICODE),
-                    'current_step' => null,
-                    'error_message' => null,
-                    'failure_class' => null,
-                    'lease_until' => null,
-                    'locked_by' => null,
-                    'finished_at' => date('Y-m-d H:i:s'),
-                ], "id = ? AND status = 'processing' AND locked_by = ? AND lock_version = ?",
-                    [$id, $workerId, $lockVersion]);
-                if ($finalUpdated !== 1) {
-                    // 0 行绝不能当作成功：取消/重试/其他 Worker 已改变状态，整笔事务回滚。
-                    throw new RuntimeException('工作流完成状态写入冲突，拒绝提交旧结果');
-                }
-                self::recordWorkflowStatusTransition($id, 'processing', 'completed', [
-                    'worker_id' => $workerId,
-                    'execution_id' => $executionId,
-                ]);
-                Db::insert('ai_generation_logs', [
-                    'workflow_id' => $id,
-                    'family_id' => $familyId,
-                    'provider' => (string) $workflow['provider'],
-                    'model' => (string) (AiClientFactory::resolve('text')['model'] ?? ''),
-                    'prompt_version' => self::PROMPT_VERSION,
-                    'input_refs' => json_encode(['input_keys' => array_keys($input)], JSON_UNESCAPED_UNICODE),
-                    'created_by' => (int) $workflow['created_by'],
-                ]);
-            });
+            self::advanceWorkflow($id, $workerId, $lockVersion, $output, $workflow, $input, $familyId, $type);
             Audit::log('ai.workflow.completed', 'ai_workflow', $id, ['family_id' => $familyId, 'type' => $type]);
-            // R-23：仅在工作流首次成功提交后发一条站内完成通知；通知失败不回滚业务结果。
+            // 仅在工作流首次成功提交后发一条站内完成通知；通知失败不回滚业务结果。
             try {
                 $link = '/families/' . $familyId . '/ai?workflow=' . $id;
                 $exists = (int) Db::value(
@@ -731,85 +646,363 @@ final class AiWorkflowService
             }
             return self::find($id) ?? $workflow;
         } catch (Throwable $e) {
-            $retry = (int) $workflow['retry_count'] + 1;
-            $max = min((int) $workflow['max_retries'], self::maxRetries());
-            $message = $e->getMessage();
-            if ($e instanceof HttpException) {
-                $class = 'input_error';
-            } elseif ($message === 'workflow_timeout') {
-                $class = 'workflow_timeout';
-            } elseif ($message === 'step_timeout') {
-                $class = 'step_timeout';
-            } elseif ($e instanceof ProcessingException) {
-                $class = $e->category;
-            } else {
-                $class = 'provider_error';
-            }
-            // 参数/授权、超时、取消、Provider 明确不可重试的错误都不再自动重试
-            if ($class === 'input_error' || in_array($class, ['workflow_timeout', 'step_timeout'], true)
-                || ($e instanceof ProcessingException && $e->retryable === false)) {
-                $retry = $max;
-            }
-            $status = $retry < $max ? 'queued' : 'failed';
-            $delay = min(self::retryBackoff(), 2 ** max(0, $retry - 1));
-            $failedStepName = $currentStepName ?? null;
-            Db::transaction(static function () use ($id, $status, $retry, $class, $delay, $e, $workerId, $lockVersion, $failedStepName): void {
-                // 锁住工作流行再复核所有权，避免 SELECT 与 UPDATE 之间被取消/抢锁。
-                $held = Db::fetch('SELECT status FROM ai_workflows WHERE id = ? FOR UPDATE', [$id]);
-                if ($held === null || (string) $held['status'] !== 'processing'
-                    || !self::owns($id, $workerId, $lockVersion)) {
-                    return; // 租约已失效/被取消：旧 Worker 不得写入任何失败状态
-                }
-                if ($failedStepName !== null) {
-                    $step = Db::fetch(
-                        'SELECT * FROM ai_workflow_steps WHERE workflow_id = ? AND name = ? LIMIT 1',
-                        [$id, $failedStepName]
-                    );
-                    if ($step !== null && in_array((string) $step['status'], ['queued', 'processing', 'failed'], true)) {
-                        $from = (string) $step['status'];
-                        $stepUpdated = Db::update('ai_workflow_steps', [
-                            'status' => 'failed',
-                            'error_message' => mb_substr($e->getMessage(), 0, 200),
-                            'step_error_code' => mb_substr($class, 0, 64),
-                            'step_updated_at' => date('Y-m-d H:i:s'),
-                            'finished_at' => date('Y-m-d H:i:s'),
-                        ], 'id = ? AND status = ?', [(int) $step['id'], $from]);
-                        if ($stepUpdated !== 1) {
-                            throw new RuntimeException('失败步骤状态写入冲突：' . $failedStepName);
-                        }
-                        self::recordStepTransition($id, (int) $step['id'], $failedStepName, $from, 'failed', [
-                            'worker_id' => $workerId,
-                            'error_code' => $class,
-                            'attempt' => (int) ($step['step_attempt'] ?? 0) + 1,
-                        ]);
-                    }
-                }
-                $failureUpdated = Db::update('ai_workflows', [
-                    'status' => $status,
-                    'retry_count' => $retry,
-                    'failure_class' => $class,
-                    'error_message' => mb_substr($e->getMessage(), 0, 200),
-                    'lease_until' => null,
-                    'locked_by' => null,
-                    'run_after' => date('Y-m-d H:i:s', time() + ($status === 'queued' ? $delay : 0)),
-                    'last_error_at' => date('Y-m-d H:i:s'),
-                ], "id = ? AND status = 'processing' AND locked_by = ? AND lock_version = ?",
-                    [$id, $workerId, $lockVersion]);
-                if ($failureUpdated !== 1) {
-                    throw new RuntimeException('工作流失败状态写入冲突，拒绝提交旧状态');
-                }
-                self::recordWorkflowStatusTransition($id, 'processing', $status, [
-                    'worker_id' => $workerId,
-                    'error_code' => $class,
-                    'note' => 'retry=' . $retry,
-                ]);
-            });
-            Audit::log('ai.workflow.failed', 'ai_workflow', $id, [
-                'class' => $class, 'retry' => $retry, 'error_hash' => hash('sha256', $e->getMessage()),
-                'workflow_id' => $id, 'error_code' => $class,
-            ]);
+            self::failStep($id, $workerId, $lockVersion, $e, $currentStepName);
             throw $e;
         }
+    }
+
+    /**
+     * 校验跳过终态步骤的合法性：v2.1.4 真实执行必须留下 processing 历史并递增 step_attempt；
+     * cancelled 允许 attempt=0（未开始即取消），但仍必须有对应的转换历史。
+     */
+    private static function isStepTerminalStateValid(int $workflowId, int $stepId, string $status, int $attempt): bool
+    {
+        $hasHistory = (int) Db::value(
+            'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?',
+            ['ai_workflow_step_transitions']
+        ) > 0;
+        if (!$hasHistory) {
+            return true; // 旧环境兼容
+        }
+        if ($status !== 'cancelled' && $status !== 'skipped' && $attempt <= 0) {
+            return false;
+        }
+        $last = Db::value(
+            'SELECT new_status FROM ai_workflow_step_transitions WHERE workflow_id = ? AND step_id = ? ORDER BY id DESC LIMIT 1',
+            [$workflowId, $stepId]
+        );
+        return $last !== null && (string) $last === $status;
+    }
+
+    /** 工作流入口：全局截止时间早于步骤预算时直接拒绝，避免总超时大于 deadline。 */
+    private static function assertExecutionDeadlines(array $workflow): void
+    {
+        $deadlineAt = $workflow['deadline_at'] ?? null;
+        if ($deadlineAt !== null && strtotime((string) $deadlineAt) <= time()) {
+            throw new RuntimeException('workflow_timeout');
+        }
+    }
+
+    /** 每步执行一次前置检查：所有权、取消、全局超时、步骤预算；均在事务外完成。 */
+    private static function assertStepRunnable(int $id, string $workerId, int $lockVersion, int $stepBudgetEnd): void
+    {
+        if (!self::owns($id, $workerId, $lockVersion)) {
+            throw new RuntimeException('任务持有权在步骤执行前失效');
+        }
+        $live = Db::fetch('SELECT status, deadline_at FROM ai_workflows WHERE id = ? LIMIT 1', [$id]);
+        if ($live === null || (string) $live['status'] === 'cancelled') {
+            throw new HttpException(409, '任务已取消，不再继续执行');
+        }
+        if (($live['deadline_at'] ?? null) !== null && strtotime((string) $live['deadline_at']) <= time()) {
+            throw new RuntimeException('workflow_timeout');
+        }
+        if (time() >= $stepBudgetEnd) {
+            throw new RuntimeException('step_timeout');
+        }
+    }
+
+    /**
+     * 统一单活动步骤约束：查询全部步骤，校验 processing 数量、awaiting_review 冲突、
+     * 步骤顺序与期望执行者；非法状态只记录审计并拒绝提交，绝不自动修正。
+     */
+    public static function assertSingleActiveStep(int $workflowId, ?int $expectedProcessingStepId = null): void
+    {
+        $steps = Db::fetchAll(
+            'SELECT id, name, status, step_no FROM ai_workflow_steps WHERE workflow_id = ? ORDER BY step_no',
+            [$workflowId]
+        );
+        $processing = array_values(array_filter($steps, static fn (array $s): bool => (string) $s['status'] === 'processing'));
+        $awaiting = array_values(array_filter($steps, static fn (array $s): bool => (string) $s['status'] === 'awaiting_review'));
+        $violation = null;
+        if (count($processing) > 1) {
+            $violation = 'multiple_processing_steps';
+        } elseif ($awaiting !== [] && $processing !== []) {
+            // awaiting_review 是人工等待状态，不等同于 Worker 执行；不得与 processing 并存。
+            $violation = 'awaiting_review_with_processing';
+        } elseif ($expectedProcessingStepId !== null
+            && (count($processing) !== 1 || (int) $processing[0]['id'] !== $expectedProcessingStepId)) {
+            $violation = 'unexpected_processing_step';
+        } else {
+            foreach ($processing as $active) {
+                foreach ($steps as $candidate) {
+                    if ((int) $candidate['step_no'] < (int) $active['step_no']
+                        && in_array((string) $candidate['status'], ['queued', 'processing', 'failed'], true)) {
+                        $violation = 'out_of_order_processing';
+                        break 2;
+                    }
+                }
+            }
+        }
+        if ($violation !== null) {
+            Audit::log('ai.workflow.illegal_step_state', 'ai_workflow', $workflowId, [
+                'code' => $violation,
+                'processing_count' => count($processing),
+                'awaiting_review_count' => count($awaiting),
+            ]);
+            throw new RuntimeException('单活动步骤约束被破坏：' . $violation . '（workflow=' . $workflowId . '）');
+        }
+    }
+
+    /**
+     * 阶段一：领取步骤。工作流行锁 + 单活动步骤断言 + 前序步骤检查 + CAS 置 processing。
+     */
+    private static function startStep(int $id, int $stepId, string $workerId, int $lockVersion, string $executionId): void
+    {
+        Db::transaction(static function () use ($id, $stepId, $workerId, $lockVersion, $executionId): void {
+            $wf = Db::fetch(
+                'SELECT status, locked_by, lock_version FROM ai_workflows WHERE id = ? FOR UPDATE',
+                [$id]
+            );
+            if ($wf === null || (string) $wf['status'] !== 'processing'
+                || (string) $wf['locked_by'] !== $workerId || (int) $wf['lock_version'] !== $lockVersion) {
+                throw new RuntimeException('步骤领取前工作流所有权失效');
+            }
+            self::assertSingleActiveStep($id);
+            $step = Db::fetch('SELECT * FROM ai_workflow_steps WHERE id = ? AND workflow_id = ? FOR UPDATE', [$stepId, $id]);
+            if ($step === null) {
+                throw new RuntimeException('步骤不存在');
+            }
+            $status = (string) $step['status'];
+            if ($status === 'processing') {
+                // 同一 execution_id 重入视为幂等，不重复递增 attempt、不重复写历史。
+                if ((string) ($step['execution_id'] ?? '') !== $executionId) {
+                    throw new RuntimeException('步骤已被其他执行占用：' . (string) $step['name']);
+                }
+                return;
+            }
+            if (!in_array($status, ['queued', 'failed'], true)) {
+                throw new RuntimeException('步骤当前状态不允许执行：' . (string) $step['name']);
+            }
+            $earlier = (int) Db::value(
+                'SELECT COUNT(*) FROM ai_workflow_steps WHERE workflow_id = ?
+                 AND step_no < (SELECT step_no FROM ai_workflow_steps WHERE id = ?)
+                 AND status IN (\'queued\',\'processing\',\'failed\')',
+                [$id, $stepId]
+            );
+            if ($earlier > 0) {
+                throw new RuntimeException('前序步骤未完成，禁止提前进入 processing');
+            }
+            $started = self::applyStepTransition($id, $stepId, 'processing', [
+                'actor_type' => 'worker',
+                'worker_id' => $workerId,
+                'execution_id' => $executionId,
+                'set' => ['error_message' => null],
+            ]);
+            if (!$started) {
+                throw new RuntimeException('步骤领取冲突：' . (string) $step['name']);
+            }
+            self::assertSingleActiveStep($id, $stepId);
+        });
+    }
+
+    /**
+     * 阶段二：提交步骤结果。独立事务内复核工作流所有权、步骤状态与 execution_id，
+     * 通过统一状态机写入终态与业务输出；任一步失败整笔回滚。
+     */
+    private static function commitStepResult(
+        int $id,
+        int $stepId,
+        string $target,
+        string $workerId,
+        int $lockVersion,
+        string $executionId,
+        ?array $output,
+        string $type
+    ): void {
+        Db::transaction(static function () use ($id, $stepId, $target, $workerId, $lockVersion, $executionId, $type): void {
+            $wf = Db::fetch('SELECT status, locked_by, lock_version FROM ai_workflows WHERE id = ? FOR UPDATE', [$id]);
+            if ($wf === null || (string) $wf['status'] !== 'processing'
+                || (string) $wf['locked_by'] !== $workerId || (int) $wf['lock_version'] !== $lockVersion) {
+                throw new RuntimeException('任务持有权在提交前失效');
+            }
+            $step = Db::fetch('SELECT * FROM ai_workflow_steps WHERE id = ? AND workflow_id = ? FOR UPDATE', [$stepId, $id]);
+            if ($step === null || (string) $step['status'] !== 'processing'
+                || (string) ($step['execution_id'] ?? '') !== $executionId) {
+                throw new RuntimeException('步骤执行标识不匹配，拒绝旧执行结果写入');
+            }
+            self::assertSingleActiveStep($id, $stepId);
+            $committed = self::applyStepTransition($id, $stepId, $target, [
+                'actor_type' => 'worker',
+                'worker_id' => $workerId,
+                'execution_id' => $executionId,
+                'set' => [
+                    'input_ref' => json_encode(['workflow_id' => $id, 'type' => $type], JSON_UNESCAPED_UNICODE),
+                    'output_ref' => $target === 'awaiting_review' ? 'pending_review' : 'output_json',
+                    'error_message' => null,
+                    'step_error_code' => null,
+                    'started_at' => $step['started_at'],
+                    'finished_at' => date('Y-m-d H:i:s'),
+                ],
+            ]);
+            if (!$committed) {
+                throw new RuntimeException('步骤终态提交冲突：' . (string) $step['name']);
+            }
+        });
+    }
+
+    /**
+     * 阶段三：推进工作流终态。仅当所有步骤终结且无活动步骤时 CAS 更新，
+     * 工作流状态历史与生成日志同事务提交。现有业务约定：审核步骤停留在 awaiting_review，
+     * 工作流终态仍为 completed（枚举无 awaiting_review），前端按步骤状态展示人工审核入口。
+     */
+    private static function advanceWorkflow(
+        int $id,
+        string $workerId,
+        int $lockVersion,
+        array $output,
+        array $workflow,
+        array $input,
+        int $familyId,
+        string $type
+    ): void {
+        Db::transaction(static function () use ($id, $workerId, $lockVersion, $output, $workflow, $input, $familyId): void {
+            $wf = Db::fetch('SELECT status, locked_by, lock_version FROM ai_workflows WHERE id = ? FOR UPDATE', [$id]);
+            if ($wf === null || (string) $wf['status'] !== 'processing'
+                || (string) $wf['locked_by'] !== $workerId || (int) $wf['lock_version'] !== $lockVersion) {
+                throw new RuntimeException('工作流终态推进前所有权失效');
+            }
+            self::assertSingleActiveStep($id);
+            $open = (int) Db::value(
+                "SELECT COUNT(*) FROM ai_workflow_steps WHERE workflow_id = ?
+                 AND status IN ('queued','processing','failed')",
+                [$id]
+            );
+            if ($open > 0) {
+                throw new RuntimeException('仍有未完成步骤，禁止推进工作流终态');
+            }
+            $updated = Db::update('ai_workflows', [
+                'status' => 'completed',
+                'output_json' => json_encode($output, JSON_UNESCAPED_UNICODE),
+                'current_step' => null,
+                'error_message' => null,
+                'failure_class' => null,
+                'lease_until' => null,
+                'locked_by' => null,
+                'finished_at' => date('Y-m-d H:i:s'),
+            ], "id = ? AND status = 'processing' AND locked_by = ? AND lock_version = ?",
+                [$id, $workerId, $lockVersion]);
+            if ($updated !== 1) {
+                throw new RuntimeException('工作流完成状态写入冲突，拒绝提交旧结果');
+            }
+            self::recordWorkflowStatusTransition($id, 'processing', 'completed', [
+                'worker_id' => $workerId,
+            ]);
+            Db::insert('ai_generation_logs', [
+                'workflow_id' => $id,
+                'family_id' => $familyId,
+                'provider' => (string) $workflow['provider'],
+                'model' => (string) (AiClientFactory::resolve('text')['model'] ?? ''),
+                'prompt_version' => self::PROMPT_VERSION,
+                'input_refs' => json_encode(['input_keys' => array_keys($input)], JSON_UNESCAPED_UNICODE),
+                'created_by' => (int) $workflow['created_by'],
+            ]);
+        });
+    }
+
+    /** 异常分类：区分输入/授权、用户取消、工作流/步骤超时、Provider 类别、数据库与内部冲突。 */
+    private static function classifyFailure(Throwable $e, string $message): string
+    {
+        if ($e instanceof HttpException) {
+            return 'input_error';
+        }
+        if ($message === 'workflow_timeout') {
+            return 'workflow_timeout';
+        }
+        if ($message === 'step_timeout') {
+            return 'step_timeout';
+        }
+        if ($e instanceof ProcessingException) {
+            return $e->category;
+        }
+        if ($e instanceof PDOException) {
+            return 'database_error';
+        }
+        if (str_contains($message, '持有权') || str_contains($message, '冲突')
+            || str_contains($message, '执行标识') || str_contains($message, '占用')) {
+            return 'worker_conflict';
+        }
+        return 'provider_error';
+    }
+
+    /** 不可重试类别：不产生重复收费请求，也不把不确定结果伪装成成功。 */
+    private static function isNonRetryable(Throwable $e, string $class): bool
+    {
+        return in_array($class, [
+            'input_error', 'workflow_timeout', 'step_timeout', 'worker_conflict',
+            'auth_error', 'validation_error', 'unsupported_file', 'empty_content',
+        ], true) || ($e instanceof ProcessingException && $e->retryable === false);
+    }
+
+    /**
+     * 阶段四：失败与重试统一入口。所有步骤异常必须经此函数；
+     * 步骤失败、重试回队与工作流失败状态在同一事务内提交，历史齐全。
+     */
+    private static function failStep(int $id, string $workerId, int $lockVersion, Throwable $e, ?string $stepName): void
+    {
+        $message = $e->getMessage();
+        $class = self::classifyFailure($e, $message);
+        $workflow = self::find($id) ?? [];
+        $retry = (int) ($workflow['retry_count'] ?? 0) + 1;
+        $max = min((int) ($workflow['max_retries'] ?? 0), self::maxRetries());
+        if (self::isNonRetryable($e, $class)) {
+            $retry = $max;
+        }
+        $status = $retry < $max ? 'queued' : 'failed';
+        $delay = min(self::retryBackoff(), 2 ** max(0, $retry - 1));
+        Db::transaction(static function () use ($id, $workerId, $lockVersion, $class, $message, $status, $retry, $delay, $stepName): void {
+            $held = Db::fetch('SELECT status FROM ai_workflows WHERE id = ? FOR UPDATE', [$id]);
+            if ($held === null || (string) $held['status'] !== 'processing'
+                || !self::owns($id, $workerId, $lockVersion)) {
+                return; // 租约失效/已取消：旧 Worker 不得写入任何失败状态
+            }
+            $step = $stepName !== null
+                ? Db::fetch(
+                    'SELECT * FROM ai_workflow_steps WHERE workflow_id = ? AND name = ? AND status = \'processing\' LIMIT 1',
+                    [$id, $stepName]
+                )
+                : Db::fetch(
+                    "SELECT * FROM ai_workflow_steps WHERE workflow_id = ? AND status = 'processing' ORDER BY step_no LIMIT 1",
+                    [$id]
+                );
+            if ($step !== null) {
+                $failed = self::applyStepTransition($id, (int) $step['id'], 'failed', [
+                    'worker_id' => $workerId,
+                    'error_code' => $class,
+                    'set' => ['error_message' => mb_substr($message, 0, 200)],
+                ]);
+                if ($failed && $status === 'queued') {
+                    // failed → queued → processing：重试前显式回队，保留完整转换历史。
+                    self::applyStepTransition($id, (int) $step['id'], 'queued', [
+                        'actor_type' => 'system',
+                        'worker_id' => $workerId,
+                        'error_code' => 'retry_scheduled',
+                    ]);
+                }
+            }
+            $updated = Db::update('ai_workflows', [
+                'status' => $status,
+                'retry_count' => $retry,
+                'failure_class' => $class,
+                'error_message' => mb_substr($message, 0, 200),
+                'lease_until' => null,
+                'locked_by' => null,
+                'run_after' => date('Y-m-d H:i:s', time() + ($status === 'queued' ? $delay : 0)),
+                'last_error_at' => date('Y-m-d H:i:s'),
+            ], "id = ? AND status = 'processing' AND locked_by = ? AND lock_version = ?",
+                [$id, $workerId, $lockVersion]);
+            if ($updated !== 1) {
+                throw new RuntimeException('工作流失败状态写入冲突，拒绝提交旧状态');
+            }
+            self::recordWorkflowStatusTransition($id, 'processing', $status, [
+                'worker_id' => $workerId,
+                'error_code' => $class,
+                'note' => 'retry=' . $retry,
+            ]);
+        });
+        Audit::log('ai.workflow.failed', 'ai_workflow', $id, [
+            'class' => $class, 'retry' => $retry, 'error_hash' => hash('sha256', $message),
+            'workflow_id' => $id, 'error_code' => $class,
+        ]);
     }
 
     public static function cancel(?array $user, int $id): void
@@ -871,20 +1064,14 @@ final class AiWorkflowService
                 [$id]
             );
             foreach ($steps as $step) {
-                $stepFrom = (string) $step['status'];
-                $stepUpdated = Db::update(
-                    'ai_workflow_steps',
-                    ['status' => 'cancelled', 'step_updated_at' => date('Y-m-d H:i:s'), 'finished_at' => date('Y-m-d H:i:s')],
-                    'id = ? AND status = ?',
-                    [(int) $step['id'], $stepFrom]
-                );
-                if ($stepUpdated !== 1) {
-                    throw new RuntimeException('取消步骤状态写入冲突：' . (string) $step['name']);
-                }
-                self::recordStepTransition($id, (int) $step['id'], (string) $step['name'], $stepFrom, 'cancelled', [
+                // v2.1.4：取消也走统一状态机，CAS 未命中即视为竞争失败。
+                $stepCancelled = self::applyStepTransition($id, (int) $step['id'], 'cancelled', [
                     'actor_type' => 'user',
                     'actor_id' => (int) ($user['id'] ?? 0),
                 ]);
+                if (!$stepCancelled) {
+                    throw new RuntimeException('取消步骤状态写入冲突：' . (string) $step['name']);
+                }
             }
         });
         Audit::log('ai.workflow.cancelled', 'ai_workflow', $id, ['family_id' => $familyId], (int) ($user['id'] ?? 0));
@@ -962,24 +1149,11 @@ final class AiWorkflowService
             [$workflowId]
         );
         foreach ($steps as $step) {
-            $from = (string) $step['status'];
-            $updated = Db::update(
-                'ai_workflow_steps',
-                [
-                    'status' => 'cancelled',
-                    'step_updated_at' => date('Y-m-d H:i:s'),
-                    'finished_at' => date('Y-m-d H:i:s'),
-                    'step_error_code' => mb_substr($reason, 0, 64),
-                ],
-                'id = ? AND status = ?',
-                [(int) $step['id'], $from]
-            );
-            if ($updated === 1) {
-                self::recordStepTransition($workflowId, (int) $step['id'], (string) $step['name'], $from, 'cancelled', [
-                    'actor_type' => $actorType,
-                    'error_code' => $reason,
-                ]);
-            }
+            // v2.1.4：系统取消（授权撤销 / 工作流超时）同样只经统一状态机写入。
+            self::applyStepTransition($workflowId, (int) $step['id'], 'cancelled', [
+                'actor_type' => $actorType,
+                'error_code' => $reason,
+            ]);
         }
     }
 
@@ -1131,24 +1305,19 @@ final class AiWorkflowService
         if (!in_array($status, ['approved', 'rejected'], true)) {
             throw new HttpException(422, '审核状态只能是 approved 或 rejected');
         }
-        Db::transaction(static function () use ($step, $stepId, $status, $workflow, $user): void {
+        Db::transaction(static function () use ($stepId, $status, $workflow, $user): void {
             $current = Db::fetch('SELECT status FROM ai_workflow_steps WHERE id = ? FOR UPDATE', [$stepId]);
             if ($current === null || (string) $current['status'] !== 'awaiting_review') {
                 throw new HttpException(409, '该步骤当前不处于待审核状态');
             }
-            $updated = Db::update(
-                'ai_workflow_steps',
-                ['status' => $status, 'step_updated_at' => date('Y-m-d H:i:s'), 'finished_at' => date('Y-m-d H:i:s')],
-                'id = ? AND status = ?',
-                [$stepId, 'awaiting_review']
-            );
-            if ($updated !== 1) {
-                throw new HttpException(409, '步骤状态已被其他审核者更新');
-            }
-            self::recordStepTransition((int) $workflow['id'], $stepId, (string) $step['name'], 'awaiting_review', $status, [
+            // v2.1.4：人工审核也经统一状态机；非法转换直接拒绝。
+            $reviewed = self::applyStepTransition((int) $workflow['id'], $stepId, $status, [
                 'actor_type' => 'user',
                 'actor_id' => (int) ($user['id'] ?? 0),
             ]);
+            if (!$reviewed) {
+                throw new HttpException(409, '步骤状态已被其他审核者更新');
+            }
         });
         Audit::log('ai.step.reviewed', 'ai_workflow_step', $stepId, [
             'workflow_id' => (int) $workflow['id'], 'family_id' => $familyId, 'status' => $status,
@@ -1700,15 +1869,39 @@ final class AiWorkflowService
             throw new HttpException(404, '采访会话不存在');
         }
         self::setConsent($user, $sessionId, false);
-        Db::query(
-            "UPDATE ai_workflows SET status = 'cancelled', locked_by = NULL, lease_until = NULL
-             WHERE family_id = ? AND status IN ('queued','processing','failed')
+        $familyId = (int) $session['family_id'];
+        $actorId = $user === null ? 0 : (int) $user['id'];
+        // v2.1.4：撤销授权取消工作流时，步骤也必须经统一状态机进入 cancelled，
+        // 避免留下 processing 步骤与工作流 cancelled 的不一致状态。
+        $targets = Db::fetchAll(
+            "SELECT id FROM ai_workflows WHERE family_id = ? AND status IN ('queued','processing','failed')
                AND JSON_UNQUOTE(JSON_EXTRACT(input_json, '$.session_id')) = ?",
-            [(int) $session['family_id'], (string) $sessionId]
+            [$familyId, (string) $sessionId]
         );
+        Db::transaction(static function () use ($targets, $actorId): void {
+            foreach ($targets as $target) {
+                $workflowId = (int) $target['id'];
+                $steps = Db::fetchAll(
+                    "SELECT id FROM ai_workflow_steps WHERE workflow_id = ?
+                     AND status IN ('queued','processing','failed','awaiting_review')",
+                    [$workflowId]
+                );
+                foreach ($steps as $step) {
+                    self::applyStepTransition($workflowId, (int) $step['id'], 'cancelled', [
+                        'actor_type' => 'user',
+                        'actor_id' => $actorId,
+                        'error_code' => 'consent_revoked',
+                    ]);
+                }
+                Db::update('ai_workflows', [
+                    'status' => 'cancelled', 'locked_by' => null, 'lease_until' => null,
+                    'error_message' => '口述授权已撤销，任务取消',
+                ], "id = ? AND status IN ('queued','processing','failed')", [$workflowId]);
+            }
+        });
         Audit::log('oral_history.consent_revoked', 'oral_history_session', $sessionId, [
-            'family_id' => (int) $session['family_id'],
-        ], $user === null ? 0 : (int) $user['id']);
+            'family_id' => $familyId,
+        ], $actorId);
     }
 
     private static function familyVisible(int $familyId, ?array $user): bool

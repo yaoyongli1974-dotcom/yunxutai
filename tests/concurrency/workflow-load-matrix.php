@@ -1,0 +1,241 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * v2.1.4 并发容量编排器。必须在隔离 jidian_test_* 库、演示（Mock）Provider 下运行。
+ * 用法：DB_DATABASE=jidian_test_v214_load_1 php tests/concurrency/workflow-load-matrix.php --tasks=100 --workers=1 --tag=1w-100
+ */
+
+define('BASE_PATH', dirname(__DIR__, 2));
+require BASE_PATH . '/app/bootstrap.php';
+
+use App\Core\Db;
+use App\Services\AiWorkflowService;
+use App\Services\FamilyService;
+
+if (PHP_SAPI !== 'cli') {
+    fwrite(STDERR, "仅限命令行运行\n");
+    exit(1);
+}
+$dbName = (string) config('db.database');
+if (!preg_match('/^jidian_test(_[a-z0-9_]+)?$/', $dbName)) {
+    fwrite(STDERR, '拒绝在非隔离测试库执行压力测试：' . $dbName . "\n");
+    exit(1);
+}
+if ((string) config('ai.provider') !== 'demo') {
+    fwrite(STDERR, '压力测试只允许 Mock/Demo Provider，当前：' . (string) config('ai.provider') . "\n");
+    exit(1);
+}
+
+$options = getopt('', ['tasks:', 'workers:', 'tag:', 'deadline:']);
+$tasks = max(1, (int) ($options['tasks'] ?? 100));
+$workers = max(1, min(8, (int) ($options['workers'] ?? 1)));
+$tag = preg_replace('/[^a-z0-9_-]/i', '', (string) ($options['tag'] ?? ($workers . 'w-' . $tasks))) ?: 'load';
+$deadline = (int) ($options['deadline'] ?? (time() + 900));
+
+$logDir = BASE_PATH . '/storage/logs/v214/load-' . $tag;
+if (!is_dir($logDir) && !mkdir($logDir, 0775, true) && !is_dir($logDir)) {
+    throw new RuntimeException('无法创建测试日志目录：' . $logDir);
+}
+foreach (glob($logDir . '/*') ?: [] as $oldFile) {
+    if (is_file($oldFile) && !unlink($oldFile)) {
+        throw new RuntimeException('无法清理旧的测试日志：' . $oldFile);
+    }
+}
+
+// ---------- 播种：真实 create() 入口，演示家族 / 演示用户 ----------
+$demoRow = Db::fetch("SELECT id FROM users WHERE email = 'demo@example.com' LIMIT 1");
+if ($demoRow === null) {
+    throw new RuntimeException('隔离测试库缺少演示用户，请先执行 bin/install.php --fresh --demo');
+}
+$user = ['id' => (int) $demoRow['id']];
+$seed = Db::fetch(
+    "SELECT fm.family_id AS family_id FROM family_members fm
+     WHERE fm.user_id = ? AND fm.status = 'active' AND fm.role IN ('owner','admin') LIMIT 1",
+    [$user['id']]
+);
+$familyId = $seed === null
+    ? FamilyService::create($user, 'v214 并发测试家族', 'v214-load-' . $tag)
+    : (int) $seed['family_id'];
+$seedStart = microtime(true);
+for ($i = 0; $i < $tasks; $i++) {
+    AiWorkflowService::create($user, $familyId, 'extract_facts', [
+        'text' => 'v2.1.4 并发容量测试资料 #' . $i . '：1990年3月，父亲从北方迁往南方。',
+    ], 'v214-load-' . $tag . '-' . $i);
+}
+$seedSeconds = microtime(true) - $seedStart;
+
+// ---------- 启动真实独立 Worker 进程 ----------
+$procs = [];
+$workerLogs = [];
+for ($i = 1; $i <= $workers; $i++) {
+    $log = $logDir . '/worker-' . $i . '.jsonl';
+    $workerLogs[$i] = $log;
+    $handle = proc_open(
+        [PHP_BINARY, __DIR__ . '/workflow-load-worker.php', '--id=' . $i, '--log=' . $log, '--deadline=' . $deadline],
+        [1 => ['file', $logDir . '/worker-' . $i . '.stdout', 'a'], 2 => ['file', $logDir . '/worker-' . $i . '.stderr', 'a']],
+        $pipes
+    );
+    if (!is_resource($handle)) {
+        throw new RuntimeException('无法启动 Worker ' . $i);
+    }
+    $procs[$i] = $handle;
+}
+
+$loadPeak = 0.0;
+$rssPeak = 0;
+$dbPeak = 0;
+$multiProcessingPeak = 0;
+while (true) {
+    $running = 0;
+    foreach ($procs as $handle) {
+        $status = proc_get_status($handle);
+        if ($status['running']) {
+            $running++;
+        }
+    }
+    if ($running === 0) {
+        break;
+    }
+    $load = (float) (explode(' ', (string) @file_get_contents('/proc/loadavg'))[0] ?? 0);
+    $loadPeak = max($loadPeak, $load);
+    foreach ($procs as $handle) {
+        $pid = (int) (proc_get_status($handle)['pid'] ?? 0);
+        $stat = $pid > 0 ? (string) @file_get_contents('/proc/' . $pid . '/status') : '';
+        if (preg_match('/VmRSS:\s+(\d+)\s+kB/', $stat, $m)) {
+            $rssPeak = max($rssPeak, (int) $m[1] * 1024);
+        }
+    }
+    try {
+        $statusRow = Db::fetch("SHOW GLOBAL STATUS LIKE 'Threads_connected'");
+        if ($statusRow !== null) {
+            $dbPeak = max($dbPeak, (int) array_values($statusRow)[1]);
+        }
+        $multiProcessingPeak = max($multiProcessingPeak, (int) Db::value(
+            "SELECT COUNT(*) FROM (SELECT workflow_id FROM ai_workflow_steps
+             WHERE status = 'processing' GROUP BY workflow_id HAVING COUNT(*) > 1) x"
+        ));
+    } catch (Throwable $e) {
+        // 采样失败不影响测试结果
+    }
+    usleep(100000);
+}
+$exitCodes = [];
+foreach ($procs as $i => $handle) {
+    $exitCodes[$i] = proc_close($handle);
+}
+
+// ---------- 汇总真实指标 ----------
+$durations = [];
+$errors = [];
+$completedEvents = 0;
+$failedEvents = 0;
+foreach ($workerLogs as $log) {
+    foreach (file($log, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
+        $row = json_decode($line, true);
+        if (!is_array($row)) {
+            continue;
+        }
+        if (($row['event'] ?? '') === 'completed') {
+            $completedEvents++;
+            $durations[] = (int) ($row['duration_ms'] ?? 0);
+        } elseif (($row['event'] ?? '') === 'failed') {
+            $failedEvents++;
+            $errors[] = mb_substr((string) ($row['error'] ?? ''), 0, 120);
+        }
+    }
+}
+sort($durations);
+$percentile = static function (array $values, float $p): int {
+    if ($values === []) {
+        return 0;
+    }
+    $index = (int) ceil($p / 100 * count($values)) - 1;
+    return (int) $values[max(0, min(count($values) - 1, $index))];
+};
+$sumMs = array_sum($durations);
+
+$multiProcessing = Db::fetchAll(
+    "SELECT workflow_id, COUNT(*) AS cnt FROM ai_workflow_steps
+     WHERE status = 'processing' GROUP BY workflow_id HAVING cnt > 1"
+);
+$openOnCompleted = (int) Db::value(
+    "SELECT COUNT(*) FROM ai_workflow_steps s JOIN ai_workflows w ON w.id = s.workflow_id
+     WHERE w.status = 'completed' AND s.status IN ('queued','processing')"
+);
+$duplicateExecutions = Db::fetchAll(
+    "SELECT execution_id, COUNT(DISTINCT workflow_id, step_id) AS cnt
+     FROM ai_workflow_step_transitions WHERE execution_id IS NOT NULL
+     GROUP BY execution_id HAVING cnt > 1"
+);
+$orphanTerminal = (int) Db::value(
+    "SELECT COUNT(*) FROM ai_workflow_steps s WHERE s.status IN ('completed','awaiting_review','failed','cancelled')
+     AND NOT EXISTS (SELECT 1 FROM ai_workflow_step_transitions t WHERE t.step_id = s.id)"
+);
+$multipleWorkersPerWorkflow = (int) Db::value(
+    "SELECT COUNT(*) FROM (SELECT workflow_id FROM ai_workflow_step_transitions
+     WHERE new_status = 'processing' AND worker_id IS NOT NULL
+     GROUP BY workflow_id HAVING COUNT(DISTINCT worker_id) > 1) x"
+);
+$counts = Db::fetch(
+    "SELECT SUM(status = 'completed') AS completed, SUM(status = 'failed') AS failed,
+            SUM(status = 'processing') AS processing, SUM(status = 'queued') AS queued
+     FROM ai_workflows WHERE id BETWEEN 1 AND 18446744073709551615"
+) ?? [];
+
+$result = [
+    'tag' => $tag,
+    'started_at' => date('c', $deadline - 900),
+    'finished_at' => date('c'),
+    'database' => $dbName,
+    'db_version' => (string) Db::value('SELECT VERSION()'),
+    'php_version' => PHP_VERSION,
+    'provider' => (string) config('ai.provider'),
+    'tasks' => $tasks,
+    'workers' => $workers,
+    'seed_seconds' => round($seedSeconds, 3),
+    'workflow_counts' => [
+        'completed' => (int) ($counts['completed'] ?? 0),
+        'failed' => (int) ($counts['failed'] ?? 0),
+        'processing' => (int) ($counts['processing'] ?? 0),
+        'queued' => (int) ($counts['queued'] ?? 0),
+    ],
+    'task_events' => ['completed' => $completedEvents, 'failed' => $failedEvents],
+    'retry_count_total' => (int) Db::value('SELECT COALESCE(SUM(retry_count),0) FROM ai_workflows'),
+    'duration_ms' => [
+        'total' => $sumMs,
+        'average' => $durations === [] ? 0 : (int) round($sumMs / count($durations)),
+        'p50' => $percentile($durations, 50),
+        'p95' => $percentile($durations, 95),
+        'p99' => $percentile($durations, 99),
+        'max' => $durations === [] ? 0 : max($durations),
+    ],
+    'throughput_tasks_per_second' => $sumMs > 0 ? round($completedEvents * 1000 / $sumMs, 2) : 0,
+    'resources' => [
+        'load_peak' => round($loadPeak, 2),
+        'worker_rss_peak_bytes' => $rssPeak,
+        'db_connections_peak' => $dbPeak,
+    ],
+    'invariants' => [
+        'multiple_processing_steps' => count($multiProcessing),
+        'multiple_processing_steps_peak_sampled' => $multiProcessingPeak,
+        'workflows_claimed_by_multiple_workers' => $multipleWorkersPerWorkflow,
+        'open_steps_on_completed_workflows' => $openOnCompleted,
+        'duplicate_execution_submissions' => count($duplicateExecutions),
+        'terminal_steps_without_history' => $orphanTerminal,
+        'illegal_state_audit_rows' => (int) Db::value(
+            "SELECT COUNT(*) FROM audit_logs WHERE action = 'ai.workflow.illegal_step_state'"
+        ),
+        'worker_exit_codes' => $exitCodes,
+    ],
+    'errors_sample' => array_slice(array_unique($errors), 0, 10),
+    'worker_log_dir' => $logDir,
+];
+$json = json_encode($result, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+file_put_contents(BASE_PATH . '/storage/logs/v214/load-' . $tag . '.json', $json . "\n");
+echo $json . "\n";
+
+$bad = $multiProcessing !== [] || $multiProcessingPeak > 0 || $multipleWorkersPerWorkflow > 0
+    || $openOnCompleted > 0 || $duplicateExecutions !== []
+    || $orphanTerminal > 0 || in_array(1, $exitCodes, true);
+exit($bad ? 1 : 0);

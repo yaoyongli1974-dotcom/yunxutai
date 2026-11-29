@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # 1000 任务 / 8 Worker 压测需要更长窗口与独占资源，仅手动触发；不改变 PR/main 既有门禁。
+  workflow_dispatch:
 
 jobs:
   tests:
@@ -109,5 +111,77 @@ jobs:
 
       - name: Secret scan (no credentials in tracked source)
         run: |
-          ! git grep -nEi '(ghp_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16}|sk-[A-Za-z0-9]{20,})' -- ':!.env.example'
+          ! git grep -nEi '(ghp_[A-Za-z0-9]{20,}|AKIA[A-Za-z0-9]{16}|sk-[A-Za-z0-9]{20,})' -- ':!.env.example'
           ! git grep -nE 'APP_KEY=.*[A-Za-z0-9]{32,}' -- .env.example
+
+  load-matrix:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - php: '8.4'
+            database: mysql:8.4
+          - php: '8.5'
+            database: mariadb:11
+    services:
+      mysql:
+        image: ${{ matrix.database }}
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+          MYSQL_DATABASE: jidian_test
+        ports: ['3306:3306']
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_USERNAME: root
+      DB_PASSWORD: ""
+      DB_DATABASE: jidian_test
+      APP_ENV: testing
+      APP_DEBUG: "true"
+      APP_KEY: ci-only-key-0123456789abcdef0123456789abcdef
+      AI_ENABLED: "true"
+      AI_PROVIDER: demo
+      WX_APPID: ci-test-appid
+      WX_SECRET: ci-test-secret
+    steps:
+      - uses: actions/checkout@v6
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: pdo_mysql, mbstring, gd, curl, zip, pcntl
+          coverage: none
+          tools: composer:v2
+      - name: Wait for database
+        run: |
+          php -r '
+          for ($i = 0; $i < 90; $i++) {
+            try {
+              new PDO("mysql:host=127.0.0.1;port=3306;dbname=jidian_test;charset=utf8mb4", "root", "", [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+              exit(0);
+            } catch (Throwable $e) { sleep(1); }
+          }
+          exit(1);
+          '
+      - name: 1 worker / 100 tasks (isolated DB + Mock provider)
+        run: |
+          DB_DATABASE=jidian_test_v214_load_1 php bin/install.php --fresh --demo >/dev/null
+          DB_DATABASE=jidian_test_v214_load_1 php tests/concurrency/workflow-load-matrix.php --tasks=100 --workers=1 --tag=1w-100
+      - name: 2 workers / 200 tasks
+        run: |
+          DB_DATABASE=jidian_test_v214_load_2 php bin/install.php --fresh --demo >/dev/null
+          DB_DATABASE=jidian_test_v214_load_2 php tests/concurrency/workflow-load-matrix.php --tasks=200 --workers=2 --tag=2w-200
+      - name: 4 workers / 500 tasks
+        run: |
+          DB_DATABASE=jidian_test_v214_load_4 php bin/install.php --fresh --demo >/dev/null
+          DB_DATABASE=jidian_test_v214_load_4 php tests/concurrency/workflow-load-matrix.php --tasks=500 --workers=4 --tag=4w-500
+      - name: 8 workers / 1000 tasks
+        run: |
+          DB_DATABASE=jidian_test_v214_load_8 php bin/install.php --fresh --demo >/dev/null
+          DB_DATABASE=jidian_test_v214_load_8 php tests/concurrency/workflow-load-matrix.php --tasks=1000 --workers=8 --tag=8w-1000
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: load-matrix-${{ matrix.php }}-${{ strategy.job-index }}
+          path: storage/logs/v214/load-*.json

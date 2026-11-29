@@ -172,6 +172,10 @@ final class ProcessingClient
         if ($ch === false) {
             throw new ProcessingException('network_error', '无法初始化 Provider 请求', true);
         }
+        // v2.1.4：与文本链路共用统一超时配置；LOW_SPEED 用于近似"读取阶段无数据"超时。
+        $connectTimeout = max(1, min(60, (int) config('ai.provider_connect_timeout_seconds', 10)));
+        $totalTimeout = max(5, min(600, (int) config('ai.provider_total_timeout_seconds', (int) config('ai.timeout', 120))));
+        $readTimeout = max(1, min(600, (int) config('ai.provider_read_timeout_seconds', 60)));
         $headers = [
             'Content-Type: application/json',
             'Authorization: Bearer ' . (string) config('ai.' . $kind . '.api_key'),
@@ -180,8 +184,10 @@ final class ProcessingClient
             CURLOPT_POST => true,
             CURLOPT_POSTFIELDS => $payload,
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT => max(5, min(120, (int) config('ai.timeout', 120))),
-            CURLOPT_CONNECTTIMEOUT => 10,
+            CURLOPT_TIMEOUT => $totalTimeout,
+            CURLOPT_CONNECTTIMEOUT => $connectTimeout,
+            CURLOPT_LOW_SPEED_LIMIT => 1,
+            CURLOPT_LOW_SPEED_TIME => $readTimeout,
             CURLOPT_HTTPHEADER => $headers,
             CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_MAXREDIRS => 0,
@@ -208,8 +214,13 @@ final class ProcessingClient
         curl_close($ch);
 
         if ($raw === false || $errno !== 0) {
-            $category = self::networkCategory($error);
-            throw new ProcessingException($category, 'Provider 请求失败：' . mb_substr($error, 0, 120), in_array($category, ['network_error', 'dns_error', 'tls_error'], true));
+            // libcurl 28 = 操作超时：区分连接阶段与读取阶段；错误原文不含凭证，仅截断记录。
+            if ($errno === 28) {
+                $category = str_contains(strtolower($error), 'connect') ? 'connect_timeout' : 'read_timeout';
+            } else {
+                $category = self::networkCategory($error);
+            }
+            throw new ProcessingException($category, 'Provider 请求失败：' . mb_substr($error, 0, 120), in_array($category, ['network_error', 'dns_error', 'tls_error', 'connect_timeout', 'read_timeout'], true));
         }
         if (in_array($status, [401, 403, 422], true)) {
             throw new ProcessingException('auth_error', 'Provider 拒绝请求（' . $status . '）');

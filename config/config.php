@@ -35,11 +35,18 @@ $aiInt = static function (string $name, int $default, int $min, int $max): int {
     return max($min, min($max, (int) $value));
 };
 $providerTimeout = $aiInt('AI_PROVIDER_TIMEOUT_SECONDS', (int) (getenv('AI_TIMEOUT') ?: 120), 5, 600);
+// v2.1.4：连接 / 读取 / 总超时分离；总超时不得超过单步骤预算，避免 Provider 等待越过工作流 deadline。
+$stepTimeoutSeconds = $aiInt('AI_WORKFLOW_STEP_TIMEOUT_SECONDS', 300, 5, 3600);
+$providerConnectTimeout = $aiInt('AI_PROVIDER_CONNECT_TIMEOUT_SECONDS', 10, 1, 60);
+$providerReadTimeout = $aiInt('AI_PROVIDER_READ_TIMEOUT_SECONDS', 60, 1, 600);
+$providerTotalTimeout = min($aiInt('AI_PROVIDER_TOTAL_TIMEOUT_SECONDS', $providerTimeout, 5, 600), $stepTimeoutSeconds);
+$providerMaxRetries = $aiInt('AI_PROVIDER_MAX_RETRIES', 2, 0, 5);
+$providerRetryBaseDelay = $aiInt('AI_PROVIDER_RETRY_BASE_DELAY_SECONDS', 2, 0, 30);
 
 return [
     'app' => [
         'name'        => getenv('APP_NAME') ?: '云叙台',
-        'version'     => getenv('APP_VERSION') ?: 'v2.1.3',
+        'version'     => getenv('APP_VERSION') ?: 'v2.1.4',
         'tagline'     => '记取来时路，安放未尽言',
         'url'         => rtrim((string) (getenv('APP_URL') ?: ''), '/'),
         'env'         => $appEnv,
@@ -114,8 +121,14 @@ return [
         'video_model' => (string) (getenv('AI_VIDEO_MODEL') ?: ''),
         'timeout' => $providerTimeout,
         'provider_timeout_seconds' => $providerTimeout,
+        // v2.1.4 统一 Provider 超时：connect / read / total 同时作用于文本与 OCR/转写链路。
+        'provider_connect_timeout_seconds' => $providerConnectTimeout,
+        'provider_read_timeout_seconds' => $providerReadTimeout,
+        'provider_total_timeout_seconds' => $providerTotalTimeout,
+        'provider_max_retries' => $providerMaxRetries,
+        'provider_retry_base_delay_seconds' => $providerRetryBaseDelay,
         'workflow_timeout_seconds' => $aiInt('AI_WORKFLOW_TIMEOUT_SECONDS', 1800, 60, 86400),
-        'step_timeout_seconds' => $aiInt('AI_WORKFLOW_STEP_TIMEOUT_SECONDS', 300, 5, 3600),
+        'step_timeout_seconds' => $stepTimeoutSeconds,
         'worker_lease_seconds' => $aiInt('AI_WORKER_LEASE_SECONDS', 900, 60, 7200),
         'max_retries' => $aiInt('AI_WORKFLOW_MAX_RETRIES', 3, 0, 10),
         'retry_backoff_seconds' => $aiInt('AI_WORKFLOW_RETRY_BACKOFF_SECONDS', 60, 1, 3600),
@@ -145,6 +158,9 @@ return [
             'failure_rate' => (float) ($envNum('ALERT_FAILURE_RATE', 0.10)),
             'failure_rate_minutes' => (int) ($envNum('ALERT_FAILURE_RATE_MINUTES', 10)),
             'provider_consecutive_failures' => (int) ($envNum('ALERT_PROVIDER_CONSECUTIVE_FAILURES', 5)),
+            'provider_timeout_rate' => (float) ($envNum('ALERT_PROVIDER_TIMEOUT_RATE', 0.05)),
+            'processing_stalled_seconds' => (int) ($envNum('ALERT_PROCESSING_STALLED_SECONDS', 900)),
+            'deadlock_total' => (int) ($envNum('ALERT_DEADLOCK_TOTAL', 0)),
             'disk_free_percent' => (float) ($envNum('ALERT_DISK_FREE_PERCENT', 10)),
             'backup_stale_hours' => (float) ($envNum('ALERT_BACKUP_STALE_HOURS', 26)),
             'consistency_anomalies' => (int) ($envNum('ALERT_CONSISTENCY_ANOMALIES', 0)),

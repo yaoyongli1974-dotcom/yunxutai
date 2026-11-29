@@ -168,7 +168,7 @@ Page({
           id: row.id,
           label: '第 ' + text(row.step_no) + ' 步 · ' + (text(row.name) || '未命名步骤'),
           statusLabel: STEP_STATUS_LABELS[row.status] || text(row.status) || '未知',
-          outputLabel: row.output_ref ? 'AI 候选结果（' + (FACT_KIND_LABELS.ai_inferred) + '，待人工确认）' : '暂无输出',
+          outputLabel: row.has_output ? 'AI 候选结果（' + (FACT_KIND_LABELS.ai_inferred) + '，待人工确认）' : '暂无输出',
           error: text(row.error_message),
         };
       });
@@ -182,6 +182,7 @@ Page({
           createdAt: text(wf.created_at),
           finishedAt: text(wf.finished_at),
           failureClass: text(wf.failure_class),
+          errorMessage: text(wf.error_message),
         },
         steps: steps,
       });

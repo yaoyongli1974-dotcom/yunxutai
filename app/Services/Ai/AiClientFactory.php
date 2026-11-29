@@ -86,7 +86,9 @@ final class AiClientFactory
             $cfg['api_key'],
             $domain === 'text' ? $cfg['model'] : (string) config('ai.text_model'),
             $domain === 'text' ? (string) config('ai.image_model') : $cfg['model'],
-            (int) config('ai.timeout', 120)
+            (int) config('ai.provider_connect_timeout_seconds', 10),
+            (int) config('ai.provider_read_timeout_seconds', 60),
+            (int) config('ai.provider_total_timeout_seconds', 120)
         );
     }
 

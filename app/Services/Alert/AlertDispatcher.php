@@ -50,6 +50,26 @@ final class AlertDispatcher
         if ($consecutive >= (int) ($th['provider_consecutive_failures'] ?? 5)) {
             $add('provider_consecutive_failures', 'P1', $consecutive, (int) ($th['provider_consecutive_failures'] ?? 5), 'Provider 连续失败');
         }
+        // v2.1.4：Provider 超时率（避免只统计失败率而漏掉大量超时）。
+        $timeoutThreshold = (float) ($th['provider_timeout_rate'] ?? 0.05);
+        if ($denominator > 0) {
+            $timeoutRate = round($num('ai_workflow_timeout_total') / $denominator, 4);
+            if ($timeoutRate > $timeoutThreshold) {
+                $add('provider_timeout_rate', 'P1', $timeoutRate, $timeoutThreshold, 'AI 任务超时率超阈值');
+            }
+        }
+        // v2.1.4：processing 步骤长期不结束。
+        $stalled = $num('ai_workflow_oldest_processing_seconds');
+        $stalledThreshold = (int) ($th['processing_stalled_seconds'] ?? 900);
+        if ($stalled > $stalledThreshold) {
+            $add('processing_stalled', 'P1', $stalled, $stalledThreshold, 'processing 步骤长时间未结束');
+        }
+        // v2.1.4：数据库死锁计数（由 monitor-snapshot 采集 InnoDB 状态变量）。
+        $deadlocks = $num('ai_workflow_deadlock_total');
+        $deadlockThreshold = (int) ($th['deadlock_total'] ?? 0);
+        if ($deadlocks > $deadlockThreshold) {
+            $add('database_deadlock', 'P1', $deadlocks, $deadlockThreshold, '数据库死锁计数超过阈值');
+        }
         $disk = $s['disk_free_percent'] ?? null;
         if (is_numeric($disk) && (float) $disk < (float) ($th['disk_free_percent'] ?? 10)) {
             $add('disk_low', 'P1', (float) $disk, (float) ($th['disk_free_percent'] ?? 10), '磁盘空间不足');

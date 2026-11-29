@@ -22,6 +22,18 @@ function metrics(): array
 {
     $count = static fn (string $sql, array $params = []): int => (int) Db::value($sql, $params);
     $staleAt = date('Y-m-d H:i:s', time() - 180);
+    // InnoDB 死锁计数：MySQL 8.4 / MariaDB 11 的变量名可能不同，优先 Innodb_deadlocks。
+    $deadlockRow = null;
+    foreach (['Innodb_deadlocks', 'Deadlocks'] as $deadlockVariable) {
+        try {
+            $deadlockRow = Db::fetch("SHOW GLOBAL STATUS LIKE '" . $deadlockVariable . "'");
+        } catch (Throwable $e) {
+            $deadlockRow = null;
+        }
+        if ($deadlockRow !== null) {
+            break;
+        }
+    }
     $metrics = [
         'ai_workflow_queue_depth' => $count("SELECT COUNT(*) FROM ai_workflows WHERE status = 'queued' AND run_after <= NOW()"),
         'ai_workflow_scheduled_total' => $count("SELECT COUNT(*) FROM ai_workflows WHERE status = 'queued' AND run_after > NOW()"),
@@ -30,6 +42,7 @@ function metrics(): array
         'ai_workflow_failed_total' => $count("SELECT COUNT(*) FROM ai_workflows WHERE status = 'failed'"),
         'ai_workflow_cancelled_total' => $count("SELECT COUNT(*) FROM ai_workflows WHERE status = 'cancelled'"),
         'ai_workflow_timeout_total' => $count("SELECT COUNT(*) FROM ai_workflows WHERE failure_class IN ('workflow_timeout','step_timeout')"),
+        'ai_workflow_deadlock_total' => $deadlockRow === null ? 0 : (int) $deadlockRow['Value'],
         'ai_workflow_retry_total' => (int) (Db::value('SELECT COALESCE(SUM(retry_count), 0) FROM ai_workflows') ?? 0),
         'ai_workflow_lease_expired_total' => $count("SELECT COUNT(*) FROM ai_workflows WHERE failure_class = 'lease_expired'"),
         'ai_workflow_lease_expired_now' => $count("SELECT COUNT(*) FROM ai_workflows WHERE status = 'processing' AND lease_until IS NOT NULL AND lease_until < NOW()"),

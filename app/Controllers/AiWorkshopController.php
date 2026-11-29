@@ -18,6 +18,12 @@ use App\Services\FamilyService;
 /** 2.0 AI 家族记忆工坊 Web 入口；与 API 共用 AiWorkflowService。 */
 final class AiWorkshopController
 {
+    /** Web 工作流状态标签（与工作流状态枚举一致，不引入步骤专用状态）。 */
+    private const STATUS_LABELS = [
+        'queued' => '排队中', 'processing' => '执行中', 'completed' => '已完成',
+        'failed' => '失败', 'cancelled' => '已取消',
+    ];
+
     private function family(int $familyId, string $capability): array
     {
         $family = FamilyService::find($familyId);
@@ -41,6 +47,7 @@ final class AiWorkshopController
             'sessions' => AiWorkflowService::sessions($familyId),
             'logs' => AiWorkflowService::generationLogs($familyId),
             'types' => AiWorkflowService::TYPES,
+            'statusLabels' => self::STATUS_LABELS,
         ]);
     }
 
@@ -74,6 +81,7 @@ final class AiWorkshopController
             'family' => FamilyService::find($familyId),
             'workflow' => $workflow,
             'steps' => AiWorkflowService::steps((int) $workflow['id']),
+            'statusLabels' => self::STATUS_LABELS,
         ]);
     }
 
@@ -98,7 +106,9 @@ final class AiWorkshopController
             AiWorkflowService::process($id, $workerId, (int) $claim['lock_version']);
             Flash::success('任务已完成，请审核草稿后再使用。');
         } catch (\Throwable $e) {
-            Flash::error('任务执行失败：' . mb_substr($e->getMessage(), 0, 120));
+            // 面向用户只展示通用提示；内部细节仅以摘要哈希写入服务端错误日志。
+            error_log('ai.workflow.web_run_failed ' . get_class($e) . ' ' . hash('sha256', $e->getMessage()));
+            Flash::error('任务执行失败，请稍后重试；若持续失败请联系管理员。');
         }
         return Response::redirect(url('/families/' . $familyId . '/ai/workflows/' . $id));
     }

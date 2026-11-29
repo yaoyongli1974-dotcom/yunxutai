@@ -77,6 +77,9 @@ $normalMetrics = [
     'ai_workflow_lease_expired_now' => 0,
     'ai_worker_stale_heartbeat_total' => 0,
     'ai_provider_error_total' => 1,
+    'ai_workflow_timeout_total' => 0,
+    'ai_workflow_oldest_processing_seconds' => 10,
+    'ai_workflow_deadlock_total' => 0,
 ];
 
 test('V213：正常指标不触发告警', function () use ($normalMetrics): void {
@@ -84,6 +87,33 @@ test('V213：正常指标不触发告警', function () use ($normalMetrics): voi
     $r = v213AlertRun($dir, $normalMetrics, ['alerts' => [], 'provider_consecutive' => 0, 'provider_error_last' => 1]);
     check($r['code'] === 0, '正常指标下告警调度器应成功退出');
     check(v213LogLines($r['log']) === [], '正常指标不应产生告警记录');
+});
+
+test('V214：processing 长期运行 / Provider 超时率 / 死锁 / 租约过期告警可触发', function () use ($normalMetrics): void {
+    $cases = [
+        ['processing_stalled', ['ai_workflow_oldest_processing_seconds' => 3600], []],
+        ['provider_timeout_rate', ['ai_workflow_timeout_total' => 3], []],
+        ['database_deadlock', ['ai_workflow_deadlock_total' => 2], []],
+        ['lease_expired', ['ai_workflow_lease_expired_now' => 2], ['lease-expired-duration']],
+    ];
+    foreach ($cases as [$rule, $extraMetrics, $flags]) {
+        $dir = v213AlertDir();
+        $state = ['alerts' => [], 'provider_consecutive' => 0, 'provider_error_last' => 1];
+        if (in_array('lease-expired-duration', $flags, true)) {
+            // 租约过期规则有 5 分钟持续时间窗口，需先处于 observing 状态。
+            $key = substr(hash('sha256', 'lease_expired'), 0, 16);
+            $state['alerts'][$key] = [
+                'status' => 'observing', 'since' => time() - 3600, 'level' => 'P1',
+                'rule' => 'lease_expired', 'message' => '租约过期未回收',
+            ];
+        }
+        $r = v213AlertRun($dir, array_merge($normalMetrics, $extraMetrics), $state, []);
+        check($r['code'] === 0, $rule . '：调度器应成功退出');
+        $key = substr(hash('sha256', $rule), 0, 16);
+        $hit = array_values(array_filter(v213LogLines($r['log']), static fn (array $l): bool =>
+            ($l['dedup_key'] ?? '') === $key && ($l['status'] ?? '') === 'firing' && ($l['delivered'] ?? false) === true));
+        check(count($hit) === 1, $rule . '：应有一条真实送达的告警记录');
+    }
 });
 
 test('V213：超阈值触发告警并真实送达', function () use ($normalMetrics): void {

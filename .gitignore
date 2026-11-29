@@ -9,6 +9,8 @@
 !/storage/cache/.gitkeep
 /storage/backups/*
 !/storage/backups/.gitkeep
+# 恢复演练在仓库根目录生成的报告（本地审计证据，不随版本提交）
+/restore-drill-report.json
 /storage/verifications/*
 !/storage/verifications/.gitkeep
 

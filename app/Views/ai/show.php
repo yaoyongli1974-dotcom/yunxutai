@@ -13,7 +13,7 @@ $output = json_decode((string) ($workflow['output_json'] ?? ''), true) ?: [];
         <div><p class="eyebrow">AI 任务详情</p><h1>#<?= (int) $workflow['id'] ?> · <?= e($workflow['workflow_type']) ?></h1></div>
         <a class="button button--ghost button--small" href="<?= e(url('/families/' . $familyId . '/ai')) ?>">返回工坊</a>
     </div>
-    <div class="notice-card"><p>状态：<?= e($workflow['status']) ?> · 当前步骤：<?= e($workflow['current_step'] ?? '—') ?> · 重试：<?= (int) $workflow['retry_count'] ?> / <?= (int) $workflow['max_retries'] ?><?php if (!empty($workflow['error_message'])): ?> · 错误：<?= e($workflow['error_message']) ?><?php endif; ?></p></div>
+    <div class="notice-card"><p>状态：<?= e($statusLabels[$workflow['status']] ?? $workflow['status']) ?> · 当前步骤：<?= e($workflow['current_step'] ?? '—') ?> · 重试：<?= (int) $workflow['retry_count'] ?> / <?= (int) $workflow['max_retries'] ?><?php if (!empty($workflow['error_message'])): ?> · 错误：<?= e($workflow['error_message']) ?><?php endif; ?></p></div>
 
     <?php if (Policy::can('ai.workflow.create', ['family_id' => $familyId, 'family' => $family], Auth::user()) && in_array($workflow['status'], ['queued', 'failed'], true)): ?>
         <form method="post" action="<?= e(url('/families/' . $familyId . '/ai/workflows/' . (int) $workflow['id'] . '/run')) ?>">
