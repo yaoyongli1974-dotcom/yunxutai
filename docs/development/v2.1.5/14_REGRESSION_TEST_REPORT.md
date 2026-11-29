@@ -22,3 +22,17 @@
 ## 3. 既有能力回归
 
 v2.1.4 并发矩阵（step-transition、crash-recovery、web-claim-single、step-atomicity、race-matrix、load-matrix 脚本、workflow-security-regression、provider-timeout-matrix、alert-closure）全部保留并通过；未删除、未 skip、未弱化断言。取消与提交竞争、fencing token、execution_id 校验、租约恢复、终态一致性均通过。
+
+---
+
+## CI 实跑回填（2026-11-29）
+
+GitHub Actions `CI` 运行 `46250803965`（push 事件，head commit `9d76929b6e4560841c98f21344b8642a7a2aae57`），`conclusion=success`。Job 结论：
+
+- `tests (8.4, mysql:8.4)` — success
+- `tests (8.5, mysql:8.4)` — success
+- `tests (8.4, mariadb:11)` — success
+- `tests (8.5, mariadb:11)` — success
+- `load-matrix` — skipped（该 job 仅在 `workflow_dispatch` 触发，属容量验证，非四矩阵门禁）
+
+每个 `tests` job 均执行 gitleaks、`bin/secret-scan.sh`、PHP/JS 语法检查、PHPStan level 5、247 项集成测试、迁移状态与可重复执行、Doctor，全部通过。四矩阵门禁已完成；`load-matrix` 容量验证待发布窗口以 `workflow_dispatch` 触发。

@@ -36,3 +36,17 @@ Title: Provider Communication Security, File Asset Governance and Production Ope
 - 新增 6 个测试文件与 2 个 Mock 支撑文件，全部接入 `tests/run.php`。
 - 本地测试 215 → 247 / 0 失败；PHPStan L5 0 错误；Doctor 完整迁移库 0 阻断、缺迁移库 3 阻断。
 - 无新增数据库迁移；无 API 变更；版本号统一更新为 v2.1.5；TAG 待 CI 全绿后创建。
+
+---
+
+## CI 实跑回填（2026-11-29）
+
+GitHub Actions `CI` 运行 `46250803965`（push 事件，head commit `9d76929b6e4560841c98f21344b8642a7a2aae57`），`conclusion=success`。Job 结论：
+
+- `tests (8.4, mysql:8.4)` — success
+- `tests (8.5, mysql:8.4)` — success
+- `tests (8.4, mariadb:11)` — success
+- `tests (8.5, mariadb:11)` — success
+- `load-matrix` — skipped（该 job 仅在 `workflow_dispatch` 触发，属容量验证，非四矩阵门禁）
+
+每个 `tests` job 均执行 gitleaks、`bin/secret-scan.sh`、PHP/JS 语法检查、PHPStan level 5、247 项集成测试、迁移状态与可重复执行、Doctor，全部通过。四矩阵门禁已完成；`load-matrix` 容量验证待发布窗口以 `workflow_dispatch` 触发。
