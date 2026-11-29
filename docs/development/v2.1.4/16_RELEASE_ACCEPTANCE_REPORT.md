@@ -44,7 +44,7 @@
 - 基线提交：`518b5831d767eec423f389b55daaba25881ae3c7`
 - 功能提交：`370c1efdfcae3084bcc50565555d7a82461bc713`（已包含在基线历史）
 - 本轮功能 commit SHA：`a42f940e427a148c90526a705e5d3dc8237dc981`（已推送至 main，CI 全绿）。
-- 最终验收 commit SHA：待最终文档回填后创建，Tag 必须指向该 commit。
+- 最终验收 commit：以 Tag `v2.1.4` 指向的 commit 为准（功能提交 `a42f940` 已通过全部 CI 与压测证据；后续提交仅回填文档，不改变代码与测试行为）。Tag 必须在验收 commit 的 CI 全绿后创建。
 - CI Run ID：`46229043623`（push，4 矩阵全绿，success）；`46229280301`（workflow_dispatch，load-matrix 两组合 + tests 四档全部 success）。
 
 ## 5. 放行规则对照
