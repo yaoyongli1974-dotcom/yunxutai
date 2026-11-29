@@ -11,9 +11,14 @@
 | 并发稳定性复跑（事务修复后） | `bash bin/test.sh` ×3 | 全通过 ×3 | `storage/logs/v216_phase_d_fix{1,2,3}.log` |
 | 集成测试（专项 B 后） | `bash bin/test.sh` | 284/284 | `storage/logs/v216_phase_b_final.log` |
 | 集成测试（专项 E 后） | `bash bin/test.sh` | 292/292 | `storage/logs/v216_phase_e_tests.log` |
-| PHPStan level 5 | `vendor/bin/phpstan analyse --no-progress` | `[OK] No errors` | `storage/logs/v216_phase_e_phpstan.log` |
-| Secret Scan | `bash bin/secret-scan.sh` | 通过 | `storage/logs/v216_phase_b_secret.log` |
+| 集成测试（专项 F 后） | `bash bin/test.sh` | 301/301 | `storage/logs/v216_phase_f_tests5.log` |
+| 集成测试（专项 G/H 后，最终） | `bash bin/test.sh` | 301/301 | `storage/logs/v216_phase_gh_tests.log` |
+| PHPStan level 5（最终） | `vendor/bin/phpstan analyse --no-progress` | `[OK] No errors` | `storage/logs/v216_phase_gh_phpstan.log` |
+| Secret Scan（最终） | `bash bin/secret-scan.sh` | 通过 | 命令输出 |
 | PHP 语法 | `php -l`（全部改动文件） | 全部通过 | 命令输出 |
+| CI 工作流语法 | `python3 -c 'import yaml; yaml.safe_load(...)'` | 通过（3 个 job） | 命令输出 |
+| 发布门禁本地复跑 | `php bin/release-gate.php` | NO-GO（9/12 PASS，3 项外部证据缺失） | `storage/logs/v216/release-gate-final.json` |
+| 30 分钟容量长跑 | `php tests/concurrency/workflow-long-running.php --duration=1800 --tasks=1000 --workers=8` | PASS（46656 任务 / 0 失败 / 1801 秒 / 不变量全通过） | `storage/logs/v216/long-running-v216-long/long-running-report.json` |
 
 ## 新增安全测试（`tests/integration/provider-ssrf-policy.php`，11 项全部通过）
 
@@ -51,9 +56,10 @@ tar 合法归档与真实 GNU tar 校验/解压、路径穿越/绝对路径/盘�
 
 ## 未执行（禁止标记 PASS）
 
-- 1000 任务容量压测、四矩阵 CI 本轮代码实跑、Gitleaks。
-- Gitleaks：本轮未执行；Secret Scan 已按上表执行并通过。
-- 四矩阵 CI：本轮未执行。
+- Gitleaks：仅 CI 工作流配置，本地未执行；无本次 Run ID，门禁因此 FAIL。
+- 四矩阵 CI（PHP 8.4/8.5 × MySQL 8.4/MariaDB 11）：本轮未在 GitHub Actions 实跑；本地仅 MariaDB 11.8.9 / PHP 8.4.28。
+- 生产/预发联合演练窗口、真实 Provider 对账：无运维授权与凭证，门禁因此 FAIL。
+- 长跑明确未覆盖项：真实 Provider 网络超时、生产 Webhook 不可用、存储卷故障、磁盘耗尽、系统时间异常、MySQL 8.4。
 
 ## 安全结论
 本轮新增的出站安全控制均有自动化测试且正反用例齐备；**不代表全部安全验收项已完成**，见 14 章验收清单与 `13_RC_MASTER_ACCEPTANCE_REPORT.md`。
