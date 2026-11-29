@@ -39,6 +39,15 @@
 - 12th Gen Intel Core i7-1260P，16 vCPU，15 GiB RAM（采样可用约 4.3 GiB）
 - Demo Provider 零模拟延迟（Mock 本地响应），因此耗时主要反映数据库与进程开销
 
+## CI 交叉验证（Run 46229280301）
+
+| 组合 | 完成 | 失败 | P95 | P99 | 吞吐/s |
+|---|---:|---:|---:|---:|---:|
+| PHP 8.4.28 + MySQL 8.4.13 | 1000 | 0 | 130ms | 201ms | 12.27 |
+| PHP 8.5.13 + MariaDB 11.8.10 | 1000 | 0 | 91ms | 100ms | 13.69 |
+
+两组合的 `multiple_processing_steps`、`duplicate_execution_submissions`、`terminal_steps_without_history`、`illegal_state_audit_rows`、`workflows_claimed_by_multiple_workers` 均为 0；artifact 已下载核对。
+
 ## 限制
 
-MySQL 8.4 与 PHP 8.5 未在本机安装，压测矩阵由 CI `workflow_dispatch` 作业覆盖（本机实跑仅为 MariaDB 11 + PHP 8.4 档）。详细逐档数据见 `05_CONCURRENCY_TEST_REPORT.md`，原始 JSON 见 `storage/logs/v214/load-*.json`。
+MySQL 8.4 与 PHP 8.5 未在本机安装，故本地实测仅为 MariaDB 11 + PHP 8.4 档；CI `workflow_dispatch` 已补上两组合真实证据。详细逐档数据见 `05_CONCURRENCY_TEST_REPORT.md`，本机原始 JSON 见 `storage/logs/v214/load-*.json`，CI 原始 JSON 见 GitHub Actions artifacts `load-matrix-8.4-0` / `load-matrix-8.5-1`。

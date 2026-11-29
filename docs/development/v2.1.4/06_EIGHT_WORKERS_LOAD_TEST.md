@@ -40,6 +40,15 @@ DB_DATABASE=jidian_test_v214_load_8 php tests/concurrency/workflow-load-matrix.p
 
 证据：`storage/logs/v214/load-8w-1000.json` 及 `storage/logs/v214/load-8w-1000/worker-*.jsonl`。
 
+## CI 手动压测实证（Run 46229280301，`workflow_dispatch`）
+
+| 组合 | 完成/总数 | 失败 | 平均 | P50 | P95 | P99 | 吞吐/s | 多 processing | 重复提交 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| PHP 8.4.28 + MySQL 8.4.13 | 1000/1000 | 0 | 81ms | 76 | 130 | 201 | 12.27 | 0 | 0 |
+| PHP 8.5.13 + MariaDB 11.8.10 | 1000/1000 | 0 | 73ms | 71 | 91 | 100 | 13.69 | 0 | 0 |
+
+四档规模（100/200/500/1000）在两组合中均全部完成，非法状态转换、重复领取、旧 Worker 覆盖、历史丢失均为 0。原始 JSON 从 GitHub Actions artifact `load-matrix-8.4-0`、`load-matrix-8.5-1` 下载核对。
+
 ## 结论
 
-8 Worker / 1000 任务全部完成，未出现多 processing、重复领取、旧 Worker 覆盖或历史丢失。吞吐随 Worker 数增加从 121.80/s（1W）降至 68.78/s（8W），主要受测试机上数据库写入与进程调度开销影响；该数据为本机实测，不外推生产容量。CI 中该档位按计划仅 `workflow_dispatch` 手动触发（`.github/workflows/ci.yml`），PR/main 门禁不降低。
+8 Worker / 1000 任务在本机与 CI 两种环境均全部完成，未出现多 processing、重复领取、旧 Worker 覆盖或历史丢失。本机吞吐从 121.80/s（1W）降至 68.78/s（8W），CI 上为 12.27/s 与 13.69/s（8W），差异主要来自 Runner 数据库写入与调度开销；该数据不外推生产容量。CI 该档位按计划仅 `workflow_dispatch` 手动触发，PR/main 门禁不降低。

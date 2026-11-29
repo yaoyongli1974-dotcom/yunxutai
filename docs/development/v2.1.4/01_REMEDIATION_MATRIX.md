@@ -25,11 +25,11 @@
 | 19 | 备份加密 / 恢复演练 | ALREADY_FIXED | `bin/backup.php`、`bin/restore-drill.php` 已有 AES-256-GCM 与隔离演练；本轮复用并补验报告 |
 | 20 | 监控告警 | ALREADY_FIXED | `AlertDispatcher` + 可配置阈值；本轮补验 processing 长期运行/租约过期/死锁等阈值覆盖 |
 | 21 | 历史孤儿文件 | ALREADY_FIXED（只读巡检） | v2.1.3 记录 357 个；本轮只读复核数量与分类，禁止自动删除 |
-| 22 | CI 四矩阵与门禁 | ALREADY_FIXED | `.github/workflows/ci.yml` 已四矩阵；本轮只新增分层并发测试，不降低门禁 |
+| 22 | CI 四矩阵与门禁 | ALREADY_FIXED | `.github/workflows/ci.yml` 四矩阵 + 手动压测作业；Run 46229043623 四档 success，无门禁降级 |
 | 23 | v2.1.3 验收证据不一致 | PARTIAL（文档） | 报告称 SHA 370c1efd 与 Tag v2.1.3 同指，实际 Tag 指向 518b5831；CI Run 46223786003 真实存在（head_sha=370c1efd）。本轮在 00 号报告与 16 号报告中纠正口径 |
-| 24 | 版本号发布 v2.1.4 | NEW | `app/bootstrap.php`、`config/config.php`、`README.md`、`CHANGELOG` 等，全部验收通过后执行 |
-| 25 | MySQL 8.4 / PHP 8.5 本地实测 | BLOCKED | 本机仅 MariaDB 11.8.9 / PHP 8.4.28；由 CI 四矩阵覆盖，本地报告标记 BLOCKED，禁止编造 |
-| 26 | GitHub Actions 本轮 Run ID | BLOCKED | 需推送后产生；放行报告须回填真实 Run ID，未产生前不得声称通过 |
+| 24 | 版本号发布 v2.1.4 | NEW | 已更新 `app/bootstrap.php`、`config/config.php`、`.env.example`、`README.md`、`SECURITY.md`、测试断言与 20 号 CHANGELOG |
+| 25 | MySQL 8.4 / PHP 8.5 本地实测 | BLOCKED（本地）/ 通过（CI） | 本机仅 MariaDB 11.8.9 / PHP 8.4.28；CI Run 46229043623 四档（8.4/8.5 × MySQL 8.4/MariaDB 11）全绿 |
+| 26 | GitHub Actions 本轮 Run ID | NEW→已回填 | push Run `46229043623` success；手动压测 Run `46229280301`（结果见 15 号报告） |
 | 27 | 真实生产环境验证 | BLOCKED | 无生产访问权限，按数据约束禁止连接生产库；运维手册提供上线步骤 |
 
 ## 本轮修改优先级

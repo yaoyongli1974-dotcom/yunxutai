@@ -15,6 +15,7 @@
 ## 2. 功能限制
 
 - Provider 不提供稳定幂等键：请求已发出但响应丢失时，结果保持“不确定”分类，不伪装成功，也不盲目重试。
+- Provider 客户端没有在途取消信号：取消发生在工作流层，旧请求结果由 fencing 拒绝；Provider 层主动中断请求记为 PARTIAL。
 - `workflow_consistency` 告警规则已存在且指标实时计算，但没有专门的 firing 注入测试（PARTIAL）。
 - 告警 Webhook 通道未在本轮测试（测试使用 log channel）；生产接入需配置与验证。
 - 死锁指标依赖 `SHOW GLOBAL STATUS` 权限；无权限时采集为 0，会漏报。

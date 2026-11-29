@@ -25,8 +25,11 @@
 ## 3. GitHub Actions
 
 - 基线参考：v2.1.3 时期 CI Run `46223786003`（success，head_sha=`370c1efd`），见 `00_BASELINE_REPORT.md`。
-- 本轮推送后的 Run ID、结论与矩阵结果：待推送后回填（见 `16_RELEASE_ACCEPTANCE_REPORT.md` 的最终结论）。在 CI 完成并核验前不创建 v2.1.4 Tag。
+- **本轮 main 推送 CI Run：`46229043623`，结论 `success`，head_sha `a42f940e427a148c90526a705e5d3dc8237dc981`**（[运行页](https://github.com/yaoyongli1974-dotcom/yunxutai/actions/runs/46229043623)）。
+- 矩阵逐项结论（GitHub Actions jobs API 实测）：`tests (8.4, mysql:8.4)` success；`tests (8.5, mysql:8.4)` success；`tests (8.4, mariadb:11)` success；`tests (8.5, mariadb:11)` success。四档均完成 gitleaks、secret scan、PHP 语法、JS 语法、PHPStan L5、完整测试、迁移状态/重复执行、Doctor 与凭据 grep。
+- 该 push Run 中 `load-matrix` 按设计为 skipped（仅 `workflow_dispatch` 触发）。
+- **手动压测 Run：`46229280301`，event=`workflow_dispatch`，head_sha=`a42f940e427a148c90526a705e5d3dc8237dc981`**（[运行页](https://github.com/yaoyongli1974-dotcom/yunxutai/actions/runs/46229280301)）。`load-matrix (8.4, mysql:8.4)` 与 `load-matrix (8.5, mariadb:11)` 的 1W/100、2W/200、4W/500、8W/1000 全部 success；8W/1000 分别为 1000/1000 完成、0 失败、P95 130ms / 91ms、吞吐 12.27 / 13.69 任务每秒、全部不变量为 0。同 Run 的 `tests` 四档也 success。artifact：`load-matrix-8.4-0`、`load-matrix-8.5-1`。
 
 ## 4. 门禁判定
 
-本机可执行门禁全部通过；MySQL 8.4 与 PHP 8.5 本机不可用，以 CI 矩阵为最终证据。CI 未回填前，放行状态为 **CONDITIONAL GO**。
+本机可执行门禁全部通过；MySQL 8.4 与 PHP 8.5 由 CI 四矩阵实测通过；8 Worker / 1000 任务在 CI 两种数据库/PHP 组合下有真实通过证据。全部放行条件满足，放行状态升级为 **GO**。

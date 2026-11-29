@@ -35,3 +35,4 @@
 - 版本号统一更新至 v2.1.4：`app/bootstrap.php`、`config/config.php`、`.env.example`、`README.md`、`SECURITY.md`、测试页脚断言。
 - 交付 `docs/development/v2.1.4/` 共 21 份报告；无新增数据库迁移，无 CI 门禁降级。
 - CI 新增手动触发的 8 Worker / 1000 任务压测作业，PR/main 原有门禁保持不变。
+- CI push Run `46229043623` 四矩阵 success；手动压测 Run `46229280301` 两组合 8W/1000 全部通过；生产放行结论 GO（见 `16_RELEASE_ACCEPTANCE_REPORT.md`）。

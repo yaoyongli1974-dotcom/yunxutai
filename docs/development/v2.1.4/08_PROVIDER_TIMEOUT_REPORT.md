@@ -44,6 +44,23 @@
 - 本机以“无监听端口 → network_error”替代验证连接失败分类。
 - 该子项标记为 **BLOCKED（环境限制）**，需在支持模拟 SYN 丢包的 CI Runner 上补验，不宣称已通过。
 
-## 5. 结论
+## 5. 任务书 12 项 Provider 场景对照
 
-除“连接阶段超时事件本地不可复现”外，读取超时、总超时、HTTP 错误分类、非法响应、响应中断、脱敏与重试分类均有真实测试证据。未提供真实付费调用；所有测试使用本地 Mock。
+| 场景 | 状态 | 证据 |
+|---|---|---|
+| 连接超时 | BLOCKED（透明代理，见第 4 节） | 代码路径 + 无监听端口 network_error 测试 |
+| 读取超时 | 通过 | slow case，1s 生效 |
+| 连接成功但无响应 | 通过 | hang case，总预算 2s 触发 total_timeout |
+| HTTP 429 | 通过 | rate_limited 分类 |
+| HTTP 500 | 通过 | server_error 分类 |
+| HTTP 503 | 通过 | server_error 分类 |
+| 非法 JSON | 通过 | invalid_response 分类 |
+| 空响应 | 通过 | empty_content 分类 |
+| 响应中断 | 通过 | truncated case（声明长度大于实际） |
+| 请求取消 | PARTIAL | Provider 客户端无取消信号；工作流取消后旧请求回写被 fencing 拒绝，由 `workflow-race-matrix.php` 100 次取消竞争覆盖，非 Provider 层取消 |
+| 重试 | 通过 | `ProcessingClient::isRetryable()` 分类测试 + 通道失败重试测试 |
+| 重复请求与幂等控制 | 通过 | `AiWorkflowService::create()` 幂等键 + 步骤 `execution_id` fencing 测试 |
+
+## 6. 结论
+
+除“连接阶段超时事件本地不可复现”与“Provider 层请求取消信号”外，读取超时、总超时、HTTP 错误分类、非法响应、响应中断、脱敏与重试分类均有真实测试证据。未提供真实付费调用；所有测试使用本地 Mock。
