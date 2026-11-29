@@ -46,7 +46,7 @@ final class AlertStateStore
     public static function evaluateAndTransition(array $collected, callable $evaluate, int $now): array
     {
         $stamp = date('Y-m-d H:i:s', $now);
-        return self::withRetry(static function () use ($collected, $evaluate, $now, $stamp): array {
+        return self::withRetry(static fn (): array => Db::transaction(static function () use ($collected, $evaluate, $now, $stamp): array {
             $current = 0;
             foreach (['ai_provider_error_total', 'provider_error_total'] as $metric) {
                 if (isset($collected['metrics'][$metric]) && is_numeric($collected['metrics'][$metric])) {
@@ -75,7 +75,7 @@ final class AlertStateStore
                 )),
                 'events' => $events,
             ];
-        });
+        }));
     }
 
     /** 领取并投递待处理事件；网络调用不占用事务。 */
@@ -126,7 +126,7 @@ final class AlertStateStore
             $type = (string) ($row['type'] ?? 'firing');
 
             $key = (string) ($row['dedup_key'] ?? '');
-            self::withRetry(static function () use (
+            self::withRetry(static fn () => Db::transaction(static function () use (
                 $row, $eventId, $ok, $error, $attempts, $type, $stamp, $now, $maxAttempts, $workerId, $key
             ): void {
                 $stateRow = Db::fetch('SELECT version FROM alert_states WHERE dedup_key = ? FOR UPDATE', [$key]);
@@ -190,7 +190,7 @@ final class AlertStateStore
                     'dedup_key = ? AND version = ?',
                     [$key, $stateVersion]
                 );
-            });
+            }));
 
             $results[] = [
                 'dedup_key' => (string) ($row['dedup_key'] ?? ''),

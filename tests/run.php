@@ -4265,6 +4265,7 @@ require __DIR__ . '/integration/webhook-e2e.php';
 
 echo "\n[v2.1.6 专项测试]\n";
 require __DIR__ . '/integration/provider-ssrf-policy.php';
+require __DIR__ . '/integration/file-path-security.php';
 require __DIR__ . '/concurrency/alert-db-state-machine.php';
 
 echo "\n========== 结果 ==========\n";

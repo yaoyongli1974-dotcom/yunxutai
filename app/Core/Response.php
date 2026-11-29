@@ -40,10 +40,18 @@ final class Response
 
     public static function file(string $path, string $mime, int $status = 200, array $headers = []): self
     {
+        // v2.1.6 专项 D：文件响应默认禁止 MIME 嗅探与公共缓存。
+        $dangerous = in_array($mime, [
+            'text/html', 'application/xhtml+xml', 'image/svg+xml',
+            'application/javascript', 'text/javascript',
+        ], true);
         $response = new self('', $status, [
-            'Content-Type' => $mime,
-            'Content-Length' => (string) filesize($path),
             ...$headers,
+            'Content-Type' => $dangerous ? 'application/octet-stream' : $mime,
+            'Content-Length' => (string) filesize($path),
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control' => 'private, no-store',
+            ...($dangerous ? ['Content-Disposition' => 'attachment'] : []),
         ]);
         $response->filePath = $path;
         return $response;

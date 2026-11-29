@@ -45,6 +45,10 @@ final class Storage
         if (!isset($allowed[$mime])) {
             throw new HttpException(422, '不支持的文件类型');
         }
+        // v2.1.6 专项 D：图片必须同时通过真实签名/解码校验，禁止扩展名伪装与脚本内容。
+        if (str_starts_with($mime, 'image/')) {
+            FilePathPolicy::assertFileContent($tmp, $mime);
+        }
 
         $kind = self::kindFromMime($mime);
         if ($kind !== $expectedKind && !($expectedKind === 'photo' && $kind === 'photo')) {
@@ -286,21 +290,25 @@ final class Storage
 
     public static function verificationAbsolute(?string $relative): ?string
     {
-        if (!$relative || str_contains($relative, '..')) {
+        if (!$relative) {
             return null;
         }
-        $path = self::verificationPath($relative);
-        return is_file($path) ? $path : null;
+        try {
+            return FilePathPolicy::resolveExisting(self::verificationPath(), $relative, 10 * 1024 * 1024);
+        } catch (HttpException) {
+            return null;
+        }
     }
 
     public static function deleteVerification(?string $relative): void
     {
-        if (!$relative || str_contains($relative, '..')) {
+        if (!$relative) {
             return;
         }
-        $path = self::verificationPath($relative);
-        if (is_file($path)) {
-            @unlink($path);
+        try {
+            FilePathPolicy::deleteExisting(self::verificationPath(), $relative);
+        } catch (HttpException) {
+            // 兼容既有调用：非法路径视为无可删除对象。
         }
     }
 
@@ -353,22 +361,26 @@ final class Storage
         if (!$relative) {
             return;
         }
-        $relative = ltrim($relative, '/');
-        if (str_contains($relative, '..')) {
-            return;
-        }
-        $path = self::uploadsPath($relative);
-        if (is_file($path)) {
-            @unlink($path);
+        try {
+            FilePathPolicy::deleteExisting(self::uploadsPath(), $relative);
+        } catch (HttpException) {
+            // 兼容既有调用：非法路径视为无可删除对象。
         }
     }
 
     public static function absolute(?string $relative): ?string
     {
-        if (!$relative || str_contains($relative, '..')) {
+        if (!$relative) {
             return null;
         }
-        $path = self::uploadsPath($relative);
-        return is_file($path) ? $path : null;
+        try {
+            return FilePathPolicy::resolveExisting(
+                self::uploadsPath(),
+                $relative,
+                (int) config('uploads.video_max_bytes')
+            );
+        } catch (HttpException) {
+            return null;
+        }
     }
 }

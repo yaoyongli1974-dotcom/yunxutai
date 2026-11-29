@@ -173,7 +173,8 @@ test('V216：20 进程同时恢复同一告警只产生一个恢复事件', func
     foreach ($runs as $run) {
         check($run['code'] === 0, '并发恢复进程应成功退出，stderr=' . mb_substr($run['err'], 0, 160));
     }
-    check(db_count('alert_outbox', "dedup_key = ? AND type = 'recovered'", [$key]) === 1, '20 进程只能产生一条恢复事件');
+    $recoveryCount = db_count('alert_outbox', "dedup_key = ? AND type = 'recovered'", [$key]);
+    check($recoveryCount === 1, '20 进程只能产生一条恢复事件，实际 ' . $recoveryCount . '，状态=' . (string) Db::value('SELECT status FROM alert_states WHERE dedup_key = ?', [$key]));
     $delivered = (int) Db::value(
         "SELECT COUNT(*) FROM alert_deliveries d JOIN alert_outbox o ON o.event_id = d.event_id
          WHERE o.dedup_key = ? AND o.type = 'recovered' AND d.status = 'ok'",

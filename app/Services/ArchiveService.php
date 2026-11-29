@@ -5,6 +5,7 @@ namespace App\Services;
 
 use App\Core\Audit;
 use App\Core\Db;
+use App\Core\FilePathPolicy;
 use App\Core\HttpException;
 use App\Core\Policy;
 use App\Core\Storage;
@@ -288,11 +289,11 @@ final class ArchiveService
     public static function absolutePath(array $file): ?string
     {
         $key = (string) ($file['storage_key'] ?? '');
-        if ($key === '' || str_contains($key, '..') || str_starts_with($key, '/')) {
+        try {
+            return FilePathPolicy::resolveExisting(Storage::uploadsPath(), $key);
+        } catch (HttpException) {
             return null;
         }
-        $path = Storage::uploadsPath($key);
-        return is_file($path) ? $path : null;
     }
 
     public static function tags(int $archiveId): array
