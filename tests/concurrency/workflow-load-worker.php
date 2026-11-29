@@ -3,7 +3,10 @@ declare(strict_types=1);
 
 /**
  * v2.1.4 压力测试 Worker：只连接由环境变量指定的隔离 jidian_test_* 数据库。
- * 用法：DB_DATABASE=jidian_test_v214_load php tests/concurrency/workflow-load-worker.php --id=1 --log=/path/worker-1.jsonl
+ * v2.1.7：新增 --round-tag / --pid-file，供崩溃注入核对真实进程身份；
+ * 空闲时周期性调用既有 recoverExpired()，让被终止 Worker 的租约由既有 API 回收。
+ * 用法：DB_DATABASE=jidian_test_v214_load php tests/concurrency/workflow-load-worker.php \
+ *   --id=1 --log=/path/worker-1.jsonl --round-tag=v216-long-r2 --pid-file=/path/worker-1.pid.json
  */
 
 define('BASE_PATH', dirname(__DIR__, 2));
@@ -21,16 +24,54 @@ if (!preg_match('/^jidian_test(_[a-z0-9_]+)?$/', $dbName)) {
     exit(1);
 }
 
-$options = getopt('', ['id:', 'log:', 'deadline:']);
-$workerId = 'v214-load-' . ((string) ($options['id'] ?? '0'));
+$options = getopt('', ['id:', 'log:', 'deadline:', 'round-tag:', 'pid-file:']);
+$id = (string) ($options['id'] ?? '0');
+$roundTag = preg_replace('/[^a-z0-9_-]/i', '', (string) ($options['round-tag'] ?? '')) ?? '';
+// 兼容旧调用：未传 --round-tag 时保持 v214-load-<id> 格式。
+$workerId = 'v214-load-' . $id . ($roundTag !== '' ? '-' . $roundTag : '');
 $logFile = (string) ($options['log'] ?? '');
+$pidFile = (string) ($options['pid-file'] ?? '');
 $deadline = (int) ($options['deadline'] ?? (time() + 600));
 if ($logFile === '') {
     fwrite(STDERR, "缺少 --log\n");
     exit(1);
 }
 
-$stats = ['claimed' => 0, 'succeeded' => 0, 'failed' => 0, 'idle_cycles' => 0];
+$pid = (int) getmypid();
+$script = realpath(__FILE__);
+$script = is_string($script) && $script !== '' ? $script : __FILE__;
+$startedAt = date(DATE_ATOM);
+$flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES;
+$append = static function (array $event) use ($logFile, $flags): void {
+    file_put_contents($logFile, json_encode($event, $flags) . "\n", FILE_APPEND);
+};
+
+// 原子写入身份文件：编排器在启动后立即用它构造 worker-registry.json。
+if ($pidFile !== '') {
+    $identity = [
+        'worker_id' => $workerId,
+        'pid' => $pid,
+        'script' => $script,
+        'round_tag' => $roundTag,
+        'started_at' => $startedAt,
+    ];
+    $tmp = $pidFile . '.tmp.' . $pid;
+    if (@file_put_contents($tmp, (string) json_encode($identity, $flags) . "\n", LOCK_EX) === false
+        || !@rename($tmp, $pidFile)) {
+        @unlink($tmp);
+        fwrite(STDERR, '无法写入 Worker 身份文件：' . $pidFile . "\n");
+    }
+}
+$append([
+    'worker' => $workerId,
+    'event' => 'started',
+    'pid' => $pid,
+    'script' => $script,
+    'round_tag' => $roundTag,
+    'started_at' => $startedAt,
+]);
+
+$stats = ['claimed' => 0, 'succeeded' => 0, 'failed' => 0, 'idle_cycles' => 0, 'lease_recovery_runs' => 0];
 while (time() < $deadline) {
     try {
         $claimed = AiWorkflowService::claimStrict($workerId, 1);
@@ -38,11 +79,33 @@ while (time() < $deadline) {
         file_put_contents($logFile, json_encode([
             'worker' => $workerId, 'event' => 'claim_error',
             'error' => mb_substr($e->getMessage(), 0, 160),
-        ]) . "\n", FILE_APPEND);
+        ], $flags) . "\n", FILE_APPEND);
         break;
     }
     if ($claimed === []) {
         $stats['idle_cycles']++;
+        // 既有租约恢复 API：空闲时周期性调用，崩溃 Worker 的租约因此可被其他 Worker 回收。
+        if ($stats['idle_cycles'] % 10 === 0) {
+            try {
+                $recovered = AiWorkflowService::recoverExpired();
+                $stats['lease_recovery_runs']++;
+                $append([
+                    'worker' => $workerId,
+                    'event' => 'lease_recovery',
+                    'expired' => (int) ($recovered['expired'] ?? 0),
+                    'requeued' => (int) ($recovered['requeued'] ?? 0),
+                    'idle_cycles' => $stats['idle_cycles'],
+                    'at' => date(DATE_ATOM),
+                ]);
+            } catch (Throwable $e) {
+                $append([
+                    'worker' => $workerId,
+                    'event' => 'lease_recovery_error',
+                    'error' => mb_substr($e->getMessage(), 0, 160),
+                    'at' => date(DATE_ATOM),
+                ]);
+            }
+        }
         if ($stats['idle_cycles'] >= 15) {
             break;
         }
@@ -53,6 +116,15 @@ while (time() < $deadline) {
     foreach ($claimed as $task) {
         $start = microtime(true);
         $stats['claimed']++;
+        $append([
+            'worker' => $workerId,
+            'event' => 'claimed',
+            'workflow_id' => (int) $task['id'],
+            'lock_version' => (int) $task['lock_version'],
+            'pid' => $pid,
+            'round_tag' => $roundTag,
+            'claimed_at' => date(DATE_ATOM),
+        ]);
         try {
             AiWorkflowService::process((int) $task['id'], $workerId, (int) $task['lock_version']);
             $stats['succeeded']++;

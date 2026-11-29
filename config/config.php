@@ -47,7 +47,9 @@ $providerTotalTimeout = min($aiInt('AI_PROVIDER_TOTAL_TIMEOUT_SECONDS', $provide
 return [
     'app' => [
         'name'        => getenv('APP_NAME') ?: '云叙台',
-        'version'     => getenv('APP_VERSION') ?: 'v2.1.5',
+        // 默认与 APP_VERSION 常量/.env.example 一致；环境变量覆盖行为由 bin/release-gate.php 强校验，
+        // 部署环境显式设置不同版本不会在这里被静默接受为发布版本。
+        'version'     => getenv('APP_VERSION') ?: 'v2.1.7',
         'tagline'     => '记取来时路，安放未尽言',
         'url'         => rtrim((string) (getenv('APP_URL') ?: ''), '/'),
         'env'         => $appEnv,

@@ -60,7 +60,8 @@ $familyId = $seed === null
 $seedStart = microtime(true);
 for ($i = 0; $i < $tasks; $i++) {
     AiWorkflowService::create($user, $familyId, 'extract_facts', [
-        'text' => 'v2.1.4 并发容量测试资料 #' . $i . '：1990年3月，父亲从北方迁往南方。',
+        // v2.1.7：tag 写入 input_json，便于用 input_json LIKE '%<tag>%' 精确对账本轮任务。
+        'text' => 'v2.1.7 并发容量测试资料 round=' . $tag . ' #' . $i . '：1990年3月，父亲从北方迁往南方。',
     ], 'v214-load-' . $tag . '-' . $i);
 }
 $seedSeconds = microtime(true) - $seedStart;
@@ -68,11 +69,19 @@ $seedSeconds = microtime(true) - $seedStart;
 // ---------- 启动真实独立 Worker 进程 ----------
 $procs = [];
 $workerLogs = [];
+$pidFiles = [];
+$workerScript = realpath(__DIR__ . '/workflow-load-worker.php');
+$workerScript = is_string($workerScript) && $workerScript !== '' ? $workerScript : __DIR__ . '/workflow-load-worker.php';
 for ($i = 1; $i <= $workers; $i++) {
     $log = $logDir . '/worker-' . $i . '.jsonl';
     $workerLogs[$i] = $log;
+    $pidFiles[$i] = $logDir . '/worker-' . $i . '.pid.json';
     $handle = proc_open(
-        [PHP_BINARY, __DIR__ . '/workflow-load-worker.php', '--id=' . $i, '--log=' . $log, '--deadline=' . $deadline],
+        [
+            PHP_BINARY, $workerScript,
+            '--id=' . $i, '--log=' . $log, '--deadline=' . $deadline,
+            '--round-tag=' . $tag, '--pid-file=' . $pidFiles[$i],
+        ],
         [1 => ['file', $logDir . '/worker-' . $i . '.stdout', 'a'], 2 => ['file', $logDir . '/worker-' . $i . '.stderr', 'a']],
         $pipes
     );
@@ -81,6 +90,33 @@ for ($i = 1; $i <= $workers; $i++) {
     }
     $procs[$i] = $handle;
 }
+
+// ---------- Worker 注册表：必须在监控循环之前写出，供编排器核对真实进程身份 ----------
+$registryPath = $logDir . '/worker-registry.json';
+$identities = [];
+for ($attempt = 0; $attempt < 50; $attempt++) {
+    $identities = [];
+    foreach ($pidFiles as $pidFile) {
+        $raw = is_file($pidFile) ? @file_get_contents($pidFile) : false;
+        $identity = is_string($raw) ? json_decode($raw, true) : null;
+        if (is_array($identity) && isset($identity['worker_id'], $identity['pid'], $identity['script'], $identity['round_tag'])) {
+            $identities[] = $identity;
+        }
+    }
+    if (count($identities) === $workers) {
+        break;
+    }
+    usleep(100000);
+}
+$registryComplete = count($identities) === $workers;
+$registry = [
+    'round_tag' => $tag,
+    'expected' => $workers,
+    'complete' => $registryComplete,
+    'written_at' => date(DATE_ATOM),
+    'workers' => $identities,
+];
+file_put_contents($registryPath, (string) json_encode($registry, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n", LOCK_EX);
 
 $loadPeak = 0.0;
 $rssPeak = 0;
@@ -130,6 +166,7 @@ $durations = [];
 $errors = [];
 $completedEvents = 0;
 $failedEvents = 0;
+$claimedEvents = 0;
 foreach ($workerLogs as $log) {
     foreach (file($log, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
         $row = json_decode($line, true);
@@ -142,6 +179,8 @@ foreach ($workerLogs as $log) {
         } elseif (($row['event'] ?? '') === 'failed') {
             $failedEvents++;
             $errors[] = mb_substr((string) ($row['error'] ?? ''), 0, 120);
+        } elseif (($row['event'] ?? '') === 'claimed') {
+            $claimedEvents++;
         }
     }
 }
@@ -183,6 +222,34 @@ $counts = Db::fetch(
      FROM ai_workflows WHERE id BETWEEN 1 AND 18446744073709551615"
 ) ?? [];
 
+// 本轮任务按 input_json 中的 round tag 精确对账（tag 只允许 [a-z0-9_-]，仍需转义 LIKE 通配符）。
+$escapedTag = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $tag);
+$likePattern = '%' . $escapedTag . '%';
+$scopeWhere = "input_json LIKE ? ESCAPE '\\\\'";
+$createdTasks = (int) Db::value('SELECT COUNT(*) FROM ai_workflows WHERE ' . $scopeWhere, [$likePattern]);
+$unfinishedTasks = (int) Db::value(
+    'SELECT COUNT(*) FROM ai_workflows WHERE ' . $scopeWhere . " AND status IN ('queued','processing')",
+    [$likePattern]
+);
+$scopedStatusCounts = Db::fetch(
+    'SELECT status, COUNT(*) AS cnt FROM ai_workflows WHERE ' . $scopeWhere . ' GROUP BY status',
+    [$likePattern]
+) ?? [];
+$accountedTasks = $completedEvents + $failedEvents + $unfinishedTasks;
+$statsExplanation = [
+    'scope' => 'input_json LIKE \'%' . $tag . '%\'',
+    'created_tasks' => $createdTasks,
+    'completed_events' => $completedEvents,
+    'failed_events' => $failedEvents,
+    'claimed_events' => $claimedEvents,
+    'unfinished_queued_processing' => $unfinishedTasks,
+    'accounted_tasks' => $accountedTasks,
+    'balanced' => $accountedTasks === $createdTasks,
+    'scoped_status_counts' => $scopedStatusCounts,
+    'explanation' => 'created_tasks 应等于本轮 completed_events + failed_events + 仍处于 queued/processing 的任务数；'
+        . 'claimed_events 为领取事件数，可能大于终态事件数（重试/崩溃回收），不作为对账项。',
+];
+
 $result = [
     'tag' => $tag,
     'started_at' => date('c', $deadline - 900),
@@ -193,6 +260,8 @@ $result = [
     'provider' => (string) config('ai.provider'),
     'tasks' => $tasks,
     'workers' => $workers,
+    'created_tasks' => $createdTasks,
+    'claimed_events' => $claimedEvents,
     'seed_seconds' => round($seedSeconds, 3),
     'workflow_counts' => [
         'completed' => (int) ($counts['completed'] ?? 0),
@@ -200,7 +269,7 @@ $result = [
         'processing' => (int) ($counts['processing'] ?? 0),
         'queued' => (int) ($counts['queued'] ?? 0),
     ],
-    'task_events' => ['completed' => $completedEvents, 'failed' => $failedEvents],
+    'task_events' => ['completed' => $completedEvents, 'failed' => $failedEvents, 'claimed' => $claimedEvents],
     'retry_count_total' => (int) Db::value('SELECT COALESCE(SUM(retry_count),0) FROM ai_workflows'),
     'duration_ms' => [
         'total' => $sumMs,
@@ -230,6 +299,12 @@ $result = [
     ],
     'errors_sample' => array_slice(array_unique($errors), 0, 10),
     'worker_log_dir' => $logDir,
+    'worker_registry' => [
+        'path' => $registryPath,
+        'complete' => $registryComplete,
+        'workers' => $identities,
+    ],
+    'stats_explanation' => $statsExplanation,
 ];
 $json = json_encode($result, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 file_put_contents(BASE_PATH . '/storage/logs/v214/load-' . $tag . '.json', $json . "\n");
@@ -237,5 +312,6 @@ echo $json . "\n";
 
 $bad = $multiProcessing !== [] || $multiProcessingPeak > 0 || $multipleWorkersPerWorkflow > 0
     || $openOnCompleted > 0 || $duplicateExecutions !== []
-    || $orphanTerminal > 0 || in_array(1, $exitCodes, true);
+    || $orphanTerminal > 0 || in_array(1, $exitCodes, true)
+    || !$registryComplete; // v2.1.7：注册表不完整时编排器无法核对 Worker 身份
 exit($bad ? 1 : 0);

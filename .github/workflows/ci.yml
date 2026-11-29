@@ -34,12 +34,16 @@ jobs:
         include:
           - php: '8.4'
             database: mysql:8.4
+            evidence_name: php84-mysql84
           - php: '8.5'
             database: mysql:8.4
+            evidence_name: php85-mysql84
           - php: '8.4'
             database: mariadb:11
+            evidence_name: php84-mariadb11
           - php: '8.5'
             database: mariadb:11
+            evidence_name: php85-mariadb11
     services:
       mysql:
         image: ${{ matrix.database }}
@@ -127,17 +131,25 @@ jobs:
           bash bin/test.sh 2>&1 | tee storage/logs/ci/test-output.log
 
       - name: Migration status
-        run: php bin/migrate-v2.php --status
+        id: migration
+        run: |
+          set +e
+          php bin/migrate-v2.php --status
+          code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          exit "$code"
 
       - name: Migration repeatability
         run: php bin/migrate-v2.php >/dev/null && php bin/migrate-v2.php --status
 
       - name: Doctor (production-like upload limits)
+        id: doctor
         run: |
           set +e
           php -d upload_max_filesize=20M -d post_max_size=25M bin/doctor.php 2>&1 | tee storage/logs/ci/doctor-output.log
           code=${PIPESTATUS[0]}
           echo "$code" > "storage/logs/ci/doctor-exit-${{ strategy.job-index }}.txt"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
           exit "$code"
 
       - name: Secret scan (no credentials in tracked source)
@@ -145,26 +157,49 @@ jobs:
           ! git grep -nEi '(ghp_[A-Za-z0-9]{20,}|AKIA[A-Za-z0-9]{16}|sk-[A-Za-z0-9]{20,})' -- ':!.env.example'
           ! git grep -nE 'APP_KEY=.*[A-Za-z0-9]{32,}' -- .env.example
 
+      - name: Isolated backup and restore drill (real CI evidence, one matrix)
+        if: matrix.evidence_name == 'php84-mysql84'
+        run: |
+          set -euo pipefail
+          export BACKUP_ENCRYPTION_KEY="ci-drill-$(openssl rand -hex 16)"
+          mkdir -p storage/logs/v217
+          php bin/backup.php --keep=1 --no-uploads >/dev/null
+          BACKUP_DIR="$(ls -1dt storage/backups/*/ | head -1)"
+          DRILL_DB="jidian_restore_drill_${GITHUB_RUN_ID}"
+          DRILL_DIR="/tmp/yunxutai-restore-drill-ci-${GITHUB_RUN_ID}"
+          php bin/restore-drill.php \
+            --backup="$BACKUP_DIR" \
+            --database="$DRILL_DB" \
+            --restore-dir="$DRILL_DIR"
+          cp "$DRILL_DIR/restore-drill-report.json" storage/logs/v217/restore-drill-ci-report.json
+
       - name: Record matrix evidence
+        id: evidence
         if: always()
         run: |
           php bin/ci-evidence.php \
             --job=tests \
+            --job-id='${{ github.job }}' \
             --php='${{ matrix.php }}' \
             --database='${{ matrix.database }}' \
+            --evidence-name='${{ matrix.evidence_name }}' \
+            --repository='${{ github.repository }}' \
+            --workflow='${{ github.workflow }}' \
             --test-log=storage/logs/ci/test-output.log \
-            --out="storage/logs/ci/evidence-tests-${{ strategy.job-index }}.json"
+            --doctor-exit='${{ steps.doctor.outputs.code }}' \
+            --migration-exit='${{ steps.migration.outputs.code }}' \
+            --out="storage/logs/ci/evidence-tests-${{ matrix.evidence_name }}.json"
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ci-evidence-${{ matrix.php }}-${{ strategy.job-index }}
+          name: ci-evidence-${{ github.run_id }}-${{ matrix.evidence_name }}
           path: |
             storage/logs/ci/evidence-tests-*.json
             storage/logs/ci/doctor-exit-*.txt
             storage/logs/ci/gitleaks-run-id.txt
             storage/logs/ci/test-output.log
-            storage/logs/v216/restore-drill-ci-report.json
+            storage/logs/v217/restore-drill-ci-report.json
 
   load-matrix:
     if: >-
@@ -326,12 +361,45 @@ jobs:
           pattern: load-matrix-*
           path: storage/logs/ci-load-evidence
           merge-multiple: true
+      - name: Verify evidence belongs to this run and covers four matrices
+        run: |
+          set -e
+          HEAD_SHA="$(git rev-parse HEAD)"
+          export HEAD_SHA
+          for name in php84-mysql84 php85-mysql84 php84-mariadb11 php85-mariadb11; do
+            file="storage/logs/ci/evidence-tests-${name}.json"
+            if [ ! -s "$file" ]; then
+              echo "缺少本次矩阵证据：$file" >&2
+              exit 1
+            fi
+          done
+          php -r '
+          $dir = "storage/logs/ci";
+          $expectedRun = getenv("GITHUB_RUN_ID");
+          $head = getenv("HEAD_SHA");
+          $names = ["php84-mysql84", "php85-mysql84", "php84-mariadb11", "php85-mariadb11"];
+          if ($expectedRun === false || $expectedRun === "") { fwrite(STDERR, "缺少 GITHUB_RUN_ID\n"); exit(1); }
+          if ($head === false || $head === "") { fwrite(STDERR, "缺少当前 HEAD SHA\n"); exit(1); }
+          foreach ($names as $name) {
+              $file = "$dir/evidence-tests-$name.json";
+              $data = json_decode((string) file_get_contents($file), true);
+              if (!is_array($data)) { fwrite(STDERR, "证据 JSON 无效：$file\n"); exit(1); }
+              $runId = (string) ($data["github"]["run_id"] ?? "");
+              $commit = (string) ($data["git_commit"] ?? "");
+              $evName = (string) ($data["matrix"]["evidence_name"] ?? "");
+              if ($runId !== $expectedRun) { fwrite(STDERR, "Run ID 不匹配：$file ($runId)\n"); exit(1); }
+              if ($commit !== $head) { fwrite(STDERR, "git_commit 与当前 HEAD 不匹配：$file ($commit)\n"); exit(1); }
+              if ($evName !== $name) { fwrite(STDERR, "evidence_name 不匹配：$file ($evName)\n"); exit(1); }
+              if (($data["status"] ?? "") !== "PASS") { fwrite(STDERR, "证据状态非 PASS：$file\n"); exit(1); }
+          }
+          echo "四矩阵证据身份校验通过（run {$expectedRun} / HEAD {$head}）\n";
+          '
       - name: Export gate evidence env
         run: |
           if [ -f storage/logs/ci/gitleaks-run-id.txt ]; then
             echo "GITLEAKS_RUN_ID=$(cat storage/logs/ci/gitleaks-run-id.txt)" >> "$GITHUB_ENV"
           fi
-          RESTORE_REPORT=$(find storage/logs/ci -name 'restore-drill-ci-report.json' -print -quit 2>/dev/null || true)
+          RESTORE_REPORT=$(find storage/logs/v217 storage/logs/ci -name 'restore-drill-ci-report.json' -print -quit 2>/dev/null || true)
           if [ -n "$RESTORE_REPORT" ]; then
             echo "RESTORE_REPORT=$RESTORE_REPORT" >> "$GITHUB_ENV"
           fi
@@ -346,10 +414,13 @@ jobs:
       - name: Run release gate (never creates a tag or release)
         run: |
           php bin/release-gate.php \
+            --expect-version=v2.1.7 \
+            --expected-run-id="$GITHUB_RUN_ID" \
+            --expected-sha="$GITHUB_SHA" \
             --evidence-dir=storage/logs/ci \
-            --out=storage/logs/v216/release-gate.json
+            --out=storage/logs/v217/release-gate.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: release-gate-report
-          path: storage/logs/v216/release-gate.json
+          name: release-gate-report-v217
+          path: storage/logs/v217/release-gate.json

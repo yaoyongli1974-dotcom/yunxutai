@@ -3143,7 +3143,8 @@ test('Round2 J：档案版本事务与删除状态机', function (): void {
 test('页脚显示版本号印记', function (): void {
     $home = http('GET', '/');
     check_contains($home['body'], 'site-footer__version');
-    check_contains($home['body'], 'v2.1.5');
+    // 版本升级时跟随配置版本，不再硬编码历史版本；页脚必须与运行时配置一致。
+    check_contains($home['body'], 'v' . ltrim((string) config('app.version'), 'v'));
 });
 
 test('代码审查：Db 拒绝非法列名', function (): void {
@@ -4271,6 +4272,9 @@ require __DIR__ . '/integration/provider-idempotency.php';
 require __DIR__ . '/integration/file-asset-lifecycle.php';
 require __DIR__ . '/integration/backup-archive-safety.php';
 require __DIR__ . '/integration/restore-drill-faults.php';
+
+echo "\n[v2.1.7 专项测试]\n";
+require __DIR__ . '/integration/v217-release-evidence.php';
 
 echo "\n========== 结果 ==========\n";
 echo "通过：{$passed}，失败：{$failed}\n";

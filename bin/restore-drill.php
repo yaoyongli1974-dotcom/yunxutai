@@ -129,6 +129,74 @@ function drillStage(string $name, callable $fn): mixed
     }
 }
 
+/** 读取真实 Git HEAD 提交 SHA；无法读取时返回 null，绝不伪造。 */
+function headCommit(): ?string
+{
+    $value = null;
+    try {
+        if (function_exists('exec')) {
+            $out = [];
+            $rc = 0;
+            $value = @exec('git -C ' . escapeshellarg(BASE_PATH) . ' rev-parse HEAD 2>/dev/null', $out, $rc);
+            if ($rc !== 0 || !is_string($value)) {
+                $value = null;
+            }
+        } elseif (function_exists('proc_open')) {
+            $pipes = [];
+            $process = @proc_open(['git', '-C', BASE_PATH, 'rev-parse', 'HEAD'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+            if (is_resource($process)) {
+                $text = (string) stream_get_contents($pipes[1]);
+                fclose($pipes[1]);
+                fclose($pipes[2]);
+                $value = proc_close($process) === 0 ? $text : null;
+            }
+        }
+    } catch (Throwable $e) {
+        $value = null;
+    }
+    if (!is_string($value)) {
+        return null;
+    }
+    $sha = strtolower(trim($value));
+    return preg_match('/^[0-9a-f]{40}$/', $sha) === 1 ? $sha : null;
+}
+
+/** 从本次演练真实阶段记录读取状态；缺失阶段返回空串。 */
+function stageStatus(string $name): string
+{
+    foreach ($GLOBALS['stages'] ?? [] as $stage) {
+        if (($stage['stage'] ?? null) === $name) {
+            return (string) ($stage['status'] ?? '');
+        }
+    }
+    return '';
+}
+
+/**
+ * 仅依据本次演练实际产生的阶段记录派生校验标志：阶段缺失或失败即为 false。
+ * manifest HMAC 由 backup_authentication 阶段（bin/restore-check.php）验证，
+ * 该阶段结果无显式 manifest 标志，故以该阶段成功为准。
+ *
+ * @return array{backup_verified:bool,manifest_verified:bool,database_restore_verified:bool,file_restore_verified:bool,business_sample_verified:bool}
+ */
+function verificationFlags(array $snapshotDifferences): array
+{
+    $authenticated = stageStatus('backup_authentication') === 'ok';
+    $decrypted = stageStatus('decrypt_artifacts') === 'ok';
+    $imported = stageStatus('database_import') === 'ok';
+    $filesRestored = stageStatus('file_restore') === 'ok';
+    $filesChecked = stageStatus('file_hash_check') === 'ok';
+    $businessSampled = stageStatus('business_snapshot') === 'ok';
+
+    return [
+        'backup_verified' => $authenticated && $decrypted,
+        'manifest_verified' => $authenticated,
+        'database_restore_verified' => $imported,
+        'file_restore_verified' => $filesRestored && $filesChecked,
+        'business_sample_verified' => $businessSampled && $snapshotDifferences === [],
+    ];
+}
+
 function sortManifestKeys(array $data): array
 {
     ksort($data);
@@ -209,9 +277,14 @@ function connectDb(string $name): PDO
     ]);
 }
 
+$rpoBasis = '备份 created_at -> 演练开始时刻(started_at) 的实测数据年龄';
+$rtoBasis = '本次演练墙钟总耗时 total_ms（started_at -> finished_at）';
+
 $report = [
     'tool' => 'bin/restore-drill.php',
     'version' => APP_VERSION,
+    'target_version' => APP_VERSION,
+    'git_commit' => headCommit(),
     'started_at' => date(DATE_ATOM),
     'source_database' => (string) config('db.database'),
     'parameters' => ['backup' => $options['backup'] ?? null, 'database' => $options['database'] ?? null, 'restore_dir' => $options['restore-dir'] ?? null],
@@ -585,6 +658,9 @@ try {
     $report['error_code'] = null;
     $report['total_ms'] = $totalMs;
     $report['finished_at'] = date(DATE_ATOM);
+    foreach (verificationFlags($differences) as $key => $value) {
+        $report[$key] = $value;
+    }
     $backupCreatedAt = $decrypted['backup_created_at'] ?? null;
     $createdTimestamp = is_string($backupCreatedAt) ? strtotime($backupCreatedAt) : false;
     $rpoSeconds = $createdTimestamp === false ? null : max(0, time() - $createdTimestamp);
@@ -606,6 +682,9 @@ try {
         'archive_inspection' => $fileRestore['archives'] ?? [],
     ];
     $report['rpo_note'] = 'RPO 以备份 created_at 至本次演练开始时刻的数据年龄实测；生产故障真实数据丢失范围需结合异地备份与故障时间复核';
+    $report['rpo_calculation_basis'] = $rpoBasis;
+    $report['rto_calculation_basis'] = $rtoBasis;
+    $report['generated_at'] = date(DATE_ATOM);
 
     $json = (string) json_encode($report, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
     file_put_contents($restoreReal . '/restore-drill-report.json', $json);
@@ -640,6 +719,12 @@ try {
     $report['error'] = $e->getMessage();
     $report['total_ms'] = $totalMs;
     $report['finished_at'] = date(DATE_ATOM);
+    foreach (verificationFlags((array) ($report['snapshot_differences'] ?? [])) as $key => $value) {
+        $report[$key] = $value;
+    }
+    $report['rpo_calculation_basis'] = $rpoBasis;
+    $report['rto_calculation_basis'] = $rtoBasis;
+    $report['generated_at'] = date(DATE_ATOM);
     $dir = realpath((string) ($options['restore-dir'] ?? ''));
     if ($dir !== false && is_writable($dir)) {
         file_put_contents($dir . '/restore-drill-report.json', (string) json_encode($report, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
