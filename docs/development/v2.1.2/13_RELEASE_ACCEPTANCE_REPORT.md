@@ -16,7 +16,7 @@
 | 基线 | v2.1.1 / `f5360782e90ee1ba67bc03021648989b2a4e4bbb` |
 | 前置验证 | `8cc12358f9cfa63bc66cb4ed93d88c683886422d` |
 | 版本常量 | `app/bootstrap.php` `APP_VERSION=v2.1.2`；`config/config.php` 默认 v2.1.2；`.env.example`、`README.md`、`SECURITY.md` 同步 |
-| 最终 Commit | 见最终交付消息中的 Commit Hash（本报告随发布提交一起入库） |
+| 整改主体 Commit | `682e14c2178e85e49862948b115bc8e29d838a96`（最终 HEAD 见交付消息） |
 
 ## 3. 实际修改清单
 
