@@ -9,7 +9,9 @@
 | 集成测试（专项 C 后） | `bash bin/test.sh` | 267/267 | `storage/logs/v216_phase_c_tests.log` |
 | 集成测试（专项 D 后） | `bash bin/test.sh` | 276/276 | `storage/logs/v216_phase_d_final.log` |
 | 并发稳定性复跑（事务修复后） | `bash bin/test.sh` ×3 | 全通过 ×3 | `storage/logs/v216_phase_d_fix{1,2,3}.log` |
-| PHPStan level 5 | `vendor/bin/phpstan analyse --no-progress` | `[OK] No errors` | `storage/logs/v216_phpstan.log` |
+| 集成测试（专项 B 后） | `bash bin/test.sh` | 284/284 | `storage/logs/v216_phase_b_final.log` |
+| PHPStan level 5 | `vendor/bin/phpstan analyse --no-progress` | `[OK] No errors` | `storage/logs/v216_phase_b_phpstan.log` |
+| Secret Scan | `bash bin/secret-scan.sh` | 通过 | `storage/logs/v216_phase_b_secret.log` |
 | PHP 语法 | `php -l`（全部改动文件） | 全部通过 | 命令输出 |
 
 ## 新增安全测试（`tests/integration/provider-ssrf-policy.php`，11 项全部通过）
@@ -34,10 +36,14 @@
 
 路径穿越/单双编码/绝对路径/空字节拒绝、合法路径 realpath 边界、符号链接逃逸、根目录类型、伪造 MIME 与恶意 SVG、真实 PNG、文件响应 nosniff/no-store/危险 MIME 强制下载、删除越界与目标覆盖保护。
 
+## 专项 B 新增测试（`tests/integration/provider-idempotency.php`，8 项全部通过）
+
+request_id 生成、成功同键重复预约拒绝、不确定结果禁止重发、RETRYABLE 才允许新 request_id、异常分类矩阵、人工对账幂等与积压列表、10 进程并发预约仅 1 个成功、对账 CLI 输出与脱敏。
+
 ## 未执行（禁止标记 PASS）
 
 - 文件审批并发消费（专项 E）、ZIP 安全、灾备联合恢复、1000 任务容量压测。
-- Gitleaks / Secret Scan：本轮未执行（v2.1.5 有本地 Secret Scan 通过记录，但不作为本轮证据）。
+- Gitleaks：本轮未执行；Secret Scan 已按上表执行并通过。
 - 四矩阵 CI：本轮未执行。
 
 ## 安全结论

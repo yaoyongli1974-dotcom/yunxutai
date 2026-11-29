@@ -10,6 +10,7 @@ use App\Core\Policy;
 use App\Services\Ai\AiClientFactory;
 use App\Services\Ai\ProcessingClient;
 use App\Services\Ai\ProcessingException;
+use App\Services\Ai\ProviderRequestRegistry;
 use PDOException;
 use RuntimeException;
 use Throwable;
@@ -80,6 +81,7 @@ final class AiWorkflowService
         '20261128_006', // step_attempt / execution_id / 步骤状态转换表
         '20261128_007', // 工作流与步骤期限
         '20261129_001', // 工作流状态历史表
+        '20261130_003', // Provider 请求状态与费用核对记录（v2.1.6 专项 B）
     ];
 
     private static ?bool $schemaReadyCache = null;
@@ -673,13 +675,21 @@ final class AiWorkflowService
                 self::startStep($id, (int) $step['id'], $workerId, $lockVersion, $stepExecutionId);
                 // 模型/OCR 调用在事务外执行，不持有任何数据库行锁。
                 if ($output === null && in_array($currentStepName, $generatingSteps, true)) {
-                    $output = self::run($type, $input);
+                    $output = self::run($type, $input, [
+                        'workflow_id' => $id,
+                        'step_id' => (int) $step['id'],
+                        'execution_id' => $stepExecutionId,
+                    ]);
                 }
                 $target = $currentStepName === 'review_draft' ? 'awaiting_review' : 'completed';
                 self::commitStepResult($id, (int) $step['id'], $target, $workerId, $lockVersion, $stepExecutionId, $output, $type);
             }
             if ($output === null) {
-                $output = self::run($type, $input);
+                $output = self::run($type, $input, [
+                    'workflow_id' => $id,
+                    'step_id' => 0,
+                    'execution_id' => null,
+                ]);
             }
             self::advanceWorkflow($id, $workerId, $lockVersion, $output, $workflow, $input, $familyId, $type);
             Audit::log('ai.workflow.completed', 'ai_workflow', $id, ['family_id' => $familyId, 'type' => $type]);
@@ -1000,7 +1010,9 @@ final class AiWorkflowService
         return in_array($class, [
             'input_error', 'workflow_timeout', 'step_timeout', 'worker_conflict',
             'auth_error', 'validation_error', 'unsupported_file', 'empty_content',
-        ], true) || ($e instanceof ProcessingException && $e->retryable === false);
+        ], true)
+            || ($e instanceof ProcessingException
+                && ProviderRequestRegistry::classify($e) !== ProviderRequestRegistry::RETRYABLE);
     }
 
     /**
@@ -1797,8 +1809,44 @@ final class AiWorkflowService
         }
     }
 
-    private static function run(string $type, array $input): array
+    /**
+     * 受保护的 Provider 调用：调用前预约 request_id，结果落到显式状态。
+     * 预约阶段若发现同键已有未决/成功结果，直接抛出不可重试异常，不发起网络请求。
+     */
+    private static function guardedProviderCall(
+        string $kind,
+        string $provider,
+        callable $call,
+        int $workflowId,
+        int $stepId,
+        ?string $executionId,
+        string $type,
+        array $input
+    ): mixed {
+        $businessKey = ProviderRequestRegistry::businessKey($workflowId, $stepId, $type, $kind, $input);
+        $request = ProviderRequestRegistry::start(
+            $businessKey, $provider, $kind, $workflowId, $stepId, $executionId
+        );
+        $requestId = (string) $request['request_id'];
+        try {
+            $result = $call();
+            ProviderRequestRegistry::markSucceeded($requestId);
+            return $result;
+        } catch (Throwable $e) {
+            ProviderRequestRegistry::markFailure($requestId, $e);
+            throw $e;
+        }
+    }
+
+    /**
+     * v2.1.6：Provider 调用统一经 ProviderRequestRegistry 登记。
+     * $context 为空时（旧内部调用/本地演示模式）不产生 Provider 请求记录。
+     */
+    private static function run(string $type, array $input, ?array $context = null): array
     {
+        $workflowId = (int) ($context['workflow_id'] ?? 0);
+        $stepId = (int) ($context['step_id'] ?? 0);
+        $executionId = isset($context['execution_id']) ? (string) $context['execution_id'] : null;
         $text = trim((string) ($input['text'] ?? ''));
         $processingProvider = null;
         if (($type === 'ocr_document' || $type === 'transcribe_audio') && !empty($input['file_id'])) {
@@ -1813,7 +1861,16 @@ final class AiWorkflowService
                 if ($path === null) {
                     throw new HttpException(422, '待处理文件不可访问');
                 }
-                $text = ProcessingClient::recognize($kind, $path, (string) $file['mime_type'], (string) ($input['prompt'] ?? ''));
+                $text = $workflowId > 0
+                    ? (string) self::guardedProviderCall(
+                        'processing_' . $kind,
+                        'processing_' . $kind,
+                        static fn (): string => ProcessingClient::recognize(
+                            $kind, $path, (string) $file['mime_type'], (string) ($input['prompt'] ?? '')
+                        ),
+                        $workflowId, $stepId, $executionId, $type, $input
+                    )
+                    : ProcessingClient::recognize($kind, $path, (string) $file['mime_type'], (string) ($input['prompt'] ?? ''));
                 $processingProvider = ProcessingClient::describe($kind);
             }
         }
@@ -1832,7 +1889,19 @@ final class AiWorkflowService
             'oral_assist' => '请根据已回答内容提出下一轮采访问题，允许受访者跳过或修改：\n' . $text,
             default => throw new HttpException(422, '不支持的 AI 工作流类型'),
         };
-        $content = $client !== null ? $client->generateText($system, $prompt, 1800) : self::localDraft($type, $text);
+        if ($client !== null && $workflowId > 0) {
+            $providerName = (string) AiClientFactory::resolve('text')['provider'];
+            $content = (string) self::guardedProviderCall(
+                'text',
+                $providerName,
+                static fn (): string => $client->generateText($system, $prompt, 1800),
+                $workflowId, $stepId, $executionId, $type, $input
+            );
+        } elseif ($client !== null) {
+            $content = $client->generateText($system, $prompt, 1800);
+        } else {
+            $content = self::localDraft($type, $text);
+        }
 
         $facts = [];
         if (in_array($type, ['extract_facts', 'ocr_document', 'biography_draft', 'family_history_draft'], true)) {

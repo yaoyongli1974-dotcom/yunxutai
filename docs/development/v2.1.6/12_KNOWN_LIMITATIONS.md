@@ -10,7 +10,9 @@
 6. **审批令牌**：仍为文件存储，未实现数据库事务内一次性消费。
 7. **容量/灾备**：未执行本轮 1000/8 压测与联合恢复演练，无 RPO/RTO 实测值。
 7a. **告警并发证据边界**：20 进程并发使用真实 CLI 子进程与 MariaDB 11.8.9；未使用生产 Webhook 端点做多进程投递竞争，需在发布窗口补测。
-8. **PHPStan 基线**：沿用现有 baseline 机制，本轮未新增 ignore 条目。
+8. **Provider 对账**：状态机、并发预约与人工对账已本地实测；真实 Provider 是否扣费、远端任务 ID 与 5xx 实际处理结果需生产凭证/对账接口验证。项目无余额/退款账本，`cost_status` 不生成用户账务流水。
+9. **遗留 retryable 标志**：既有测试构造 `ProcessingException('server_error', …, true)` 并断言 `retryable=true`；本轮未修改该兼容标志，但实际重试决策由 `ProviderRequestRegistry::classify()` 覆盖，5xx 不会被自动重发。
+10. **PHPStan 基线**：沿用现有 baseline 机制，本轮未新增 ignore 条目。
 
 ## 明确未做的禁止操作（自查）
 - 未重写 AI 工作流 / 文件存储 / 告警系统。

@@ -189,6 +189,9 @@ final class ProcessingClient
             throw new ProcessingException('unknown_result', 'Provider 请求超时（408），结果待核实');
         }
         if ($status < 200 || $status >= 300) {
+            // retryable 标志保留给既有调用方与测试（兼容语义）；
+            // v2.1.6 实际重试决策由 ProviderRequestRegistry::classify() 覆盖，
+            // 5xx 一律登记为 RECONCILIATION_REQUIRED，绝不盲目重发。
             throw new ProcessingException('server_error', 'Provider 返回异常状态（' . $status . '）', $status >= 500);
         }
         $decoded = json_decode((string) $raw, true);

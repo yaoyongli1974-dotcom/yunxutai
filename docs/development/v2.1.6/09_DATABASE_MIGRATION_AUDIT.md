@@ -7,9 +7,14 @@
   - 未删除、未重置任何既有数据；无用户数据变更。
   - MySQL 8.4 / MariaDB 11 兼容：未使用版本专属语法；`INSERT IGNORE`、`ON DUPLICATE KEY UPDATE`、`SELECT … FOR UPDATE` 均为两者通用。
 
+- `20261130_003_provider_request_state.php`：新增 `ai_provider_requests`、`ai_provider_request_ops` 两张 InnoDB 表（utf8mb4）。
+  - `CREATE TABLE IF NOT EXISTS`，可重复执行；`request_id` 唯一索引，`business_key` 普通索引；全新表无历史重复数据冲突。
+  - 不改动 `ai_workflows` / `ai_orders` 既有结构；不删除、不重置任何数据；不虚构用户账务流水。
+  - `GET_LOCK` / `RELEASE_LOCK`、`SELECT … FOR UPDATE`、version CAS 均为 MySQL 8.4 / MariaDB 11 通用能力。
+
 ## 迁移执行验证（真实）
 - `bin/test.sh` 内 `bin/migrate-v2.php` 连续执行两次（含重复执行验证），日志 `storage/logs/test-migrate.log`、`storage/logs/test-migrate-rerun.log`。
-- 迁移后 267/267 集成测试通过，其中新增 9 项告警并发测试直接读写上述新表。
+- 迁移后 284/284 集成测试通过，其中 9 项告警并发测试、8 项 Provider 幂等测试直接读写上述新表。
 - 不使用 `BASE_PATH` 等与 PHPStan 基线冲突的写法；PHPStan L5 无错误。
 
 ## 未验证项（不得宣称通过）

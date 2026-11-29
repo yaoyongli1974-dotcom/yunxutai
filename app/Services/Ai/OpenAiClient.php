@@ -207,6 +207,7 @@ final class OpenAiClient implements AiClient
                 throw new ProcessingException('unknown_result', 'Provider 请求超时（408），结果待核实');
             }
             if ($status < 200 || $status >= 300) {
+                // 兼容保留 retryable 标志；实际重试决策由 ProviderRequestRegistry 覆盖。
                 throw new ProcessingException('server_error', 'Provider 返回异常状态（' . $status . '）', $status >= 500);
             }
             if ($body === '') {
