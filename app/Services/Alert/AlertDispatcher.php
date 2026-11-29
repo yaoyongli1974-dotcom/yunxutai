@@ -104,8 +104,51 @@ final class AlertDispatcher
         return substr(hash('sha256', $name), 0, 16);
     }
 
-    /** 执行一轮完整闭环，返回脱敏后的发送/恢复结果。 */
-    public static function run(array $collected, ?AlertChannelInterface $channel = null): array
+    /**
+     * 执行一轮完整闭环。
+     *
+     * v2.1.6：默认使用数据库状态机 + Outbox（原子读改写、行锁、version 乐观并发）。
+     * 仅当调用方显式携带旧版 --state 状态文件时走文件兼容路径，保证 v2.1.3~v2.1.5
+     * 的运维脚本与既有测试继续可用；文件模式不得用于生产多进程部署。
+     *
+     * @return array<string,mixed>
+     */
+    public static function run(array $collected, ?AlertChannelInterface $channel = null, bool $useDatabase = true): array
+    {
+        return $useDatabase ? self::runWithDatabase($collected, $channel) : self::runWithFileState($collected, $channel);
+    }
+
+    /** @return array<string,mixed> */
+    private static function runWithDatabase(array $collected, ?AlertChannelInterface $channel = null): array
+    {
+        $channel ??= self::makeChannel();
+        $now = time();
+        $transition = AlertStateStore::evaluateAndTransition($collected, [self::class, 'evaluate'], $now);
+        $results = AlertStateStore::deliver($channel, $now);
+        foreach ($results as $result) {
+            self::appendLog(
+                is_array($result['event'] ?? null) ? $result['event'] : [],
+                [
+                    'ok' => (bool) ($result['sent'] ?? false),
+                    'attempts' => (int) ($result['attempts'] ?? 0),
+                    'error' => (string) ($result['error'] ?? ''),
+                ]
+            );
+        }
+        $backlog = AlertStateStore::backlog();
+        return [
+            'channel' => $channel->name(),
+            'firing_rules' => $transition['firing_rules'],
+            'events' => $transition['events'],
+            'results' => $results,
+            'sent' => count(array_filter($results, static fn (array $r): bool => (bool) ($r['sent'] ?? false))),
+            'failed' => count(array_filter($results, static fn (array $r): bool => !($r['sent'] ?? false))),
+            'backlog' => $backlog,
+        ];
+    }
+
+    /** 旧版文件状态路径：仅供显式 --state 的兼容场景使用，不得用于生产多进程。 */
+    public static function runWithFileState(array $collected, ?AlertChannelInterface $channel = null): array
     {
         $state = self::loadState();
         $state = self::updateConsecutive($state, $collected);
@@ -166,6 +209,24 @@ final class AlertDispatcher
         ];
     }
 
+    /** 运维入口：本地积压（pending/processing/dead），通道不可用时不得显示为已送达。 */
+    public static function backlog(): array
+    {
+        return AlertStateStore::backlog();
+    }
+
+    /** 运维入口：手动重投死信事件。 */
+    public static function redeliver(string $eventId, string $actor, string $reason): bool
+    {
+        return AlertStateStore::redeliver($eventId, $actor, $reason);
+    }
+
+    /** 运维入口：手动关闭告警并留下审计。 */
+    public static function close(string $dedupKey, string $actor, string $reason): bool
+    {
+        return AlertStateStore::close($dedupKey, $actor, $reason);
+    }
+
     /** @return array{ok:bool,attempts:int,error:string} */
     private static function sendWithRetry(AlertChannelInterface $channel, array $event): array
     {
@@ -190,7 +251,7 @@ final class AlertDispatcher
     }
 
     /** 白名单字段：绝不透传原始指标、口令、令牌或用户内容。 */
-    private static function sanitize(array $event): array
+    public static function sanitize(array $event): array
     {
         return [
             'dedup_key' => (string) ($event['dedup_key'] ?? ''),
@@ -204,7 +265,7 @@ final class AlertDispatcher
         ];
     }
 
-    private static function sanitizeError(string $error): string
+    public static function sanitizeError(string $error): string
     {
         if ($error === '') {
             return '';
@@ -240,7 +301,7 @@ final class AlertDispatcher
         return new LogChannel((string) config('monitoring.log_file'));
     }
 
-    private static function durationMinutes(string $rule): int
+    public static function durationMinutes(string $rule): int
     {
         $th = (array) config('monitoring.thresholds', []);
         return match ($rule) {

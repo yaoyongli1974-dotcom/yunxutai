@@ -4,7 +4,7 @@
 
 ## 最终判定：NO-GO（阶段性交付，非完整 v2.1.6 发布）
 
-本轮为“专项 A 实施 + 基线审查 + 诚实记录剩余缺口”的阶段性交付。代码已实际修改、测试已真实执行、问题已修复，但任务书要求的全部 P0/P1 专项未完成，禁止创建正式生产 Release。
+本轮为“专项 A + 专项 C 实施 + 基线审查 + 诚实记录剩余缺口”的阶段性交付。代码已实际修改、测试已真实执行、问题已修复，但任务书要求的全部 P0/P1 专项未完成，禁止创建正式生产 Release。
 
 ## 本轮实际交付
 
@@ -12,15 +12,16 @@
 |---|---|---|
 | 基线审查 | 完成 | `00_BASELINE_AUDIT.md` |
 | 专项 A：统一出站安全策略 | 完成 | `01_PROVIDER_NETWORK_SECURITY.md` |
-| 集成测试 | 258/258 通过 | `storage/logs/v216_phase_a_tests.log` |
+| 集成测试 | 267/267 通过 | `storage/logs/v216_phase_c_tests.log` |
 | PHPStan level 5 | 无错误 | `storage/logs/v216_phpstan.log` |
 | 新增安全测试 | 11 项全部通过 | `tests/integration/provider-ssrf-policy.php` |
-| 迁移 | 未新增/未破坏 | `09_DATABASE_MIGRATION_AUDIT.md` |
+| 专项 C：告警状态机 + Outbox | 完成（20 进程实测） | `03_ALERT_CONCURRENCY_AND_OUTBOX.md` |
+| 迁移 | 新增 1 个告警状态机迁移，重复执行通过 | `09_DATABASE_MIGRATION_AUDIT.md` |
 
 ## 验收清单状态（不得将未运行标记为 PASS）
 
 - 安全验收：Provider SSRF / DNS Rebinding / IPv4·IPv6 特殊地址 / TLS / 禁重定向 / 8 MiB / 图片格式 / 密钥脱敏 — **本轮专项 A 覆盖**；文件路径穿越、符号链接、越权、上传安全、审批一次性消费、ZIP 安全 — **未完成**。
-- 业务一致性：AI 幂等、不重复收费、告警并发一致、Webhook 恢复、隔离回滚 — **未完成**。
+- 业务一致性：告警并发一致、Webhook 失败恢复/积压暴露 — **本轮专项 C 覆盖**；AI 幂等、不重复收费、隔离回滚 — **未完成**。
 - 灾备：MySQL/MariaDB 联合恢复、RPO/RTO 实测 — **未完成**（仅沿用 v2.1.5 隔离库证据）。
 - 自动化：四矩阵 CI、Gitleaks、Secret Scan、容量门禁 — **本轮未执行/未改造**。
 - 兼容性：既有 247 项测试保留且全部通过，API 无破坏性变更，未删数据 — **保持**。

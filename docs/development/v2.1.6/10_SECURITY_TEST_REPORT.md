@@ -5,7 +5,8 @@
 | 检查 | 命令 | 结果 | 证据 |
 |---|---|---|---|
 | 集成测试（基线） | `bash bin/test.sh` | 247/247 | `storage/logs/v216_baseline_tests.log` |
-| 集成测试（改动后） | `bash bin/test.sh` | 258/258 | `storage/logs/v216_phase_a_tests.log` |
+| 集成测试（专项 A 后） | `bash bin/test.sh` | 258/258 | `storage/logs/v216_phase_a_tests.log` |
+| 集成测试（专项 C 后） | `bash bin/test.sh` | 267/267 | `storage/logs/v216_phase_c_tests.log` |
 | PHPStan level 5 | `vendor/bin/phpstan analyse --no-progress` | `[OK] No errors` | `storage/logs/v216_phpstan.log` |
 | PHP 语法 | `php -l`（全部改动文件） | 全部通过 | 命令输出 |
 
@@ -23,9 +24,13 @@
 10. 管理端模型拉取使用统一有界出站请求。
 11. ProcessingClient 复用统一策略，无独立判定副本。
 
+## 专项 C 新增测试（`tests/concurrency/alert-db-state-machine.php`，9 项全部通过）
+
+真实多进程 CLI 子进程共享数据库：20 进程触发/恢复/竞争、10 进程重复监控命令、死信积压与人工重投、人工关闭审计、脱敏、故障注入与租约过期恢复。详见 `03_ALERT_CONCURRENCY_AND_OUTBOX.md`。
+
 ## 未执行（禁止标记 PASS）
 
-- 文件审批并发消费、文件路径穿越/符号链接、ZIP 安全、20 进程告警并发、灾备联合恢复、1000 任务容量压测。
+- 文件审批并发消费、文件路径穿越/符号链接、ZIP 安全、灾备联合恢复、1000 任务容量压测。
 - Gitleaks / Secret Scan：本轮未执行（v2.1.5 有本地 Secret Scan 通过记录，但不作为本轮证据）。
 - 四矩阵 CI：本轮未执行。
 
