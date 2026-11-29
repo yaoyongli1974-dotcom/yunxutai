@@ -3,7 +3,8 @@
 declare(strict_types=1);
 /**
  * 备份完整性核验（L-03）：按 manifest 校验各产物 sha256/bytes，解压 gz 确认含建表语句与数据行。
- * 支持 AES-256-CBC 加密备份（manifest.encryption + key_fingerprint），密钥仅从环境变量 BACKUP_ENCRYPTION_KEY 读取。
+ * 支持 AES-256-GCM 认证加密备份（manifest v2：PBKDF2 派生 + GCM tag + HMAC 认证 manifest），
+ * 并兼容读取旧 AES-256-CBC 备份。密钥仅从环境变量 BACKUP_ENCRYPTION_KEY 读取。
  * 只读检查，不导入数据库。
  * 用法：php bin/restore-check.php <备份目录|backup.sql.gz>
  */
@@ -14,6 +15,24 @@ if (PHP_SAPI !== 'cli') { fwrite(STDERR, "仅限命令行运行\n"); exit(1); }
 $argv = $argv ?? [];
 $argc = count($argv);
 
+/** manifest 认证数据的规范化表示（需与 bin/backup.php 完全一致）。 */
+function sortManifestKeys(array $data): array
+{
+    ksort($data);
+    foreach ($data as $key => $value) {
+        if (is_array($value)) {
+            $data[$key] = sortManifestKeys($value);
+        }
+    }
+    return $data;
+}
+
+function manifestMacData(array $manifest): string
+{
+    unset($manifest['manifest_auth']);
+    return (string) json_encode(sortManifestKeys($manifest), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+}
+
 if (in_array('--help', $argv, true) || in_array('-h', $argv, true)) {
     $help = <<<'TXT'
 用法：php bin/restore-check.php <备份目录|backup.sql.gz>
@@ -21,9 +40,10 @@ if (in_array('--help', $argv, true) || in_array('-h', $argv, true)) {
   备份目录（推荐）：读取 manifest.json，逐一核对 database.sql.gz /
   uploads.tar.gz / verifications.tar.gz 是否存在且 sha256、bytes 与
   manifest 一致，再解压 database.sql.gz 统计 CREATE TABLE / INSERT INTO。
-  加密备份：manifest 标注 encryption=aes-256-cbc 时，需设置环境变量
-  BACKUP_ENCRYPTION_KEY；先校验密文 sha256/bytes，再解密并按明文校验。
-  密钥不写入备份目录，错误密钥会导致校验失败。
+  加密备份：manifest v2 标注 encryption=aes-256-gcm 时，需设置环境变量
+  BACKUP_ENCRYPTION_KEY；先验证 manifest 的 HMAC，再按 PBKDF2 参数派生密钥，
+  校验 GCM 认证标签并解密。旧 encryption=aes-256-cbc 备份仍兼容读取。
+  manifest 或密文任一被篡改、密钥错误都会导致校验失败。
   单文件 gz（旧版备份）：无 manifest 校验和可比，只检查 gzip 可读、
   含建表语句与数据行。
 
@@ -61,9 +81,41 @@ if ($isDir) {
         if (!is_array($manifest)) {
             $reasons[] = 'manifest.json 无法解析';
         } else {
-            $encrypted = ($manifest['encryption'] ?? null) === 'aes-256-cbc';
+            $cipher = (string) ($manifest['encryption'] ?? '');
+            $encrypted = in_array($cipher, ['aes-256-cbc', 'aes-256-gcm'], true);
+            $gcm = $cipher === 'aes-256-gcm';
             $encKey = null;
-            if ($encrypted) {
+            $authKey = null;
+            if ($gcm) {
+                // 先认证 manifest：防止攻击者同时改写校验字段与算法字段。
+                $mac = $manifest['manifest_auth'] ?? null;
+                $kdf = (string) ($manifest['kdf'] ?? '');
+                $salt = base64_decode((string) ($manifest['salt'] ?? ''), true);
+                $iterations = (int) ($manifest['iterations'] ?? 0);
+                if (!is_string($mac) || $kdf !== 'pbkdf2-hmac-sha256'
+                    || $salt === false || strlen($salt) !== 16 || $iterations < 1 || $iterations > 10000000) {
+                    $reasons[] = 'manifest v2 的 KDF/认证参数无效';
+                } else {
+                    $keyText = (string) (getenv('BACKUP_ENCRYPTION_KEY') ?: '');
+                    if ($keyText === '') {
+                        $reasons[] = '备份已加密但未提供 BACKUP_ENCRYPTION_KEY';
+                    } else {
+                        $encKey = hash_pbkdf2('sha256', $keyText, $salt, $iterations, 32, true);
+                        $authKey = hash_hmac('sha256', 'manifest-auth:v2|' . base64_encode($salt), $encKey, true);
+                        $fingerprint = substr(hash_hmac('sha256', 'fingerprint', $encKey), 0, 16);
+                        if (!hash_equals((string) ($manifest['key_fingerprint'] ?? ''), $fingerprint)) {
+                            $reasons[] = 'BACKUP_ENCRYPTION_KEY 指纹不匹配（密钥错误）';
+                            $encKey = null;
+                            $authKey = null;
+                        } elseif (!hash_equals($mac, hash_hmac('sha256', manifestMacData($manifest), $authKey))) {
+                            $reasons[] = 'manifest 认证失败（清单被篡改）';
+                            $encKey = null;
+                            $authKey = null;
+                        }
+                    }
+                }
+            } elseif ($encrypted) {
+                // 兼容旧版 AES-256-CBC 备份（原有 SHA-256 清单无认证能力）。
                 $keyText = (string) (getenv('BACKUP_ENCRYPTION_KEY') ?: '');
                 if ($keyText === '') {
                     $reasons[] = '备份已加密但未提供 BACKUP_ENCRYPTION_KEY';
@@ -105,18 +157,43 @@ if ($isDir) {
                             $reasons[] = "{$name}.enc 密文 bytes 不匹配";
                             continue;
                         }
-                        if ($encKey === null) {
+                        if ($encKey === null || ($gcm && $authKey === null)) {
                             $reasons[] = "{$name} 无法解密（密钥缺失或错误）";
                             continue;
                         }
                         $iv = base64_decode((string) ($meta['iv'] ?? ''), true);
-                        if ($iv === false || strlen($iv) !== 16) {
-                            $reasons[] = "{$name} IV 无效";
+                        $ivLength = $gcm ? 12 : 16;
+                        if ($iv === false || strlen($iv) !== $ivLength) {
+                            $reasons[] = "{$name} IV/Nonce 无效";
                             continue;
                         }
-                        $plain = openssl_decrypt((string) file_get_contents($path), 'aes-256-cbc', $encKey, OPENSSL_RAW_DATA, $iv);
+                        $tag = '';
+                        $aad = '';
+                        if ($gcm) {
+                            $tag = base64_decode((string) ($meta['tag'] ?? ''), true);
+                            if ($tag === false || strlen($tag) !== 16) {
+                                $reasons[] = "{$name} GCM 认证标签无效";
+                                continue;
+                            }
+                            $aad = (string) ($meta['aad'] ?? $nameText);
+                            if ($aad !== $nameText) {
+                                $reasons[] = "{$name} 关联数据不匹配（产物可能被替换）";
+                                continue;
+                            }
+                            $plain = openssl_decrypt(
+                                (string) file_get_contents($path),
+                                'aes-256-gcm',
+                                $encKey,
+                                OPENSSL_RAW_DATA,
+                                $iv,
+                                $tag,
+                                $aad
+                            );
+                        } else {
+                            $plain = openssl_decrypt((string) file_get_contents($path), 'aes-256-cbc', $encKey, OPENSSL_RAW_DATA, $iv);
+                        }
                         if ($plain === false) {
-                            $reasons[] = "{$name} 解密失败（密钥错误或密文损坏）";
+                            $reasons[] = "{$name} 解密/认证失败（密钥错误或密文被篡改）";
                             continue;
                         }
                         $tmp = @tempnam(sys_get_temp_dir(), 'yxt-restore-');

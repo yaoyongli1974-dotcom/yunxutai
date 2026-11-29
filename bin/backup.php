@@ -6,8 +6,9 @@ declare(strict_types=1);
  * 备份数据库与上传目录。
  * 用法：php bin/backup.php [--keep=14] [--no-uploads]
  * 产物：storage/backups/YYYYmmdd-HHMMSS/{database.sql.gz,uploads.tar.gz,verifications.tar.gz,manifest.json}
- * 配置 BACKUP_ENCRYPTION_KEY 后产物落盘为 *.enc（AES-256-CBC），明文随即删除；
- * manifest.json 的 files 段记录明文与密文 sha256/bytes，可用 bin/restore-check.php 核验。
+ * 配置 BACKUP_ENCRYPTION_KEY 后产物落盘为 *.enc（AES-256-GCM 认证加密），明文随即删除；
+ * 密钥经 PBKDF2-HMAC-SHA256 派生，manifest.json 由 HMAC-SHA256 认证，防止篡改；
+ * 旧 AES-256-CBC 备份仍可由 bin/restore-check.php 读取，但新备份不再产生 CBC 产物。
  * 异地存储策略见 docs/deployment.md，本脚本不自动上传。
  */
 
@@ -44,6 +45,24 @@ function mysqldumpNeedsNoColumnStatistics(): bool
         return false;
     }
     return preg_match('/\b(?:8|9)\.\d+\.\d+/', $version) === 1;
+}
+
+/** manifest 认证数据的规范化表示：递归排序键，排除认证字段本身。 */
+function sortManifestKeys(array $data): array
+{
+    ksort($data);
+    foreach ($data as $key => $value) {
+        if (is_array($value)) {
+            $data[$key] = sortManifestKeys($value);
+        }
+    }
+    return $data;
+}
+
+function manifestMacData(array $manifest): string
+{
+    unset($manifest['manifest_auth']);
+    return (string) json_encode(sortManifestKeys($manifest), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 }
 
 function run(array $command, array $env, ?string $stdoutFile = null): int
@@ -113,12 +132,42 @@ try {
     }
 
     // 所有产物落盘后再计算校验和并写入 manifest。
-    // 配置 BACKUP_ENCRYPTION_KEY 时对产物做 AES-256-CBC 加密；密钥不写入 manifest，仅存指纹用于校验。
+    // v2.1.2：AES-256-GCM 认证加密 + HMAC 认证 manifest；密钥不写入 manifest。
     $encryptionKey = (string) (getenv('BACKUP_ENCRYPTION_KEY') ?: '');
     if ($encryptionKey !== '' && strlen($encryptionKey) < 16) {
         throw new RuntimeException('BACKUP_ENCRYPTION_KEY 至少需要 16 个字符');
     }
-    $encKey = $encryptionKey !== '' ? hash('sha256', $encryptionKey, true) : null;
+    $keyVersion = (string) (getenv('BACKUP_KEY_VERSION') ?: 'v1');
+    $encrypted = $encryptionKey !== '';
+    $encKey = '';
+    $authKey = '';
+    $salt = '';
+    $iterations = 0;
+    if ($encrypted) {
+        // 非低熵口令直接作密钥：PBKDF2-HMAC-SHA256 派生，salt/iterations 随 manifest 保存，便于轮换。
+        $salt = random_bytes(16);
+        $iterations = 120000;
+        $encKey = hash_pbkdf2('sha256', $encryptionKey, $salt, $iterations, 32, true);
+        $authKey = hash_hmac('sha256', 'manifest-auth:v2|' . base64_encode($salt), $encKey, true);
+    }
+    $manifest = [
+        'manifest_version' => 2,
+        'backup_id' => $stamp,
+        'created_at' => date(DATE_ATOM),
+        'app_version' => APP_VERSION,
+        'database' => config('db.database'),
+        'db_version' => (string) Db::value('SELECT VERSION()'),
+        'php' => PHP_VERSION,
+        'uploads' => $includeUploads,
+        'encryption' => $encrypted ? 'aes-256-gcm' : null,
+        'key_version' => $encrypted ? $keyVersion : null,
+        'kdf' => $encrypted ? 'pbkdf2-hmac-sha256' : null,
+        'salt' => $encrypted ? base64_encode($salt) : null,
+        'iterations' => $encrypted ? $iterations : null,
+        'key_fingerprint' => $encrypted ? substr(hash_hmac('sha256', 'fingerprint', $encKey), 0, 16) : null,
+        'restore_compatibility' => ['min_app_version' => 'v2.1.2', 'cipher' => $encrypted ? 'aes-256-gcm' : 'none'],
+        'files' => [],
+    ];
     $files = [];
     foreach (['database.sql.gz', 'uploads.tar.gz', 'verifications.tar.gz'] as $artifact) {
         $path = $target . '/' . $artifact;
@@ -130,32 +179,35 @@ try {
             'sha256' => hash('sha256', $plaintext),
             'bytes' => strlen($plaintext),
         ];
-        if ($encKey !== null) {
-            $iv = random_bytes(16);
-            $ciphertext = openssl_encrypt($plaintext, 'aes-256-cbc', $encKey, OPENSSL_RAW_DATA, $iv);
-            if ($ciphertext === false) {
-                throw new RuntimeException('备份加密失败：' . $artifact);
+        if ($encrypted) {
+            $iv = random_bytes(12); // GCM nonce：每次备份/每个产物安全随机，禁止复用
+            $tag = '';
+            $ciphertext = openssl_encrypt($plaintext, 'aes-256-gcm', $encKey, OPENSSL_RAW_DATA, $iv, $tag, $artifact, 16);
+            if ($ciphertext === false || strlen($tag) !== 16) {
+                throw new RuntimeException('备份认证加密失败：' . $artifact);
             }
-            file_put_contents($path . '.enc', $ciphertext);
+            if (file_put_contents($path . '.enc', $ciphertext) === false) {
+                throw new RuntimeException('写入加密产物失败：' . $artifact);
+            }
             @chmod($path . '.enc', 0600);
             @unlink($path);
             $meta['encrypted'] = true;
             $meta['iv'] = base64_encode($iv);
+            $meta['tag'] = base64_encode($tag);
+            $meta['aad'] = $artifact;
             $meta['enc_sha256'] = hash('sha256', $ciphertext);
             $meta['enc_bytes'] = strlen($ciphertext);
         }
         $files[$artifact] = $meta;
     }
-
-    file_put_contents($target . '/manifest.json', json_encode([
-        'created_at' => date(DATE_ATOM),
-        'database' => config('db.database'),
-        'php' => PHP_VERSION,
-        'uploads' => $includeUploads,
-        'encryption' => $encKey !== null ? 'aes-256-cbc' : null,
-        'key_fingerprint' => $encKey !== null ? substr(hash('sha256', $encryptionKey), 0, 16) : null,
-        'files' => $files,
-    ], JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+    $manifest['files'] = $files;
+    if ($encrypted) {
+        $manifest['manifest_auth'] = hash_hmac('sha256', manifestMacData($manifest), $authKey);
+    }
+    if (file_put_contents($target . '/manifest.json', json_encode($manifest, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT)) === false) {
+        throw new RuntimeException('写入 manifest 失败');
+    }
+    @chmod($target . '/manifest.json', 0600);
 
     // 清理旧备份
     $entries = glob($backupRoot . '/*', GLOB_ONLYDIR) ?: [];

@@ -133,17 +133,33 @@ final class Storage
                 @unlink($target);
                 throw new HttpException(422, '图片内容无效或已损坏');
             }
-            // 保留原始文件副本，避免重新编码后无法追溯用户上传的原始字节。
+            // v2.1.2：原始字节必须可追溯。复制/校验失败即中止整个上传，
+            // 禁止继续重新编码覆盖目标文件，避免用户原始文件被永久破坏。
             $originalDir = self::uploadsPath('archives/original/' . date('Y/m'));
-            if ((is_dir($originalDir) || mkdir($originalDir, 0775, true) || is_dir($originalDir))) {
-                $originalPath = $originalDir . '/' . bin2hex(random_bytes(16)) . '.jpg';
-                if (copy($target, $originalPath)) {
-                    @chmod($originalPath, 0640);
-                    $originalStorageKey = 'archives/original/' . date('Y/m') . '/' . basename($originalPath);
-                    $originalKept = true;
-                }
+            if (!is_dir($originalDir) && !mkdir($originalDir, 0775, true) && !is_dir($originalDir)) {
+                @unlink($target);
+                throw new \RuntimeException('无法创建原始档案目录，上传已中止');
             }
-            imagejpeg($image, $target, 88);
+            $originalPath = $originalDir . '/' . bin2hex(random_bytes(16)) . '.jpg';
+            if (!copy($target, $originalPath)) {
+                @unlink($target);
+                @unlink($originalPath);
+                throw new \RuntimeException('保存原始档案副本失败，上传已中止');
+            }
+            @chmod($originalPath, 0640);
+            if (!hash_equals($originalSha256, (string) hash_file('sha256', $originalPath))) {
+                @unlink($target);
+                @unlink($originalPath);
+                throw new \RuntimeException('原始档案副本校验失败，上传已中止');
+            }
+            $originalStorageKey = 'archives/original/' . date('Y/m') . '/' . basename($originalPath);
+            $originalKept = true;
+            if (imagejpeg($image, $target, 88) === false) {
+                imagedestroy($image);
+                @unlink($target);
+                self::delete($originalStorageKey);
+                throw new \RuntimeException('处理后文件生成失败，上传已中止');
+            }
             imagedestroy($image);
             $method = 'jpeg_reencode_gd';
             $library = function_exists('gd_info') ? 'GD ' . (string) (gd_info()['GD Version'] ?? '') : 'GD';

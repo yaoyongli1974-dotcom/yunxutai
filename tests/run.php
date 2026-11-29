@@ -3143,7 +3143,7 @@ test('Round2 J：档案版本事务与删除状态机', function (): void {
 test('页脚显示版本号印记', function (): void {
     $home = http('GET', '/');
     check_contains($home['body'], 'site-footer__version');
-    check_contains($home['body'], 'v2.1.0');
+    check_contains($home['body'], 'v2.1.2');
 });
 
 test('代码审查：Db 拒绝非法列名', function (): void {
@@ -3658,6 +3658,73 @@ test('P1：取消工作流时步骤进入 cancelled 并记录转换', function (
     );
 });
 
+test('P1：取消采用状态 CAS 且幂等；完成态拒绝取消；历史与一致性核对完整', function (): void {
+    $owner = make_family_user('p1-cas');
+    $familyId = \App\Services\FamilyService::create($owner, 'CAS 家族', 'p1-cas-' . bin2hex(random_bytes(3)));
+    $id = \App\Services\AiWorkflowService::create($owner, $familyId, 'biography_draft', [
+        'text' => '祖父 1950 年参军。',
+    ], 'p1-cas-' . bin2hex(random_bytes(4)));
+
+    \App\Services\AiWorkflowService::cancel($owner, $id);
+    \App\Services\AiWorkflowService::cancel($owner, $id); // 重复取消必须幂等
+    check(
+        (string) \App\Core\Db::value('SELECT status FROM ai_workflows WHERE id = ?', [$id]) === 'cancelled',
+        '重复取消后状态应保持 cancelled'
+    );
+    check(
+        db_count('ai_workflow_status_history', "workflow_id = ? AND to_status = 'cancelled'", [$id]) === 1,
+        '重复取消不得产生第二条工作流状态历史'
+    );
+
+    $finished = \App\Services\AiWorkflowService::create($owner, $familyId, 'biography_draft', [
+        'text' => '祖母 1952 年入学。',
+    ], 'p1-cas-done-' . bin2hex(random_bytes(4)));
+    \App\Services\AiWorkflowService::process($finished, 'p1-cas-worker');
+    check(
+        (string) \App\Core\Db::value('SELECT status FROM ai_workflows WHERE id = ?', [$finished]) === 'completed',
+        '正常执行应进入 completed'
+    );
+    $rejected = false;
+    try {
+        \App\Services\AiWorkflowService::cancel($owner, $finished);
+    } catch (\App\Core\HttpException $e) {
+        $rejected = $e->getStatusCode() === 422;
+    }
+    check($rejected, 'completed 任务必须拒绝取消');
+    check(
+        (string) \App\Core\Db::value('SELECT status FROM ai_workflows WHERE id = ?', [$finished]) === 'completed',
+        '拒绝取消后状态不得被覆盖'
+    );
+
+    // 故障注入：旧 Worker 持有过期 fencing token，取消后不得写回完成结果。
+    $stale = \App\Services\AiWorkflowService::create($owner, $familyId, 'biography_draft', [
+        'text' => '外祖父 1960 年返乡。',
+    ], 'p1-cas-stale-' . bin2hex(random_bytes(4)));
+    \App\Core\Db::update('ai_workflows', [
+        'status' => 'processing',
+        'locked_by' => 'p1-cas-old-worker',
+        'lock_version' => 7,
+        'lease_until' => date('Y-m-d H:i:s', time() + 900),
+    ], 'id = ?', [$stale]);
+    \App\Services\AiWorkflowService::cancel($owner, $stale);
+    $staleRejected = false;
+    try {
+        \App\Services\AiWorkflowService::process($stale, 'p1-cas-old-worker', 7);
+    } catch (\Throwable $e) {
+        $staleRejected = true;
+    }
+    check($staleRejected, '取消后旧 Worker 提交必须被拒绝');
+    check(
+        (string) \App\Core\Db::value('SELECT status FROM ai_workflows WHERE id = ?', [$stale]) === 'cancelled',
+        '旧 Worker 不得把已取消任务改写为 completed'
+    );
+
+    foreach ([$id, $finished] as $targetId) {
+        $result = \App\Services\AiWorkflowService::reconcileWorkflowStatus((int) $targetId);
+        check($result['issues'] === [], '一致性核对应无异常：' . json_encode($result['issues'], JSON_UNESCAPED_UNICODE));
+    }
+});
+
 test('P1：任务状态 API 返回真实步骤进度与可执行动作', function (): void {
     $owner = make_family_user('p1-api');
     $familyId = \App\Services\FamilyService::create($owner, '状态 API 家族', 'p1-api-' . bin2hex(random_bytes(3)));
@@ -3878,6 +3945,47 @@ test('P4：JPEG 原始哈希与处理后哈希分别记录且可追溯', functio
     @unlink($tmp);
 });
 
+test('P4：原始副本无法保存时上传中止，不落库且不留孤儿文件', function (): void {
+    $owner = make_family_user('p4-copyfail');
+    $familyId = \App\Services\FamilyService::create($owner, '副本失败家族', 'p4-copyfail-' . bin2hex(random_bytes(3)));
+    $archiveId = \App\Services\ArchiveService::create($owner, $familyId, ['title' => '副本失败档案', 'privacy' => 'private']);
+    $tmp = sys_get_temp_dir() . '/p4-copyfail-' . bin2hex(random_bytes(4)) . '.jpg';
+    $image = imagecreatetruecolor(16, 16);
+    imagefill($image, 0, 0, imagecolorallocate($image, 40, 80, 120));
+    imagejpeg($image, $tmp, 70);
+    imagedestroy($image);
+
+    // 故障注入：把原始目录路径替换为普通文件，使 mkdir/copy 必然失败。
+    $originalDir = \App\Core\Storage::uploadsPath('archives/original/' . date('Y/m'));
+    $processedDir = \App\Core\Storage::uploadsPath('archives/' . date('Y/m'));
+    $backupDir = $originalDir . '.p4copyfail-bak';
+    $parent = dirname($originalDir);
+    if (!is_dir($parent)) {
+        @mkdir($parent, 0775, true);
+    }
+    $hadDir = is_dir($originalDir);
+    if ($hadDir) {
+        @rename($originalDir, $backupDir);
+    }
+    @file_put_contents($originalDir, 'block-original-copy');
+    $before = is_dir($processedDir) ? count(glob($processedDir . '/*') ?: []) : 0;
+    try {
+        login((string) $owner['email'], 'FamilyTest@123');
+        http('POST', '/archives/' . $archiveId . '/files', [
+            '_token' => csrf_token('/archives/' . $archiveId),
+        ], ['file' => $tmp], false);
+        check(db_count('archive_files', 'archive_id = ?', [$archiveId]) === 0, '原始副本保存失败不得写入档案文件记录');
+        $after = is_dir($processedDir) ? count(glob($processedDir . '/*') ?: []) : 0;
+        check($after === $before, '失败上传不得留下孤儿处理文件');
+    } finally {
+        @unlink($originalDir);
+        if ($hadDir) {
+            @rename($backupDir, $originalDir);
+        }
+        @unlink($tmp);
+    }
+});
+
 test('P4：伪造图片签名与多态内容被拒绝', function (): void {
     $owner = make_family_user('p4-forged');
     $familyId = \App\Services\FamilyService::create($owner, '伪造家族', 'p4-forged-' . bin2hex(random_bytes(3)));
@@ -4061,8 +4169,17 @@ test('P7：加密备份需正确密钥核验，错误密钥与篡改均失败', 
     check(is_file($manifestPath), '缺少 manifest');
     $manifest = json_decode((string) file_get_contents($manifestPath), true);
     check(is_array($manifest), 'manifest 解析失败');
-    check(($manifest['encryption'] ?? null) === 'aes-256-cbc', 'manifest 未记录加密方式');
-    check(($manifest['key_fingerprint'] ?? null) === substr(hash('sha256', $key), 0, 16), '密钥指纹不符');
+    check(($manifest['encryption'] ?? null) === 'aes-256-gcm', 'manifest 未记录 AES-256-GCM 认证加密');
+    check(($manifest['manifest_version'] ?? null) === 2, 'manifest 版本应为 2');
+    check(is_string($manifest['manifest_auth'] ?? null), 'manifest 必须携带 HMAC 认证');
+    check(($manifest['kdf'] ?? null) === 'pbkdf2-hmac-sha256', '密钥必须经 PBKDF2 派生');
+    $dbMeta = $manifest['files']['database.sql.gz'] ?? [];
+    $tagBytes = base64_decode((string) ($dbMeta['tag'] ?? ''), true);
+    check(is_string($tagBytes) && strlen($tagBytes) === 16, 'GCM 认证标签缺失或长度错误');
+    $saltBytes = base64_decode((string) ($manifest['salt'] ?? ''), true);
+    $derivedKey = $saltBytes === false ? '' : hash_pbkdf2('sha256', $key, $saltBytes, (int) $manifest['iterations'], 32, true);
+    $expectedFingerprint = $derivedKey === '' ? '' : substr(hash_hmac('sha256', 'fingerprint', $derivedKey), 0, 16);
+    check(($manifest['key_fingerprint'] ?? null) === $expectedFingerprint, '密钥指纹不符（PBKDF2 + HMAC）');
     check(!is_file($dir . '/database.sql.gz') && is_file($dir . '/database.sql.gz.enc'), '明文未删除或密文不存在');
     check(!array_key_exists('BACKUP_ENCRYPTION_KEY', $manifest), '密钥不得写入 manifest');
 
@@ -4086,6 +4203,33 @@ test('P7：加密备份需正确密钥核验，错误密钥与篡改均失败', 
     $tamperRc = 0;
     exec('BACKUP_ENCRYPTION_KEY=' . escapeshellarg($key) . ' php ' . escapeshellarg($checkScript) . ' ' . escapeshellarg($dir) . ' 2>&1', $tamperOut, $tamperRc);
     check($tamperRc === 1, '密文篡改应核验失败');
+    file_put_contents($encPath, $original);
+
+    // v2.1.2：manifest 认证（含标签字段）被篡改时必须拒绝恢复。
+    $manifestOriginal = (string) file_get_contents($manifestPath);
+    $manifestTampered = json_decode($manifestOriginal, true);
+    $manifestTampered['app_version'] = 'tampered-by-attacker';
+    file_put_contents($manifestPath, json_encode($manifestTampered, JSON_PRETTY_PRINT));
+    $manifestOut = [];
+    $manifestRc = 0;
+    exec('BACKUP_ENCRYPTION_KEY=' . escapeshellarg($key) . ' php ' . escapeshellarg($checkScript) . ' ' . escapeshellarg($dir) . ' 2>&1', $manifestOut, $manifestRc);
+    check($manifestRc === 1, 'manifest 篡改应核验失败');
+    file_put_contents($manifestPath, $manifestOriginal);
+
+    $tagTampered = json_decode($manifestOriginal, true);
+    $tagTampered['files']['database.sql.gz']['tag'] = base64_encode(str_repeat("\0", 16));
+    file_put_contents($manifestPath, json_encode($tagTampered, JSON_PRETTY_PRINT));
+    $tagOut = [];
+    $tagRc = 0;
+    exec('BACKUP_ENCRYPTION_KEY=' . escapeshellarg($key) . ' php ' . escapeshellarg($checkScript) . ' ' . escapeshellarg($dir) . ' 2>&1', $tagOut, $tagRc);
+    check($tagRc === 1, '认证标签字段篡改应核验失败');
+    file_put_contents($manifestPath, $manifestOriginal);
+
+    file_put_contents($encPath, substr($original, 0, intdiv(strlen($original), 2)));
+    $truncatedOut = [];
+    $truncatedRc = 0;
+    exec('BACKUP_ENCRYPTION_KEY=' . escapeshellarg($key) . ' php ' . escapeshellarg($checkScript) . ' ' . escapeshellarg($dir) . ' 2>&1', $truncatedOut, $truncatedRc);
+    check($truncatedRc === 1, '文件截断应核验失败');
     file_put_contents($encPath, $original);
 
     foreach (glob($dir . '/*') ?: [] as $file) {

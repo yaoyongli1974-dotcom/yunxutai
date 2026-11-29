@@ -6,7 +6,7 @@ declare(strict_types=1);
  * 2.0 AI 工作流 Worker（旧 AiJob 仍由 bin/ai-worker.php 处理）。
  *
  * 用法：
- *   php bin/ai-workflow-worker.php --limit=5 --max-runtime=300
+ *   php bin/ai-workflow-worker.php --limit=1 --max-runtime=300
  *   php bin/ai-workflow-worker.php --once=1        # 单次执行，适合 cron / 测试
  *
  * 具备：fencing token 领取、SIGTERM/SIGINT 优雅停止、SIGALRM 续租、
@@ -23,7 +23,9 @@ if (PHP_SAPI !== 'cli') {
 }
 
 $options = getopt('', ['limit::', 'max-runtime::', 'once::']);
-$limit = max(1, min(50, (int) ($options['limit'] ?? 5)));
+// v2.1.2：默认只领取一条。领取即占用租约，而本 Worker 串行执行；
+// 批量领取会让尚未开始执行的任务提前过期。多 Worker 并发由各自进程承担。
+$limit = max(1, min(50, (int) ($options['limit'] ?? 1)));
 $maxRuntime = max(1, (int) ($options['max-runtime'] ?? config('ai.workflow_timeout_seconds', 1800)));
 $heartbeatSeconds = max(5, intdiv(max(60, (int) config('ai.worker_lease_seconds', 900)), 3));
 $once = array_key_exists('once', $options);
