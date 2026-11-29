@@ -10,7 +10,8 @@
 | 集成测试（专项 D 后） | `bash bin/test.sh` | 276/276 | `storage/logs/v216_phase_d_final.log` |
 | 并发稳定性复跑（事务修复后） | `bash bin/test.sh` ×3 | 全通过 ×3 | `storage/logs/v216_phase_d_fix{1,2,3}.log` |
 | 集成测试（专项 B 后） | `bash bin/test.sh` | 284/284 | `storage/logs/v216_phase_b_final.log` |
-| PHPStan level 5 | `vendor/bin/phpstan analyse --no-progress` | `[OK] No errors` | `storage/logs/v216_phase_b_phpstan.log` |
+| 集成测试（专项 E 后） | `bash bin/test.sh` | 292/292 | `storage/logs/v216_phase_e_tests.log` |
+| PHPStan level 5 | `vendor/bin/phpstan analyse --no-progress` | `[OK] No errors` | `storage/logs/v216_phase_e_phpstan.log` |
 | Secret Scan | `bash bin/secret-scan.sh` | 通过 | `storage/logs/v216_phase_b_secret.log` |
 | PHP 语法 | `php -l`（全部改动文件） | 全部通过 | 命令输出 |
 
@@ -40,9 +41,13 @@
 
 request_id 生成、成功同键重复预约拒绝、不确定结果禁止重发、RETRYABLE 才允许新 request_id、异常分类矩阵、人工对账幂等与积压列表、10 进程并发预约仅 1 个成功、对账 CLI 输出与脱敏。
 
+## 专项 E 新增测试（`tests/integration/file-asset-lifecycle.php`，8 项全部通过）
+
+令牌摘要存储、撤销/哈希不符/过期拒绝、隔离—回滚—一次性消费闭环、10 进程并发消费仅 1 成功、状态机拒绝 DELETED 与跳步、引用核对只读、v2.1.5 兼容令牌一次性消费。
+
 ## 未执行（禁止标记 PASS）
 
-- 文件审批并发消费（专项 E）、ZIP 安全、灾备联合恢复、1000 任务容量压测。
+- ZIP 安全、灾备联合恢复、1000 任务容量压测。
 - Gitleaks：本轮未执行；Secret Scan 已按上表执行并通过。
 - 四矩阵 CI：本轮未执行。
 

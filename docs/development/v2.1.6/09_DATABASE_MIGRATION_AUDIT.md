@@ -12,9 +12,14 @@
   - 不改动 `ai_workflows` / `ai_orders` 既有结构；不删除、不重置任何数据；不虚构用户账务流水。
   - `GET_LOCK` / `RELEASE_LOCK`、`SELECT … FOR UPDATE`、version CAS 均为 MySQL 8.4 / MariaDB 11 通用能力。
 
+- `20261130_004_file_asset_lifecycle.php`：新增 `file_assets`、`file_asset_approvals`、`file_asset_events` 三张 InnoDB 表（utf8mb4）。
+  - `CREATE TABLE IF NOT EXISTS`；`asset_id`、`relative_path`、令牌摘要均建唯一约束，新表无历史重复数据。
+  - 审批令牌只保存 SHA-256 摘要，不保存明文；不修改/删除既有文件与用户数据。
+  - `GET_LOCK`、`FOR UPDATE`、version CAS 与 `INSERT IGNORE` 为两库通用能力。
+
 ## 迁移执行验证（真实）
 - `bin/test.sh` 内 `bin/migrate-v2.php` 连续执行两次（含重复执行验证），日志 `storage/logs/test-migrate.log`、`storage/logs/test-migrate-rerun.log`。
-- 迁移后 284/284 集成测试通过，其中 9 项告警并发测试、8 项 Provider 幂等测试直接读写上述新表。
+- 迁移后 292/292 集成测试通过，其中 9 项告警并发测试、8 项 Provider 幂等测试、8 项资产生命周期测试直接读写上述新表。
 - 不使用 `BASE_PATH` 等与 PHPStan 基线冲突的写法；PHPStan L5 无错误。
 
 ## 未验证项（不得宣称通过）

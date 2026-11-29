@@ -4268,6 +4268,7 @@ require __DIR__ . '/integration/provider-ssrf-policy.php';
 require __DIR__ . '/integration/file-path-security.php';
 require __DIR__ . '/concurrency/alert-db-state-machine.php';
 require __DIR__ . '/integration/provider-idempotency.php';
+require __DIR__ . '/integration/file-asset-lifecycle.php';
 
 echo "\n========== 结果 ==========\n";
 echo "通过：{$passed}，失败：{$failed}\n";
