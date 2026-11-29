@@ -14,6 +14,10 @@
 
 CI 配置 `.github/workflows/ci.yml` 保持四矩阵（PHP 8.4/8.5 × MySQL 8.4/MariaDB 11），含 gitleaks、secret-scan、php -l、node --check、PHPStan L5、bin/test.sh、迁移状态/重复执行、Doctor。本轮**未删除测试、未降低 PHPStan 等级、未跳过核心门禁、未吞异常、未把失败退出码改成成功**。
 
-## CI Run 链接
+## CI Run 链接（已回填）
 
-状态：BLOCKED（未提供可用的远端 CI Run 链接）。仓库存在 `origin` GitHub remote，但本会话未执行 push，也没有远端 workflow run 的可核验证据；不伪造 Run ID。解阻：维护者推送 `v2.1.3` 分支/tag 后，从 GitHub Actions 页面回填 Run URL。
+- Run ID：`46223786003`
+- URL：https://github.com/yaoyongli1974-dotcom/yunxutai/actions/runs/46223786003
+- 提交 SHA：`370c1efdfcae3084bcc50565555d7a82461bc713`
+- 结论：`success`；四矩阵全部成功：`tests (8.4, mysql:8.4)`、`tests (8.5, mysql:8.4)`、`tests (8.4, mariadb:11)`、`tests (8.5, mariadb:11)`。
+- 门禁步骤（gitleaks、本地 secret scan、PHP 语法、小程序 JS 语法、PHPStan L5、全量集成套件、迁移状态/重复执行、Doctor）全部通过。
