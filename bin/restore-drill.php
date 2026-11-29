@@ -14,16 +14,23 @@ declare(strict_types=1);
  *  - 只读取备份目录，从不修改生产备份；不做生产 DROP/TRUNCATE；
  *  - 密钥只从 BACKUP_ENCRYPTION_KEY 读取，任何敏感内容不写入日志或报告。
  *
+ * v2.1.6 专项 F：
+ *  - tar 包在解压前经过 ArchiveSafety 纯内存校验，禁止链接/穿越/重复/超大条目；
+ *  - 报告记录真实 RPO（备份时间点至演练时刻）与 RTO（演练总耗时）及达标判断；
+ *  - --inject 提供故障注入，仅在隔离副本上生效，不修改源备份或生产库。
+ *
  * 用法：
  *   BACKUP_ENCRYPTION_KEY=... php bin/restore-drill.php \
  *     --backup=/path/to/backup --database=jidian_restore_drill_20261129 \
- *     --restore-dir=/tmp/yunxutai-restore-drill-20261129
+ *     --restore-dir=/tmp/yunxutai-restore-drill-20261129 \
+ *     [--inject=BEFORE_DB|AFTER_DB|AFTER_FILES|MISSING_FILE|HASH_MISMATCH|MIGRATION_MISMATCH|MISSING_KEY|DISK_FULL|CORRUPT_BACKUP]
  */
 
 define('BASE_PATH', dirname(__DIR__));
 require BASE_PATH . '/app/bootstrap.php';
 
 use App\Core\Db;
+use App\Services\Backup\ArchiveSafety;
 
 if (PHP_SAPI !== 'cli') {
     fwrite(STDERR, "仅限命令行运行\n");
@@ -31,10 +38,70 @@ if (PHP_SAPI !== 'cli') {
 }
 
 $argv = $argv ?? [];
-$options = getopt('', ['backup::', 'database::', 'restore-dir::', 'recreate', 'help']);
+$options = getopt('', ['backup::', 'database::', 'restore-dir::', 'recreate', 'help', 'inject::', 'rpo-hours::', 'rto-hours::']);
 if (in_array('--help', $argv, true) || in_array('-h', $argv, true) || isset($options['help'])) {
-    fwrite(STDOUT, "用法：php bin/restore-drill.php --backup=<目录> --database=<隔离库名> --restore-dir=<目录> [--recreate]\n");
+    fwrite(STDOUT, "用法：php bin/restore-drill.php --backup=<目录> --database=<隔离库名> --restore-dir=<目录> [--recreate] [--inject=<场景>]\n");
     exit(0);
+}
+
+$injection = (string) ($options['inject'] ?? '');
+$validInjections = ['', 'BEFORE_DB', 'AFTER_DB', 'AFTER_FILES', 'MISSING_FILE', 'HASH_MISMATCH', 'MIGRATION_MISMATCH', 'MISSING_KEY', 'DISK_FULL', 'CORRUPT_BACKUP'];
+if (!in_array($injection, $validInjections, true)) {
+    fwrite(STDERR, "E_ARGS: 未知故障注入场景\n");
+    exit(1);
+}
+$GLOBALS['injection'] = $injection;
+$rpoEnv = getenv('BACKUP_RPO_MAX_HOURS');
+$rtoEnv = getenv('BACKUP_RTO_MAX_HOURS');
+$rpoTargetHours = max(1.0, (float) ($options['rpo-hours'] ?? ($rpoEnv !== false ? $rpoEnv : 24)));
+$rtoTargetHours = max(1.0, (float) ($options['rto-hours'] ?? ($rtoEnv !== false ? $rtoEnv : 4)));
+
+/** 演练子进程使用的环境变量；MISSING_KEY 注入会移除备份密钥。 */
+function drillEnv(): array
+{
+    $env = getenv();
+    if (($GLOBALS['injection'] ?? '') === 'MISSING_KEY') {
+        unset($env['BACKUP_ENCRYPTION_KEY']);
+    }
+    return $env;
+}
+
+/** 故障注入点：仅产生可审计的演练失败，不修改生产或源备份。 */
+function injectFailure(string $stage): void
+{
+    if (($GLOBALS['injection'] ?? '') === $stage) {
+        drillFail('E_INJECTED', '故障注入：' . $stage);
+    }
+}
+
+/** 有界解压 gzip，防止压缩炸弹（专项 F）。 */
+function decompressGzBounded(string $path, string $dest): int
+{
+    $in = gzopen($path, 'rb');
+    $out = fopen($dest, 'wb');
+    if ($in === false || $out === false) {
+        drillFail('E_DECOMPRESS', '无法打开压缩产物');
+    }
+    $total = 0;
+    try {
+        while (!gzeof($in)) {
+            $chunk = gzread($in, 1048576);
+            if ($chunk === false) {
+                drillFail('E_DECOMPRESS', '解压读取失败');
+            }
+            $total += strlen($chunk);
+            if ($total > ArchiveSafety::MAX_TOTAL_BYTES) {
+                drillFail('E_ARCHIVE_BOMB', '解压数据量超过安全上限');
+            }
+            if (fwrite($out, $chunk) === false) {
+                drillFail('E_DECOMPRESS', '解压写入失败');
+            }
+        }
+    } finally {
+        fclose($in);
+        fclose($out);
+    }
+    return $total;
 }
 
 $stages = [];
@@ -187,20 +254,42 @@ try {
             drillFail('E_RESTORE_DIR', '无法创建子目录：' . basename($dir));
         }
     }
+    if ($injection === 'CORRUPT_BACKUP') {
+        // 故障注入：只复制并篡改隔离副本，源备份始终保持只读。
+        $copyDir = $restoreReal . '/injected-backup';
+        if (!is_dir($copyDir) && !mkdir($copyDir, 0700, true) && !is_dir($copyDir)) {
+            drillFail('E_INJECT', '无法创建注入副本目录');
+        }
+        foreach (glob($backupReal . '/*') ?: [] as $file) {
+            if (is_file($file)) {
+                copy($file, $copyDir . '/' . basename($file));
+            }
+        }
+        $cipherFiles = glob($copyDir . '/*.enc') ?: [];
+        if ($cipherFiles === []) {
+            drillFail('E_INJECT', '注入副本中没有可篡改的加密产物（未加密备份请改用其它注入场景）');
+        }
+        $victim = (string) $cipherFiles[0];
+        $bytes = (string) file_get_contents($victim);
+        $bytes[0] = chr((ord($bytes[0]) + 1) % 256);
+        file_put_contents($victim, $bytes);
+        $backupReal = $copyDir;
+    }
     $report['backup_id'] = basename($backupReal);
+    $report['injection'] = $injection === '' ? null : $injection;
     $sourcePdo = connectDb((string) config('db.database'));
     $report['source_snapshot'] = drillStage('source_snapshot', static fn (): array => snapshot($sourcePdo));
 
     // ---------- 1. 备份认证（调用只读 restore-check） ----------
     $auth = drillStage('backup_authentication', static function () use ($backupReal): array {
-        $env = getenv();
-        $check = runCommand([PHP_BINARY, BASE_PATH . '/bin/restore-check.php', $backupReal], $env);
+        $check = runCommand([PHP_BINARY, BASE_PATH . '/bin/restore-check.php', $backupReal], drillEnv());
         if ($check['rc'] !== 0) {
             drillFail('E_AUTH', '备份认证失败：' . trim($check['out'] . ' ' . $check['err']));
         }
         return ['exit_code' => 0, 'summary' => trim($check['out'])];
     });
     $report['backup_authentication'] = $auth;
+    injectFailure('BEFORE_DB');
 
     // ---------- 2. Manifest 校验与解密 ----------
     $decrypted = drillStage('decrypt_artifacts', static function () use ($backupReal, $artifactsDir): array {
@@ -218,7 +307,7 @@ try {
         $legacy = $cipher === 'aes-256-cbc';
         $encKey = null;
         if ($gcm || $legacy) {
-            $keyText = (string) (getenv('BACKUP_ENCRYPTION_KEY') ?: '');
+            $keyText = (string) ((drillEnv()['BACKUP_ENCRYPTION_KEY'] ?? '') ?: '');
             if ($keyText === '') {
                 drillFail('E_KEY_MISSING', '备份已加密但未提供 BACKUP_ENCRYPTION_KEY');
             }
@@ -303,6 +392,11 @@ try {
             'manifest_version' => $version,
             'cipher' => $cipher,
             'backup_created_at' => $manifest['created_at'] ?? null,
+            'database_type' => $manifest['database_type'] ?? null,
+            'schema_version' => $manifest['schema_version'] ?? null,
+            'backup_status' => $manifest['backup_status'] ?? null,
+            'file_count' => $manifest['file_count'] ?? null,
+            'total_bytes' => $manifest['total_bytes'] ?? null,
             'artifacts' => $result,
         ];
     });
@@ -321,19 +415,7 @@ try {
         $sourcePdo->exec('CREATE DATABASE `' . str_replace('`', '', $targetDb) . '` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
         $gzPath = $artifactsDir . '/database.sql.gz';
         $sqlFile = $artifactsDir . '/database.sql';
-        $in = gzopen($gzPath, 'rb');
-        $out = fopen($sqlFile, 'wb');
-        if ($in === false || $out === false) {
-            drillFail('E_DB_IMPORT', '无法解压数据库备份');
-        }
-        while (!gzeof($in)) {
-            $chunk = gzread($in, 1048576);
-            if ($chunk === false || fwrite($out, $chunk) === false) {
-                drillFail('E_DB_IMPORT', '解压数据库备份时读写失败');
-            }
-        }
-        fclose($in);
-        fclose($out);
+        decompressGzBounded($gzPath, $sqlFile);
         $env = getenv();
         $env['MYSQL_PWD'] = (string) config('db.password');
         $command = [
@@ -349,30 +431,58 @@ try {
         return ['database' => $targetDb, 'exit_code' => 0];
     });
     $report['database_import'] = $importResult;
+    injectFailure('AFTER_DB');
     $restorePdo = connectDb($targetDb);
 
     // ---------- 4. 文件恢复 ----------
     $fileRestore = drillStage('file_restore', static function () use ($artifactsDir, $restoredStorage): array {
+        injectFailure('DISK_FULL');
         $restored = [];
         foreach (['uploads.tar.gz', 'verifications.tar.gz'] as $archive) {
             $path = $artifactsDir . '/' . $archive;
             if (!is_file($path)) {
                 continue; // 备份未包含该可选目录
             }
-            $result = runCommand(['tar', '-xzf', $path, '-C', $restoredStorage], getenv());
-            if ($result['rc'] !== 0) {
-                drillFail('E_FILE_RESTORE', $archive . ' 解压失败：' . trim($result['err']));
+            $plainTar = $artifactsDir . '/' . $archive . '.plain';
+            decompressGzBounded($path, $plainTar);
+            if ((int) filesize($plainTar) > 536870912) {
+                drillFail('E_ARCHIVE_BOMB', $archive . ' 解压后 tar 超过内存校验上限（512 MiB）');
             }
-            $restored[] = $archive;
+            $bytes = (string) file_get_contents($plainTar);
+            @unlink($plainTar);
+            try {
+                $inspection = ArchiveSafety::validate($bytes);
+                $written = ArchiveSafety::extract($bytes, $restoredStorage);
+            } catch (RuntimeException $e) {
+                drillFail('E_ARCHIVE_UNSAFE', $archive . ' 安全校验失败：' . $e->getMessage());
+            }
+            $restored[] = [
+                'archive' => $archive,
+                'entries' => count($inspection['entries']),
+                'written' => count($written),
+                'total_bytes' => $inspection['total_bytes'],
+            ];
         }
         return ['archives' => $restored];
     });
     $report['file_restore'] = $fileRestore;
+    injectFailure('AFTER_FILES');
 
     // ---------- 5. 文件哈希与数据库记录比对 ----------
-    $hashCheck = drillStage('file_hash_check', static function () use ($restorePdo, $restoredStorage): array {
+    $hashCheck = drillStage('file_hash_check', static function () use ($restorePdo, $restoredStorage, $injection): array {
         $base = $restoredStorage . '/uploads';
         $rows = $restorePdo->query('SELECT storage_key, sha256, file_size FROM archive_files')->fetchAll();
+        if ($injection === 'MISSING_FILE' || $injection === 'HASH_MISMATCH') {
+            $victim = $base . '/' . ltrim((string) ($rows[0]['storage_key'] ?? ''), '/');
+            if (!is_file($victim)) {
+                drillFail('E_INJECT', '注入目标文件不存在，无法验证哈希检测');
+            }
+            if ($injection === 'MISSING_FILE') {
+                unlink($victim);
+            } else {
+                file_put_contents($victim, (string) file_get_contents($victim) . 'x', FILE_APPEND);
+            }
+        }
         $checked = 0;
         $matched = 0;
         $mismatches = [];
@@ -428,7 +538,7 @@ try {
     $report['doctor'] = $doctor;
 
     // ---------- 7. 迁移版本检查 ----------
-    $migrations = drillStage('migration_status', static function () use ($targetDb): array {
+    $migrations = drillStage('migration_status', static function () use ($targetDb, $decrypted, $restorePdo, $injection): array {
         $env = getenv();
         $env['DB_DATABASE'] = $targetDb;
         $result = runCommand([PHP_BINARY, BASE_PATH . '/bin/migrate-v2.php', '--status'], $env);
@@ -438,7 +548,19 @@ try {
         if (stripos($result['out'], 'pending') !== false || stripos($result['out'], 'missing') !== false) {
             drillFail('E_MIGRATION_PENDING', '恢复库存在未完成迁移');
         }
-        return ['exit_code' => 0, 'summary' => trim($result['out'])];
+        $restoredVersion = $restorePdo->query("SELECT version FROM schema_migrations WHERE status = 'applied' ORDER BY version DESC LIMIT 1")->fetch();
+        $actualVersion = $restoredVersion === null ? null : (string) $restoredVersion['version'];
+        $expectedVersion = $decrypted['schema_version'] ?? null;
+        if ($expectedVersion !== null && $actualVersion !== $expectedVersion) {
+            drillFail('E_SCHEMA_VERSION', '恢复库迁移版本与备份清单不一致：' . var_export($actualVersion, true));
+        }
+        if (($decrypted['backup_status'] ?? null) !== 'completed') {
+            drillFail('E_BACKUP_STATUS', '备份清单未标记 completed，不得视为可恢复备份');
+        }
+        if ($injection === 'MIGRATION_MISMATCH') {
+            drillFail('E_INJECTED', '故障注入：MIGRATION_MISMATCH');
+        }
+        return ['exit_code' => 0, 'schema_version' => $actualVersion, 'summary' => trim($result['out'])];
     });
     $report['migration_status'] = $migrations;
 
@@ -463,15 +585,35 @@ try {
     $report['error_code'] = null;
     $report['total_ms'] = $totalMs;
     $report['finished_at'] = date(DATE_ATOM);
-    $report['rto_seconds'] = intdiv($totalMs, 1000);
-    $report['rpo_note'] = 'RPO 需由备份 created_at 与故障时间计算；本演练不自动判定达标';
-    $report['backup_created_at'] = $decrypted['backup_created_at'] ?? null;
+    $backupCreatedAt = $decrypted['backup_created_at'] ?? null;
+    $createdTimestamp = is_string($backupCreatedAt) ? strtotime($backupCreatedAt) : false;
+    $rpoSeconds = $createdTimestamp === false ? null : max(0, time() - $createdTimestamp);
+    $rtoSeconds = (int) ceil($totalMs / 1000);
+    $rpoTargetSeconds = (int) round($rpoTargetHours * 3600);
+    $rtoTargetSeconds = (int) round($rtoTargetHours * 3600);
+    $report['backup_created_at'] = $backupCreatedAt;
+    $report['rpo_seconds_measured'] = $rpoSeconds;
+    $report['rpo_target_seconds'] = $rpoTargetSeconds;
+    $report['rpo_met'] = $rpoSeconds !== null && $rpoSeconds <= $rpoTargetSeconds;
+    $report['rto_seconds'] = $rtoSeconds;
+    $report['rto_target_seconds'] = $rtoTargetSeconds;
+    $report['rto_met'] = $rtoSeconds <= $rtoTargetSeconds;
+    $report['backup_objects'] = [
+        'database_type' => $decrypted['database_type'] ?? null,
+        'schema_version' => $decrypted['schema_version'] ?? null,
+        'file_count' => $decrypted['file_count'] ?? null,
+        'total_bytes' => $decrypted['total_bytes'] ?? null,
+        'archive_inspection' => $fileRestore['archives'] ?? [],
+    ];
+    $report['rpo_note'] = 'RPO 以备份 created_at 至本次演练开始时刻的数据年龄实测；生产故障真实数据丢失范围需结合异地备份与故障时间复核';
 
     $json = (string) json_encode($report, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
     file_put_contents($restoreReal . '/restore-drill-report.json', $json);
     $md = "# 灾备恢复演练报告\n\n"
         . "- 状态：PASS\n- 备份：`" . basename($backupReal) . "`\n- 隔离库：`{$targetDb}`\n"
-        . "- 总耗时：{$totalMs} ms（RTO 实测 {$report['rto_seconds']} 秒）\n"
+        . "- 总耗时：{$totalMs} ms（RTO 实测 {$report['rto_seconds']} 秒 / 目标 {$rtoTargetSeconds} 秒，达标：" . ($report['rto_met'] ? '是' : '否') . "）\n"
+        . "- RPO 实测：" . var_export($report['rpo_seconds_measured'], true) . " 秒 / 目标 {$rpoTargetSeconds} 秒，达标：" . ($report['rpo_met'] ? '是' : '否') . "\n"
+        . "- 故障注入：" . ($injection === '' ? '无' : $injection) . "\n"
         . "- 文件哈希匹配：" . ($hashCheck['match_rate'] ?? 'n/a') . "\n\n"
         . "## 阶段耗时\n\n| 阶段 | 结果 | 耗时(ms) |\n|---|---|---|\n";
     foreach ((array) ($GLOBALS['stages'] ?? []) as $s) {

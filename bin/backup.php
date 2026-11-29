@@ -16,6 +16,7 @@ define('BASE_PATH', dirname(__DIR__));
 require BASE_PATH . '/app/bootstrap.php';
 
 use App\Core\Db;
+use App\Services\Backup\BackupInventory;
 
 if (PHP_SAPI !== 'cli') {
     fwrite(STDERR, "仅限命令行运行\n");
@@ -131,6 +132,15 @@ try {
         }
     }
 
+    // 统一备份对象清单（专项 F）：列明数据库、用户上传、核验材料、AI 产物与资产元数据。
+    // 清单只记录相对路径与哈希，不记录密钥或私密正文；加密备份时 manifest 本身也受 HMAC 保护。
+    $inventory = BackupInventory::collect();
+    $manifestPath = $target . '/config-snapshot.json';
+    if (file_put_contents($manifestPath, (string) json_encode(BackupInventory::configSnapshot(), JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT)) === false) {
+        throw new RuntimeException('写入配置快照失败');
+    }
+    @chmod($manifestPath, 0600);
+
     // 所有产物落盘后再计算校验和并写入 manifest。
     // v2.1.2：AES-256-GCM 认证加密 + HMAC 认证 manifest；密钥不写入 manifest。
     $encryptionKey = (string) (getenv('BACKUP_ENCRYPTION_KEY') ?: '');
@@ -156,8 +166,15 @@ try {
         'created_at' => date(DATE_ATOM),
         'app_version' => APP_VERSION,
         'database' => config('db.database'),
+        'database_type' => BackupInventory::databaseType((string) Db::value('SELECT VERSION()')),
         'db_version' => (string) Db::value('SELECT VERSION()'),
+        'schema_version' => BackupInventory::latestMigration(),
         'php' => PHP_VERSION,
+        'backup_objects' => $inventory['objects'],
+        'file_manifest' => $inventory['files'],
+        'file_count' => $inventory['file_count'],
+        'total_bytes' => $inventory['total_bytes'],
+        'backup_status' => 'completed',
         'uploads' => $includeUploads,
         'encryption' => $encrypted ? 'aes-256-gcm' : null,
         'key_version' => $encrypted ? $keyVersion : null,
@@ -169,7 +186,7 @@ try {
         'files' => [],
     ];
     $files = [];
-    foreach (['database.sql.gz', 'uploads.tar.gz', 'verifications.tar.gz'] as $artifact) {
+    foreach (['database.sql.gz', 'uploads.tar.gz', 'verifications.tar.gz', 'config-snapshot.json'] as $artifact) {
         $path = $target . '/' . $artifact;
         if (!is_file($path)) {
             continue;
