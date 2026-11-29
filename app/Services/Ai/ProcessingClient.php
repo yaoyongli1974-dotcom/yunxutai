@@ -145,6 +145,9 @@ final class ProcessingClient
         if ($maxBytes <= 0) {
             $maxBytes = $kind === 'asr' ? 52428800 : 20971520;
         }
+        // v2.1.5：响应体上限与请求文件大小上限分离，全链路统一为 8 MiB。
+        $responseMaxBytes = 8388608;
+        $tooLarge = [0, false];
         $size = (int) (@filesize($absolutePath) ?: 0);
         if ($size <= 0 || $size > $maxBytes) {
             throw new ProcessingException('file_too_large', '待处理文件超过大小限制或为空');
@@ -193,11 +196,15 @@ final class ProcessingClient
             CURLOPT_MAXREDIRS => 0,
             CURLOPT_RESOLVE => [$target['host'] . ':' . $target['port'] . ':' . $target['ip']],
             CURLOPT_NOSIGNAL => true,
-            CURLOPT_WRITEFUNCTION => static function ($ch, string $chunk) use ($maxBytes): int {
+            // v2.1.5：累计字节数由本次请求持有，超限设置专用标记并中止传输。
+            CURLOPT_WRITEFUNCTION => static function ($ch, string $chunk) use ($responseMaxBytes, &$tooLarge): int {
                 $len = strlen($chunk);
-                static $total = 0;
-                $total += $len;
-                return $total > $maxBytes ? 0 : $len;
+                $tooLarge[0] += $len;
+                if ($tooLarge[0] > $responseMaxBytes) {
+                    $tooLarge[1] = true;
+                    return 0;
+                }
+                return $len;
             },
         ];
         if (defined('CURLOPT_PROTOCOLS')) {
@@ -213,6 +220,10 @@ final class ProcessingClient
         $errno = curl_errno($ch);
         curl_close($ch);
 
+        if ($tooLarge[1] === true) {
+            // 超限是确定性失败，不重试；错误摘要不含响应正文或凭证。
+            throw new ProcessingException('response_too_large', 'Provider 响应体超过最大限制');
+        }
         if ($raw === false || $errno !== 0) {
             // libcurl 28 = 操作超时：区分连接阶段与读取阶段；错误原文不含凭证，仅截断记录。
             if ($errno === 28) {
@@ -220,13 +231,20 @@ final class ProcessingClient
             } else {
                 $category = self::networkCategory($error);
             }
-            throw new ProcessingException($category, 'Provider 请求失败：' . mb_substr($error, 0, 120), in_array($category, ['network_error', 'dns_error', 'tls_error', 'connect_timeout', 'read_timeout'], true));
+            // 请求发出后的读取超时与 TLS 握手失败按结果不确定处理，禁止盲目重试。
+            // 仅 DNS 失败与 TCP 建连失败可确认请求未送达；其余类别结果不确定，不重试。
+            $retryable = in_array($category, ['dns_error', 'connect_timeout'], true);
+            throw new ProcessingException($category, 'Provider 请求失败：' . mb_substr($error, 0, 120), $retryable);
         }
         if (in_array($status, [401, 403, 422], true)) {
             throw new ProcessingException('auth_error', 'Provider 拒绝请求（' . $status . '）');
         }
         if ($status === 429) {
             throw new ProcessingException('rate_limited', 'Provider 限流（429）', true);
+        }
+        if ($status === 408) {
+            // 请求可能已被处理，按结果不确定处理。
+            throw new ProcessingException('unknown_result', 'Provider 请求超时（408），结果待核实');
         }
         if ($status < 200 || $status >= 300) {
             throw new ProcessingException('server_error', 'Provider 返回异常状态（' . $status . '）', $status >= 500);

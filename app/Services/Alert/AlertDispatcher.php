@@ -70,6 +70,11 @@ final class AlertDispatcher
         if ($deadlocks > $deadlockThreshold) {
             $add('database_deadlock', 'P1', $deadlocks, $deadlockThreshold, '数据库死锁计数超过阈值');
         }
+        // v2.1.5：数据库连接失败必须作为 P0 立即通知。
+        $dbUp = $s['db_up'] ?? null;
+        if (is_numeric($dbUp) && (int) $dbUp === 0) {
+            $add('database_connection_failure', 'P0', 0, 1, '数据库连接失败');
+        }
         $disk = $s['disk_free_percent'] ?? null;
         if (is_numeric($disk) && (float) $disk < (float) ($th['disk_free_percent'] ?? 10)) {
             $add('disk_low', 'P1', (float) $disk, (float) ($th['disk_free_percent'] ?? 10), '磁盘空间不足');
@@ -166,7 +171,8 @@ final class AlertDispatcher
     {
         $attempts = 0;
         $last = ['ok' => false, 'detail' => '', 'error' => 'not_attempted'];
-        $max = max(1, (int) config('monitoring.max_retries', 3));
+        $max = max(1, min(10, (int) config('monitoring.max_retries', 3)));
+        $delay = 10000; // 10 ms 起步，最大 200 ms，避免告警重试阻塞业务 Worker。
         for ($i = 0; $i < $max; $i++) {
             $attempts++;
             $last = $channel->send($event);
@@ -174,7 +180,10 @@ final class AlertDispatcher
                 break;
             }
             if ($i < $max - 1) {
-                usleep(10000);
+                $hint = isset($last['retry_after_seconds']) ? (int) $last['retry_after_seconds'] : 0;
+                $wait = $hint > 0 ? min(2000000, $hint * 1000000) : $delay;
+                usleep($wait);
+                $delay = min($delay * 2, 200000);
             }
         }
         return ['ok' => $last['ok'], 'attempts' => $attempts, 'error' => self::sanitizeError((string) $last['error'])];

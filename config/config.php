@@ -40,13 +40,14 @@ $stepTimeoutSeconds = $aiInt('AI_WORKFLOW_STEP_TIMEOUT_SECONDS', 300, 5, 3600);
 $providerConnectTimeout = $aiInt('AI_PROVIDER_CONNECT_TIMEOUT_SECONDS', 10, 1, 60);
 $providerReadTimeout = $aiInt('AI_PROVIDER_READ_TIMEOUT_SECONDS', 60, 1, 600);
 $providerTotalTimeout = min($aiInt('AI_PROVIDER_TOTAL_TIMEOUT_SECONDS', $providerTimeout, 5, 600), $stepTimeoutSeconds);
-$providerMaxRetries = $aiInt('AI_PROVIDER_MAX_RETRIES', 2, 0, 5);
-$providerRetryBaseDelay = $aiInt('AI_PROVIDER_RETRY_BASE_DELAY_SECONDS', 2, 0, 30);
+// v2.1.5：移除从未参与执行的 Provider 请求级重试参数。
+// 收费请求的结果不确定时不得自动重发；重试统一由工作流步骤级预算（max_retries）约束，
+// 避免 Provider 重试与工作流重试相乘造成重复收费。
 
 return [
     'app' => [
         'name'        => getenv('APP_NAME') ?: '云叙台',
-        'version'     => getenv('APP_VERSION') ?: 'v2.1.4',
+        'version'     => getenv('APP_VERSION') ?: 'v2.1.5',
         'tagline'     => '记取来时路，安放未尽言',
         'url'         => rtrim((string) (getenv('APP_URL') ?: ''), '/'),
         'env'         => $appEnv,
@@ -125,8 +126,6 @@ return [
         'provider_connect_timeout_seconds' => $providerConnectTimeout,
         'provider_read_timeout_seconds' => $providerReadTimeout,
         'provider_total_timeout_seconds' => $providerTotalTimeout,
-        'provider_max_retries' => $providerMaxRetries,
-        'provider_retry_base_delay_seconds' => $providerRetryBaseDelay,
         'workflow_timeout_seconds' => $aiInt('AI_WORKFLOW_TIMEOUT_SECONDS', 1800, 60, 86400),
         'step_timeout_seconds' => $stepTimeoutSeconds,
         'worker_lease_seconds' => $aiInt('AI_WORKER_LEASE_SECONDS', 900, 60, 7200),

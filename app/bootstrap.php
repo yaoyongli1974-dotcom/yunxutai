@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const APP_VERSION = 'v2.1.4';
+const APP_VERSION = 'v2.1.5';
 
 $envFile = BASE_PATH . '/.env';
 if (is_file($envFile)) {

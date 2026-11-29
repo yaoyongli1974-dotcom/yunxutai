@@ -74,6 +74,67 @@ final class AiWorkflowService
         return max(1, min(3600, (int) config('ai.retry_backoff_seconds', 60)));
     }
 
+    /** 工作流原子状态机依赖的必需迁移版本。 */
+    private const REQUIRED_WORKFLOW_MIGRATIONS = [
+        '20261127_027', // lock_version / fencing
+        '20261128_006', // step_attempt / execution_id / 步骤状态转换表
+        '20261128_007', // 工作流与步骤期限
+        '20261129_001', // 工作流状态历史表
+    ];
+
+    private static ?bool $schemaReadyCache = null;
+
+    /**
+     * v2.1.5：生产安全闸门。启动新工作流前必须确认必需迁移已应用、表与字段存在。
+     * 迁移缺失/查询异常一律阻断，不得由兼容逻辑静默放行。
+     */
+    public static function assertWorkflowSchemaReady(): void
+    {
+        if (self::$schemaReadyCache === true) {
+            return;
+        }
+        $missing = [];
+        try {
+            foreach (self::REQUIRED_WORKFLOW_MIGRATIONS as $version) {
+                $row = Db::fetch('SELECT status FROM schema_migrations WHERE version = ? LIMIT 1', [$version]);
+                if ($row === null || (string) ($row['status'] ?? '') !== 'applied') {
+                    $missing[] = 'migration:' . $version;
+                }
+            }
+            foreach (['ai_workflow_step_transitions', 'ai_workflow_status_history'] as $table) {
+                $count = (int) Db::value(
+                    'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?',
+                    [$table]
+                );
+                if ($count === 0) {
+                    $missing[] = 'table:' . $table;
+                }
+            }
+            $columns = [
+                'ai_workflows' => ['lock_version'],
+                'ai_workflow_steps' => ['step_attempt', 'execution_id'],
+            ];
+            foreach ($columns as $table => $names) {
+                foreach ($names as $column) {
+                    $count = (int) Db::value(
+                        'SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?',
+                        [$table, $column]
+                    );
+                    if ($count === 0) {
+                        $missing[] = $table . '.' . $column;
+                    }
+                }
+            }
+        } catch (PDOException $e) {
+            throw new RuntimeException('工作流依赖的数据库结构检查失败，禁止启动新任务', 0, $e);
+        }
+        if ($missing !== []) {
+            Audit::log('ai.workflow.schema_blocked', 'ai_workflow', 0, ['missing' => implode(',', $missing)]);
+            throw new RuntimeException('工作流依赖的数据库迁移未就绪，禁止启动新任务：' . implode(', ', $missing));
+        }
+        self::$schemaReadyCache = true;
+    }
+
     /** 创建任务；幂等键在同一家族同一类型内唯一。 */
     public static function create(?array $user, int $familyId, string $type, array $input, ?string $idempotencyKey = null): int
     {
@@ -81,6 +142,7 @@ final class AiWorkflowService
             throw new HttpException(422, '不支持的 AI 工作流类型');
         }
         Policy::require('ai.workflow.create', ['family_id' => $familyId, 'resource' => null], $user);
+        self::assertWorkflowSchemaReady();
         self::assertInputAuthorized($user, $familyId, $type, $input);
 
         $key = $idempotencyKey !== null && $idempotencyKey !== ''
@@ -662,7 +724,15 @@ final class AiWorkflowService
             ['ai_workflow_step_transitions']
         ) > 0;
         if (!$hasHistory) {
-            return true; // 旧环境兼容
+            // v2.1.5：历史表缺失不再是无条件放行。
+            // 生产环境必须视为迁移缺失并拒绝终态跳过；非生产仅用于旧数据兼容并留审计。
+            $production = (string) config('app.env', 'local') === 'production';
+            Audit::log(
+                $production ? 'ai.workflow.history_table_missing_blocked' : 'ai.workflow.history_table_missing_legacy',
+                'ai_workflow_step', $stepId,
+                ['workflow_id' => $workflowId, 'status' => $status, 'production' => $production]
+            );
+            return !$production;
         }
         if ($status !== 'cancelled' && $status !== 'skipped' && $attempt <= 0) {
             return false;
@@ -1217,8 +1287,13 @@ final class AiWorkflowService
                     $add($id, 'cancelled_with_active_steps', '取消后仍有可写步骤');
                 }
             }
-            if ($status === 'failed' && (int) $workflow['retry_count'] < (int) $workflow['max_retries']) {
-                $add($id, 'failed_below_retry_cap', 'retry_count=' . (int) $workflow['retry_count']);
+            if ($status === 'failed') {
+                if ((int) $workflow['retry_count'] < (int) $workflow['max_retries']) {
+                    $add($id, 'failed_below_retry_cap', 'retry_count=' . (int) $workflow['retry_count']);
+                }
+                if (in_array('processing', $stepStatuses, true)) {
+                    $add($id, 'failed_with_processing_step', '终态 failed 仍有 processing 步骤');
+                }
             }
             if ($status === 'awaiting_review' && !in_array('awaiting_review', $stepStatuses, true)) {
                 $add($id, 'awaiting_review_without_step', '无待审核步骤');
@@ -1284,6 +1359,21 @@ final class AiWorkflowService
                     && ($step['finished_at'] === null || (string) $step['finished_at'] === '')) {
                     $add($id, 'terminal_step_without_finished_at', 'step=' . (string) $step['name']);
                 }
+            }
+        }
+        // v2.1.5：全局只读一致性检查，不修改任何业务数据。
+        $duplicates = Db::fetchAll(
+            "SELECT execution_id, COUNT(*) AS cnt FROM ai_workflow_steps
+             WHERE execution_id IS NOT NULL AND execution_id <> ''
+             GROUP BY execution_id HAVING cnt > 1"
+        );
+        foreach ($duplicates as $duplicate) {
+            $add(0, 'duplicate_execution_id', 'execution_id=' . (string) $duplicate['execution_id'] . ' 出现 ' . (int) $duplicate['cnt'] . ' 次');
+        }
+        foreach (self::REQUIRED_WORKFLOW_MIGRATIONS as $version) {
+            $row = Db::fetch('SELECT status FROM schema_migrations WHERE version = ? LIMIT 1', [$version]);
+            if ($row === null || (string) ($row['status'] ?? '') !== 'applied') {
+                $add(0, 'required_migration_missing', '迁移 ' . $version . ' 未应用');
             }
         }
         return ['checked' => count($workflows), 'issues' => $issues];

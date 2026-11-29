@@ -3143,7 +3143,7 @@ test('Round2 J：档案版本事务与删除状态机', function (): void {
 test('页脚显示版本号印记', function (): void {
     $home = http('GET', '/');
     check_contains($home['body'], 'site-footer__version');
-    check_contains($home['body'], 'v2.1.4');
+    check_contains($home['body'], 'v2.1.5');
 });
 
 test('代码审查：Db 拒绝非法列名', function (): void {
@@ -4255,6 +4255,13 @@ require __DIR__ . '/concurrency/workflow-race-matrix.php';
 require __DIR__ . '/integration/provider-timeout-matrix.php';
 require __DIR__ . '/integration/workflow-security-regression.php';
 require __DIR__ . '/monitoring/alert-closure.php';
+
+echo "\n[v2.1.5 专项测试]\n";
+require __DIR__ . '/integration/provider-http-security.php';
+require __DIR__ . '/integration/workflow-migration-safety.php';
+require __DIR__ . '/integration/file-asset-audit.php';
+require __DIR__ . '/integration/file-quarantine.php';
+require __DIR__ . '/integration/webhook-e2e.php';
 
 echo "\n========== 结果 ==========\n";
 echo "通过：{$passed}，失败：{$failed}\n";

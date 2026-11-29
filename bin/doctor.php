@@ -121,6 +121,8 @@ try {
         'families', 'family_members', 'family_invitations', 'family_persons', 'person_relationships',
         'archives', 'archive_files', 'ai_workflows', 'ai_workflow_steps', 'memory_facts', 'oral_history_sessions',
         'schema_migrations',
+        // v2.1.5：原子状态机依赖的必需表，缺失必须阻断发布。
+        'ai_workflow_step_transitions', 'ai_workflow_status_history',
     ];
     $missing = [];
     foreach ($required as $table) {
@@ -136,9 +138,44 @@ try {
 
     $failedMigrations = (int) Db::value("SELECT COUNT(*) FROM schema_migrations WHERE status <> 'applied'");
     if ($failedMigrations > 0) {
-        fail('存在未应用或失败的数据库迁移，请执行 php bin/migrate.php');
+        fail('存在未应用或失败的数据库迁移，请执行 php bin/migrate-v2.php');
     } else {
         ok('数据库迁移状态正常');
+    }
+    // v2.1.5：仅检查"无 failed 行"不足以证明迁移已执行，必须核对必需版本。
+    $requiredVersions = ['20261127_027', '20261128_006', '20261128_007', '20261129_001'];
+    $missingVersions = [];
+    foreach ($requiredVersions as $version) {
+        $applied = (int) Db::value("SELECT COUNT(*) FROM schema_migrations WHERE version = ? AND status = 'applied'", [$version]);
+        if ($applied === 0) {
+            $missingVersions[] = $version;
+        }
+    }
+    if ($missingVersions === []) {
+        ok('工作流原子状态机必需迁移已应用');
+    } else {
+        fail('缺少必需数据库迁移：' . implode(', ', $missingVersions) . '（请执行 php bin/migrate-v2.php）');
+    }
+    $requiredColumns = [
+        'ai_workflows' => ['lock_version', 'deadline_at'],
+        'ai_workflow_steps' => ['execution_id', 'step_attempt', 'finished_at'],
+    ];
+    $missingColumns = [];
+    foreach ($requiredColumns as $table => $columns) {
+        foreach ($columns as $column) {
+            $found = (int) Db::value(
+                'SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?',
+                [$table, $column]
+            );
+            if ($found === 0) {
+                $missingColumns[] = $table . '.' . $column;
+            }
+        }
+    }
+    if ($missingColumns === []) {
+        ok('工作流并发与终态校验所需字段完整');
+    } else {
+        fail('缺少工作流必需字段：' . implode(', ', $missingColumns) . '（请执行 php bin/migrate-v2.php）');
     }
 
     $admin = Db::value('SELECT COUNT(*) FROM users WHERE role = ? AND status = ?', ['admin', 'active']);

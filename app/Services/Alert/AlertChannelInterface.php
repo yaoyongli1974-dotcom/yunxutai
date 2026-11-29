@@ -10,7 +10,7 @@ interface AlertChannelInterface
 {
     /**
      * @param array<string,mixed> $event 已脱敏的告警事件
-     * @return array{ok:bool,detail:string,error:string} error 为脱敏后的错误摘要
+     * @return array{ok:bool,detail:string,error:string,retry_after_seconds?:int} error 为脱敏后的错误摘要
      */
     public function send(array $event): array;
 
