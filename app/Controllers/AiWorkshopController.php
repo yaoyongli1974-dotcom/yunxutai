@@ -89,7 +89,13 @@ final class AiWorkshopController
             throw new HttpException(404, '任务不存在');
         }
         try {
-            AiWorkflowService::process($id, 'web-' . (int) (Auth::user()['id'] ?? 0));
+            // v2.1.3：Web 手动执行只领取当前任务，绝不通过批量接口锁定其他任务。
+            $workerId = 'web-' . (int) (Auth::user()['id'] ?? 0);
+            $claim = AiWorkflowService::claimOneById($id, $workerId);
+            if ($claim === null) {
+                throw new \RuntimeException('任务已被其他 Worker 领取或当前不可领取');
+            }
+            AiWorkflowService::process($id, $workerId, (int) $claim['lock_version']);
             Flash::success('任务已完成，请审核草稿后再使用。');
         } catch (\Throwable $e) {
             Flash::error('任务执行失败：' . mb_substr($e->getMessage(), 0, 120));

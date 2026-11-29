@@ -4,6 +4,11 @@ declare(strict_types=1);
 $appEnv = getenv('APP_ENV') ?: '';
 $appKey = getenv('APP_KEY');
 $appKey = $appKey === false ? '' : $appKey;
+// 允许阈值显式配置为 0（不能用 ?:，否则 "0" 会被当作未设置）。
+$envNum = static function (string $name, float|int|string $default): float|int|string {
+    $value = getenv($name);
+    return ($value !== false && $value !== '') ? $value : $default;
+};
 
 // APP_KEY 是媒体签名 URL 的唯一 HMAC 密钥：只有显式声明 local/testing 环境才允许占位符。
 // APP_ENV 未设置时按未知环境处理，避免生产漏配环境变量后仍使用可伪造的开发密钥。
@@ -34,7 +39,7 @@ $providerTimeout = $aiInt('AI_PROVIDER_TIMEOUT_SECONDS', (int) (getenv('AI_TIMEO
 return [
     'app' => [
         'name'        => getenv('APP_NAME') ?: '云叙台',
-        'version'     => getenv('APP_VERSION') ?: 'v2.1.2',
+        'version'     => getenv('APP_VERSION') ?: 'v2.1.3',
         'tagline'     => '记取来时路，安放未尽言',
         'url'         => rtrim((string) (getenv('APP_URL') ?: ''), '/'),
         'env'         => $appEnv,
@@ -123,5 +128,27 @@ return [
         'path' => BASE_PATH . '/storage',
         'uploads_path' => BASE_PATH . '/storage/uploads',
         'verification_path' => BASE_PATH . '/storage/verifications',
+    ],
+    // v2.1.3：监控告警阈值与通道全部配置化，业务代码中不写死地址、密钥或阈值。
+    'monitoring' => [
+        'channel' => getenv('ALERT_CHANNEL') ?: 'log', // log | webhook | none
+        'webhook_url' => (string) (getenv('ALERT_WEBHOOK_URL') ?: ''),
+        'webhook_secret' => (string) (getenv('ALERT_WEBHOOK_SECRET') ?: ''),
+        'state_file' => getenv('ALERT_STATE_FILE') ?: dirname(__DIR__) . '/storage/cache/alert-state.json',
+        'log_file' => getenv('ALERT_LOG_FILE') ?: dirname(__DIR__) . '/storage/logs/alerts.jsonl',
+        'max_retries' => (int) ($envNum('ALERT_MAX_RETRIES', 3)),
+        'thresholds' => [
+            'queue_depth' => (int) ($envNum('ALERT_QUEUE_DEPTH', 100)),
+            'queue_depth_minutes' => (int) ($envNum('ALERT_QUEUE_DEPTH_MINUTES', 5)),
+            'worker_heartbeat_minutes' => (int) ($envNum('ALERT_WORKER_HEARTBEAT_MINUTES', 5)),
+            'lease_expired_minutes' => (int) ($envNum('ALERT_LEASE_EXPIRED_MINUTES', 5)),
+            'failure_rate' => (float) ($envNum('ALERT_FAILURE_RATE', 0.10)),
+            'failure_rate_minutes' => (int) ($envNum('ALERT_FAILURE_RATE_MINUTES', 10)),
+            'provider_consecutive_failures' => (int) ($envNum('ALERT_PROVIDER_CONSECUTIVE_FAILURES', 5)),
+            'disk_free_percent' => (float) ($envNum('ALERT_DISK_FREE_PERCENT', 10)),
+            'backup_stale_hours' => (float) ($envNum('ALERT_BACKUP_STALE_HOURS', 26)),
+            'consistency_anomalies' => (int) ($envNum('ALERT_CONSISTENCY_ANOMALIES', 0)),
+            'accounting_anomalies' => (int) ($envNum('ALERT_ACCOUNTING_ANOMALIES', 0)),
+        ],
     ],
 ];

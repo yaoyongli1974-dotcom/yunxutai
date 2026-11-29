@@ -23,7 +23,7 @@ if (PHP_SAPI !== 'cli') {
 }
 
 $options = getopt('', ['limit::', 'max-runtime::', 'once::']);
-// v2.1.2：默认只领取一条。领取即占用租约，而本 Worker 串行执行；
+// v2.1.3：默认只领取一条。领取即占用租约，而本 Worker 串行执行；
 // 批量领取会让尚未开始执行的任务提前过期。多 Worker 并发由各自进程承担。
 $limit = max(1, min(50, (int) ($options['limit'] ?? 1)));
 $maxRuntime = max(1, (int) ($options['max-runtime'] ?? config('ai.workflow_timeout_seconds', 1800)));

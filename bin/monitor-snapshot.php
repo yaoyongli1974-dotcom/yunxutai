@@ -3,9 +3,9 @@
 declare(strict_types=1);
 
 /**
- * v2.1.2 AI 工作流只读指标快照（供监控采集/告警规则使用）。
+ * v2.1.3 AI 工作流只读指标快照（供监控采集/告警规则使用）。
  * 用法：php bin/monitor-snapshot.php
- * 退出码恒为 0（采集失败除外）；指标命名与 docs/development/v2.1.2/02_*.md 一致。
+ * 退出码恒为 0（采集失败除外）；指标命名与 docs/development/v2.1.3/02_*.md 一致。
  */
 define('BASE_PATH', dirname(__DIR__));
 require BASE_PATH . '/app/bootstrap.php';

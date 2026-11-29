@@ -3143,7 +3143,7 @@ test('Round2 J：档案版本事务与删除状态机', function (): void {
 test('页脚显示版本号印记', function (): void {
     $home = http('GET', '/');
     check_contains($home['body'], 'site-footer__version');
-    check_contains($home['body'], 'v2.1.2');
+    check_contains($home['body'], 'v2.1.3');
 });
 
 test('代码审查：Db 拒绝非法列名', function (): void {
@@ -4245,6 +4245,12 @@ test('数据库连接时区与 PHP 应用时区一致', function (): void {
     $diff = (int) Db::value('SELECT TIMESTAMPDIFF(HOUR, NOW(), ?)', [date('Y-m-d H:i:s')]);
     check(abs($diff) <= 1, "NOW() 与 PHP date() 相差 {$diff} 小时（PHP offset {$offset}）");
 });
+
+echo "\n[v2.1.3 专项测试]\n";
+require __DIR__ . '/concurrency/workflow-step-transition.php';
+require __DIR__ . '/concurrency/workflow-step-crash-recovery.php';
+require __DIR__ . '/concurrency/web-claim-single.php';
+require __DIR__ . '/monitoring/alert-closure.php';
 
 echo "\n========== 结果 ==========\n";
 echo "通过：{$passed}，失败：{$failed}\n";

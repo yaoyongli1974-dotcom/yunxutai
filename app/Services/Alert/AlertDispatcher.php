@@ -1,0 +1,271 @@
+<?php
+declare(strict_types=1);
+
+namespace App\Services\Alert;
+
+/**
+ * 告警闭环：规则判断 → 去重 → 发送 → 结果记录 → 失败重试 → 恢复通知。
+ * 仅处理白名单字段，不把原始指标（可能含敏感内容）传给通道或日志。
+ */
+final class AlertDispatcher
+{
+    /** @return array<string,array{rule:string,level:string,value:float|int,threshold:float|int,message:string,dedup_key:string}> */
+    public static function evaluate(array $collected, array $state): array
+    {
+        $m = $collected['metrics'] ?? [];
+        $s = $collected['system'] ?? [];
+        $sec = $collected['security'] ?? [];
+        $th = (array) config('monitoring.thresholds', []);
+        $num = static fn (string $key, float|int $default = 0): float|int => isset($m[$key]) && is_numeric($m[$key]) ? $m[$key] : $default;
+
+        $firing = [];
+        $add = static function (string $name, string $level, float|int $value, float|int $threshold, string $message) use (&$firing): void {
+            $firing[self::key($name)] = [
+                'rule' => $name, 'level' => $level, 'value' => $value,
+                'threshold' => $threshold, 'message' => $message,
+                'dedup_key' => self::key($name),
+            ];
+        };
+
+        $queue = $num('ai_workflow_queue_depth');
+        if ($queue > (float) ($th['queue_depth'] ?? 100)) {
+            $add('ai_queue_backlog', 'P2', $queue, (float) ($th['queue_depth'] ?? 100), 'AI 队列持续积压');
+        }
+        $stale = $num('ai_worker_stale_heartbeat_total');
+        if ($stale > 0) {
+            $add('worker_heartbeat_stale', 'P1', $stale, 0, 'Worker 心跳异常');
+        }
+        $lease = isset($m['ai_workflow_lease_expired_now']) ? $num('ai_workflow_lease_expired_now') : $num('ai_workflow_lease_expired_total');
+        if ($lease > 0) {
+            $add('lease_expired', 'P1', $lease, 0, '租约过期未回收');
+        }
+        $done = $num('ai_workflow_completed_total');
+        $failed = $num('ai_workflow_failed_total');
+        $denominator = $done + $failed;
+        $rate = $denominator > 0 ? $failed / $denominator : 0;
+        if ($denominator > 0 && $rate > (float) ($th['failure_rate'] ?? 0.10)) {
+            $add('ai_failure_rate', 'P1', round($rate, 4), (float) ($th['failure_rate'] ?? 0.10), 'AI 任务失败率超阈值');
+        }
+        $consecutive = (int) ($state['provider_consecutive'] ?? 0);
+        if ($consecutive >= (int) ($th['provider_consecutive_failures'] ?? 5)) {
+            $add('provider_consecutive_failures', 'P1', $consecutive, (int) ($th['provider_consecutive_failures'] ?? 5), 'Provider 连续失败');
+        }
+        $disk = $s['disk_free_percent'] ?? null;
+        if (is_numeric($disk) && (float) $disk < (float) ($th['disk_free_percent'] ?? 10)) {
+            $add('disk_low', 'P1', (float) $disk, (float) ($th['disk_free_percent'] ?? 10), '磁盘空间不足');
+        }
+        $age = $s['last_backup_age_hours'] ?? null;
+        if (is_numeric($age) && (float) $age > (float) ($th['backup_stale_hours'] ?? 26)) {
+            $add('backup_stale', 'P1', (float) $age, (float) ($th['backup_stale_hours'] ?? 26), '最近备份时间过旧');
+        }
+        $consistency = (int) ($sec['workflow_consistency_anomalies'] ?? 0);
+        $consistencyThreshold = (int) ($th['consistency_anomalies'] ?? 0);
+        if ($consistency > $consistencyThreshold) {
+            $add('workflow_consistency', 'P1', $consistency, $consistencyThreshold, '工作流一致性异常');
+        }
+        $accounting = (int) ($sec['accounting_anomalies'] ?? 0);
+        $accountingThreshold = (int) ($th['accounting_anomalies'] ?? 0);
+        if ($accounting > $accountingThreshold) {
+            $add('accounting_reconciliation', 'P0', $accounting, $accountingThreshold, '账务对账异常');
+        }
+        if (($state['restore_drill']['status'] ?? null) === 'FAIL') {
+            $add('restore_drill_failed', 'P0', 1, 0, '恢复演练失败');
+        }
+        return $firing;
+    }
+
+    public static function key(string $name): string
+    {
+        return substr(hash('sha256', $name), 0, 16);
+    }
+
+    /** 执行一轮完整闭环，返回脱敏后的发送/恢复结果。 */
+    public static function run(array $collected, ?AlertChannelInterface $channel = null): array
+    {
+        $state = self::loadState();
+        $state = self::updateConsecutive($state, $collected);
+        $firing = self::evaluate($collected, $state);
+        $channel ??= self::makeChannel();
+        $now = time();
+        $results = [];
+
+        foreach ($firing as $key => $alert) {
+            $existing = $state['alerts'][$key] ?? null;
+            $minutes = self::durationMinutes((string) $alert['rule']);
+            if ($existing !== null && ($existing['status'] ?? '') === 'firing') {
+                continue; // 去重：同一告警只发送一次，直到恢复
+            }
+            $since = is_array($existing) && isset($existing['since']) ? (int) $existing['since'] : $now;
+            if (($existing['status'] ?? '') !== 'firing' && $now - $since < $minutes * 60) {
+                // 未满足持续时间：记录观察起点，不发送。
+                $state['alerts'][$key] = [
+                    'status' => 'observing', 'since' => $since, 'level' => $alert['level'],
+                    'rule' => (string) $alert['rule'], 'message' => (string) $alert['message'],
+                ];
+                continue;
+            }
+            $event = self::sanitize($alert + ['status' => 'firing', 'captured_at' => $collected['captured_at'] ?? date(DATE_ATOM)]);
+            $sent = self::sendWithRetry($channel, $event);
+            $state['alerts'][$key] = [
+                'status' => $sent['ok'] ? 'firing' : 'send_failed',
+                'since' => $since, 'level' => $alert['level'], 'last_attempt_at' => $now,
+                'rule' => (string) $alert['rule'], 'message' => (string) $alert['message'],
+            ];
+            $results[] = ['dedup_key' => $key, 'type' => 'firing', 'sent' => $sent['ok'], 'attempts' => $sent['attempts'], 'error' => $sent['error']];
+            self::appendLog($event, $sent);
+        }
+
+        foreach ($state['alerts'] as $key => $existing) {
+            if (($existing['status'] ?? '') !== 'firing' || isset($firing[$key])) {
+                continue;
+            }
+            $event = self::sanitize([
+                'rule' => (string) ($existing['rule'] ?? 'unknown'),
+                'level' => (string) ($existing['level'] ?? 'P2'),
+                'value' => 0, 'threshold' => 0, 'message' => '告警恢复',
+                'dedup_key' => $key, 'status' => 'recovered', 'captured_at' => date(DATE_ATOM),
+            ]);
+            $sent = self::sendWithRetry($channel, $event);
+            $state['alerts'][$key] = ['status' => 'recovered', 'since' => time(), 'level' => $existing['level'] ?? 'P2', 'recovered_at' => time()];
+            $results[] = ['dedup_key' => $key, 'type' => 'recovered', 'sent' => $sent['ok'], 'attempts' => $sent['attempts'], 'error' => $sent['error']];
+            self::appendLog($event, $sent);
+        }
+
+        self::saveState($state);
+        return [
+            'channel' => $channel->name(),
+            'firing_rules' => array_values(array_map(static fn (array $a): string => (string) $a['rule'], $firing)),
+            'results' => $results,
+            'sent' => count(array_filter($results, static fn (array $r): bool => $r['sent'])),
+            'failed' => count(array_filter($results, static fn (array $r): bool => !$r['sent'])),
+        ];
+    }
+
+    /** @return array{ok:bool,attempts:int,error:string} */
+    private static function sendWithRetry(AlertChannelInterface $channel, array $event): array
+    {
+        $attempts = 0;
+        $last = ['ok' => false, 'detail' => '', 'error' => 'not_attempted'];
+        $max = max(1, (int) config('monitoring.max_retries', 3));
+        for ($i = 0; $i < $max; $i++) {
+            $attempts++;
+            $last = $channel->send($event);
+            if ($last['ok']) {
+                break;
+            }
+            if ($i < $max - 1) {
+                usleep(10000);
+            }
+        }
+        return ['ok' => $last['ok'], 'attempts' => $attempts, 'error' => self::sanitizeError((string) $last['error'])];
+    }
+
+    /** 白名单字段：绝不透传原始指标、口令、令牌或用户内容。 */
+    private static function sanitize(array $event): array
+    {
+        return [
+            'dedup_key' => (string) ($event['dedup_key'] ?? ''),
+            'rule' => (string) ($event['rule'] ?? ''),
+            'level' => (string) ($event['level'] ?? 'P2'),
+            'status' => (string) ($event['status'] ?? 'firing'),
+            'value' => $event['value'] ?? null,
+            'threshold' => $event['threshold'] ?? null,
+            'message' => mb_substr((string) ($event['message'] ?? ''), 0, 120),
+            'captured_at' => (string) ($event['captured_at'] ?? date(DATE_ATOM)),
+        ];
+    }
+
+    private static function sanitizeError(string $error): string
+    {
+        if ($error === '') {
+            return '';
+        }
+        // 只保留已知错误码，防止底层异常文本泄露地址或密钥。
+        $allowed = ['log_dir_unwritable', 'log_write_failed', 'webhook_url_missing', 'curl_init_failed', 'curl_error', 'http_error'];
+        return in_array($error, $allowed, true) ? $error : 'channel_error';
+    }
+
+    private static function makeChannel(): AlertChannelInterface
+    {
+        $channel = (string) config('monitoring.channel', 'log');
+        if ($channel === 'webhook') {
+            return new WebhookChannel((string) config('monitoring.webhook_url', ''), (string) config('monitoring.webhook_secret', ''));
+        }
+        if ($channel === 'none') {
+            return new class implements AlertChannelInterface {
+                public function send(array $event): array
+                {
+                    return ['ok' => false, 'detail' => '', 'error' => 'webhook_url_missing'];
+                }
+
+                public function name(): string
+                {
+                    return 'none';
+                }
+            };
+        }
+        return new LogChannel((string) config('monitoring.log_file'));
+    }
+
+    private static function durationMinutes(string $rule): int
+    {
+        $th = (array) config('monitoring.thresholds', []);
+        return match ($rule) {
+            'ai_queue_backlog' => (int) ($th['queue_depth_minutes'] ?? 5),
+            'worker_heartbeat_stale' => (int) ($th['worker_heartbeat_minutes'] ?? 5),
+            'lease_expired' => (int) ($th['lease_expired_minutes'] ?? 5),
+            'ai_failure_rate' => (int) ($th['failure_rate_minutes'] ?? 10),
+            default => 0,
+        };
+    }
+
+    private static function updateConsecutive(array $state, array $collected): array
+    {
+        $current = 0;
+        foreach (['ai_provider_error_total', 'provider_error_total'] as $key) {
+            if (isset($collected['metrics'][$key]) && is_numeric($collected['metrics'][$key])) {
+                $current = (int) $collected['metrics'][$key];
+                break;
+            }
+        }
+        $previous = (int) ($state['provider_error_last'] ?? 0);
+        $state['provider_consecutive'] = $current > $previous ? (int) ($state['provider_consecutive'] ?? 0) + 1 : 0;
+        $state['provider_error_last'] = $current;
+        return $state;
+    }
+
+    private static function loadState(): array
+    {
+        $path = (string) config('monitoring.state_file');
+        if (!is_file($path)) {
+            return ['alerts' => [], 'provider_consecutive' => 0, 'provider_error_last' => 0];
+        }
+        $decoded = json_decode((string) file_get_contents($path), true);
+        if (!is_array($decoded)) {
+            return ['alerts' => [], 'provider_consecutive' => 0, 'provider_error_last' => 0];
+        }
+        $decoded['alerts'] ??= [];
+        return $decoded;
+    }
+
+    private static function saveState(array $state): void
+    {
+        $path = (string) config('monitoring.state_file');
+        $dir = dirname($path);
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0775, true);
+        }
+        file_put_contents($path, (string) json_encode($state, JSON_UNESCAPED_UNICODE), LOCK_EX);
+    }
+
+    private static function appendLog(array $event, array $sent): void
+    {
+        $path = (string) config('monitoring.log_file');
+        $dir = dirname($path);
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0775, true);
+        }
+        $entry = $event + ['delivered' => $sent['ok'], 'attempts' => $sent['attempts'], 'error' => $sent['error']];
+        file_put_contents($path, (string) json_encode($entry, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . PHP_EOL, FILE_APPEND | LOCK_EX);
+    }
+}
