@@ -32,6 +32,8 @@ $workerId = 'v214-load-' . $id . ($roundTag !== '' ? '-' . $roundTag : '');
 $logFile = (string) ($options['log'] ?? '');
 $pidFile = (string) ($options['pid-file'] ?? '');
 $deadline = (int) ($options['deadline'] ?? (time() + 600));
+// 故障注入轮次：空闲 Worker 保持存活至 deadline，以便在崩溃 Worker 租约到期后由既有 API 重新领取。
+$keepAlive = getenv('AI_WORKER_KEEP_ALIVE') === '1';
 if ($logFile === '') {
     fwrite(STDERR, "缺少 --log\n");
     exit(1);
@@ -106,7 +108,7 @@ while (time() < $deadline) {
                 ]);
             }
         }
-        if ($stats['idle_cycles'] >= 15) {
+        if (!$keepAlive && $stats['idle_cycles'] >= 15) {
             break;
         }
         usleep(50000);
@@ -125,6 +127,17 @@ while (time() < $deadline) {
             'round_tag' => $roundTag,
             'claimed_at' => date(DATE_ATOM),
         ]);
+        // 故障注入 fixture：仅 3 号 Worker 的首个任务在 claim 后人为持有 800ms，
+        // 让取证脚本能在真实租约生效后、步骤执行前确认在途任务；不修改任何业务 API。
+        if ($id === '3' && $stats['claimed'] === 1 && getenv('AI_WORKER_SLOW_FIRST_TASK') === '1') {
+            $append([
+                'worker' => $workerId,
+                'event' => 'simulated_long_task',
+                'workflow_id' => (int) $task['id'],
+                'at' => date(DATE_ATOM),
+            ]);
+            usleep(800000);
+        }
         try {
             AiWorkflowService::process((int) $task['id'], $workerId, (int) $task['lock_version']);
             $stats['succeeded']++;

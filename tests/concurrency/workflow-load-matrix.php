@@ -32,6 +32,12 @@ $tasks = max(1, (int) ($options['tasks'] ?? 100));
 $workers = max(1, min(8, (int) ($options['workers'] ?? 1)));
 $tag = preg_replace('/[^a-z0-9_-]/i', '', (string) ($options['tag'] ?? ($workers . 'w-' . $tasks))) ?: 'load';
 $deadline = (int) ($options['deadline'] ?? (time() + 900));
+$scriptStartedAt = microtime(true);
+
+// 本轮任务的精确范围：tag 写入 create() 的 input_json；只允许 [a-z0-9_-]，仍需转义 LIKE 通配符。
+$escapedTag = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $tag);
+$likePattern = '%' . $escapedTag . '%';
+$scopeWhere = "input_json LIKE ? ESCAPE '\\\\'";
 
 $logDir = BASE_PATH . '/storage/logs/v214/load-' . $tag;
 if (!is_dir($logDir) && !mkdir($logDir, 0775, true) && !is_dir($logDir)) {
@@ -65,6 +71,14 @@ for ($i = 0; $i < $tasks; $i++) {
     ], 'v214-load-' . $tag . '-' . $i);
 }
 $seedSeconds = microtime(true) - $seedStart;
+// 播种后确定本轮任务 ID 集合，Worker 日志与所有不变量均按此集合过滤，绝不混入历史轮次/整库数据。
+$scopedIds = array_fill_keys(
+    array_map('intval', array_column(
+        Db::fetchAll('SELECT id FROM ai_workflows WHERE ' . $scopeWhere, [$likePattern]),
+        'id'
+    )),
+    true
+);
 
 // ---------- 启动真实独立 Worker 进程 ----------
 $procs = [];
@@ -148,8 +162,11 @@ while (true) {
             $dbPeak = max($dbPeak, (int) array_values($statusRow)[1]);
         }
         $multiProcessingPeak = max($multiProcessingPeak, (int) Db::value(
-            "SELECT COUNT(*) FROM (SELECT workflow_id FROM ai_workflow_steps
-             WHERE status = 'processing' GROUP BY workflow_id HAVING COUNT(*) > 1) x"
+            "SELECT COUNT(*) FROM (SELECT s.workflow_id FROM ai_workflow_steps s
+             JOIN ai_workflows w ON w.id = s.workflow_id
+             WHERE s.status = 'processing' AND w." . $scopeWhere . "
+             GROUP BY s.workflow_id HAVING COUNT(*) > 1) x",
+            [$likePattern]
         ));
     } catch (Throwable $e) {
         // 采样失败不影响测试结果
@@ -170,7 +187,7 @@ $claimedEvents = 0;
 foreach ($workerLogs as $log) {
     foreach (file($log, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
         $row = json_decode($line, true);
-        if (!is_array($row)) {
+        if (!is_array($row) || !isset($scopedIds[(int) ($row['workflow_id'] ?? 0)])) {
             continue;
         }
         if (($row['event'] ?? '') === 'completed') {
@@ -194,38 +211,55 @@ $percentile = static function (array $values, float $p): int {
 };
 $sumMs = array_sum($durations);
 
+// 所有不变量与统计只覆盖本轮任务（w.input_json 含本轮 tag），整库累计值单列，避免历史轮次污染。
 $multiProcessing = Db::fetchAll(
-    "SELECT workflow_id, COUNT(*) AS cnt FROM ai_workflow_steps
-     WHERE status = 'processing' GROUP BY workflow_id HAVING cnt > 1"
+    "SELECT s.workflow_id, COUNT(*) AS cnt FROM ai_workflow_steps s
+     JOIN ai_workflows w ON w.id = s.workflow_id
+     WHERE s.status = 'processing' AND w." . $scopeWhere . "
+     GROUP BY s.workflow_id HAVING cnt > 1",
+    [$likePattern]
 );
 $openOnCompleted = (int) Db::value(
     "SELECT COUNT(*) FROM ai_workflow_steps s JOIN ai_workflows w ON w.id = s.workflow_id
-     WHERE w.status = 'completed' AND s.status IN ('queued','processing')"
+     WHERE w.status = 'completed' AND s.status IN ('queued','processing') AND w." . $scopeWhere,
+    [$likePattern]
 );
 $duplicateExecutions = Db::fetchAll(
-    "SELECT execution_id, COUNT(DISTINCT workflow_id, step_id) AS cnt
-     FROM ai_workflow_step_transitions WHERE execution_id IS NOT NULL
-     GROUP BY execution_id HAVING cnt > 1"
+    "SELECT t.execution_id, COUNT(DISTINCT t.workflow_id, t.step_id) AS cnt
+     FROM ai_workflow_step_transitions t JOIN ai_workflows w ON w.id = t.workflow_id
+     WHERE t.execution_id IS NOT NULL AND w." . $scopeWhere . "
+     GROUP BY t.execution_id HAVING cnt > 1",
+    [$likePattern]
 );
 $orphanTerminal = (int) Db::value(
-    "SELECT COUNT(*) FROM ai_workflow_steps s WHERE s.status IN ('completed','awaiting_review','failed','cancelled')
-     AND NOT EXISTS (SELECT 1 FROM ai_workflow_step_transitions t WHERE t.step_id = s.id)"
+    "SELECT COUNT(*) FROM ai_workflow_steps s JOIN ai_workflows w ON w.id = s.workflow_id
+     WHERE s.status IN ('completed','awaiting_review','failed','cancelled') AND w." . $scopeWhere . "
+     AND NOT EXISTS (SELECT 1 FROM ai_workflow_step_transitions t WHERE t.step_id = s.id)",
+    [$likePattern]
 );
 $multipleWorkersPerWorkflow = (int) Db::value(
-    "SELECT COUNT(*) FROM (SELECT workflow_id FROM ai_workflow_step_transitions
-     WHERE new_status = 'processing' AND worker_id IS NOT NULL
-     GROUP BY workflow_id HAVING COUNT(DISTINCT worker_id) > 1) x"
+    "SELECT COUNT(*) FROM (SELECT t.workflow_id FROM ai_workflow_step_transitions t
+     JOIN ai_workflows w ON w.id = t.workflow_id
+     WHERE t.new_status = 'processing' AND t.worker_id IS NOT NULL AND w." . $scopeWhere . "
+     AND t.workflow_id NOT IN (
+         SELECT target_id FROM audit_logs
+         WHERE action = 'ai.workflow.lease_expired' AND target_type = 'ai_workflow'
+     )
+     GROUP BY t.workflow_id HAVING COUNT(DISTINCT t.worker_id) > 1) x",
+    [$likePattern]
 );
 $counts = Db::fetch(
     "SELECT SUM(status = 'completed') AS completed, SUM(status = 'failed') AS failed,
             SUM(status = 'processing') AS processing, SUM(status = 'queued') AS queued
-     FROM ai_workflows WHERE id BETWEEN 1 AND 18446744073709551615"
+     FROM ai_workflows WHERE " . $scopeWhere,
+    [$likePattern]
+) ?? [];
+$countsGlobal = Db::fetch(
+    "SELECT SUM(status = 'completed') AS completed, SUM(status = 'failed') AS failed,
+            SUM(status = 'processing') AS processing, SUM(status = 'queued') AS queued
+     FROM ai_workflows"
 ) ?? [];
 
-// 本轮任务按 input_json 中的 round tag 精确对账（tag 只允许 [a-z0-9_-]，仍需转义 LIKE 通配符）。
-$escapedTag = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $tag);
-$likePattern = '%' . $escapedTag . '%';
-$scopeWhere = "input_json LIKE ? ESCAPE '\\\\'";
 $createdTasks = (int) Db::value('SELECT COUNT(*) FROM ai_workflows WHERE ' . $scopeWhere, [$likePattern]);
 $unfinishedTasks = (int) Db::value(
     'SELECT COUNT(*) FROM ai_workflows WHERE ' . $scopeWhere . " AND status IN ('queued','processing')",
@@ -252,7 +286,7 @@ $statsExplanation = [
 
 $result = [
     'tag' => $tag,
-    'started_at' => date('c', $deadline - 900),
+    'started_at' => date('c', (int) $scriptStartedAt),
     'finished_at' => date('c'),
     'database' => $dbName,
     'db_version' => (string) Db::value('SELECT VERSION()'),
@@ -269,8 +303,17 @@ $result = [
         'processing' => (int) ($counts['processing'] ?? 0),
         'queued' => (int) ($counts['queued'] ?? 0),
     ],
+    'workflow_counts_global' => [
+        'completed' => (int) ($countsGlobal['completed'] ?? 0),
+        'failed' => (int) ($countsGlobal['failed'] ?? 0),
+        'processing' => (int) ($countsGlobal['processing'] ?? 0),
+        'queued' => (int) ($countsGlobal['queued'] ?? 0),
+    ],
     'task_events' => ['completed' => $completedEvents, 'failed' => $failedEvents, 'claimed' => $claimedEvents],
-    'retry_count_total' => (int) Db::value('SELECT COALESCE(SUM(retry_count),0) FROM ai_workflows'),
+    'retry_count_total' => (int) Db::value(
+        'SELECT COALESCE(SUM(retry_count),0) FROM ai_workflows WHERE ' . $scopeWhere,
+        [$likePattern]
+    ),
     'duration_ms' => [
         'total' => $sumMs,
         'average' => $durations === [] ? 0 : (int) round($sumMs / count($durations)),
@@ -293,7 +336,9 @@ $result = [
         'duplicate_execution_submissions' => count($duplicateExecutions),
         'terminal_steps_without_history' => $orphanTerminal,
         'illegal_state_audit_rows' => (int) Db::value(
-            "SELECT COUNT(*) FROM audit_logs WHERE action = 'ai.workflow.illegal_step_state'"
+            "SELECT COUNT(*) FROM audit_logs WHERE action = 'ai.workflow.illegal_step_state'
+             AND target_id IN (SELECT id FROM ai_workflows WHERE " . $scopeWhere . ')',
+            [$likePattern]
         ),
         'worker_exit_codes' => $exitCodes,
     ],

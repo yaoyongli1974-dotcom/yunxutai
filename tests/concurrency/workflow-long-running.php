@@ -247,6 +247,10 @@ while (time() < $deadline) {
     if ($round === 2 && $crashRequired) {
         // 让崩溃 Worker 的租约在 inspectLeaseRecovery 的等待窗口内真实过期（配置下限 60 秒）。
         $env['AI_WORKER_LEASE_SECONDS'] = '60';
+        // 其余健康 Worker 保持存活，确保在租约到期后由既有 recoverExpired() 真实重新领取。
+        $env['AI_WORKER_KEEP_ALIVE'] = '1';
+        // 3 号 Worker 首个任务保持 800ms 在途，供取证脚本确认真实租约归属。
+        $env['AI_WORKER_SLOW_FIRST_TASK'] = '1';
     }
     $process = proc_open(
         [
