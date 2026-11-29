@@ -103,6 +103,7 @@ final class OpenAiClient implements AiClient
             if ($decoded === false) {
                 throw new ProcessingException('invalid_response', 'AI 返回的图片数据无法解码');
             }
+            self::assertImageBytes($decoded, '');
             return $decoded;
         }
         if (!empty($data['url']) && is_string($data['url'])) {
@@ -126,31 +127,16 @@ final class OpenAiClient implements AiClient
 
         $url = $this->baseUrl . '/' . ltrim($path, '/');
         $parts = parse_url($url);
-        if (!is_array($parts) || !isset($parts['scheme'], $parts['host'])) {
+        if (!is_array($parts)) {
             throw new ProcessingException('validation_error', 'Provider 地址无效');
         }
-        $scheme = strtolower((string) $parts['scheme']);
-        if (!in_array($scheme, ['http', 'https'], true)) {
-            throw new ProcessingException('validation_error', 'Provider 地址协议无效');
-        }
-        if (isset($parts['user']) || isset($parts['pass'])) {
-            throw new ProcessingException('validation_error', 'Provider 地址不得包含凭证');
-        }
-        $host = (string) $parts['host'];
-        $port = isset($parts['port']) ? (int) $parts['port'] : ($scheme === 'https' ? 443 : 80);
-        $loopback = in_array($host, ['127.0.0.1', '::1', 'localhost'], true);
-        // 明文 HTTP 仅允许本地测试服务；远程 Provider 默认强制 TLS，且不允许关闭证书校验。
-        if ($scheme === 'http' && !$loopback) {
-            throw new ProcessingException('validation_error', '远程 Provider 必须使用 HTTPS');
-        }
-        if ($scheme === 'https' && $port === 80) {
-            throw new ProcessingException('validation_error', 'Provider 端口与协议不匹配');
-        }
-        if (!in_array($port, [80, 443], true) && !($this->allowLoopbackPort && $loopback)) {
-            throw new ProcessingException('validation_error', 'Provider 端口不被允许');
-        }
-        $remote = ($scheme === 'https' ? 'tls://' : 'tcp://') . $host . ':' . $port;
-        // 证书与主机名校验始终开启，不存在可关闭的生产默认路径。
+        // v2.1.6：全仓库唯一的 Provider 出站安全入口。DNS A/AAAA 全量校验后固定目标 IP，
+        // 底层 stream 不再重新解析域名，从根上消除 DNS Rebinding 窗口。
+        $target = ProviderNetworkPolicy::validateEndpoint($this->baseUrl, $this->allowLoopbackPort);
+        $host = $target['host'];
+        $port = $target['port'];
+        $remote = ($target['scheme'] === 'https' ? 'tls://' : 'tcp://') . $target['ip'] . ':' . $port;
+        // 证书与主机名校验始终按原始域名进行，不存在可关闭的生产默认路径。
         $context = stream_context_create([
             'ssl' => [
                 'verify_peer' => true,
@@ -204,51 +190,8 @@ final class OpenAiClient implements AiClient
                 $written += $sent;
             }
 
-            $headerBlock = '';
-            while (!str_contains($headerBlock, "\r\n\r\n")) {
-                $chunk = $this->readChunk($socket, $deadline);
-                $headerBlock .= $chunk;
-                if (strlen($headerBlock) > self::MAX_HEADER_BYTES) {
-                    throw new ProcessingException('invalid_response', 'Provider 响应头过大');
-                }
-            }
-            [$rawHeaders, $rawBody] = explode("\r\n\r\n", $headerBlock, 2);
-            $lines = preg_split('/\r\n/', $rawHeaders) ?: [];
-            $statusLine = (string) array_shift($lines);
-            if (!preg_match('/^HTTP\/1\.[01] ([1-5][0-9]{2})(?:[ \t]|$)/', $statusLine, $matches)) {
-                throw new ProcessingException('invalid_response', 'Provider 响应状态无效');
-            }
-            if (count($lines) > self::MAX_HEADER_COUNT) {
-                throw new ProcessingException('invalid_response', 'Provider 响应头数量超限');
-            }
-            $status = (int) $matches[1];
-            $headers = [];
-            foreach ($lines as $line) {
-                if (strlen($line) > self::MAX_HEADER_LINE_BYTES) {
-                    throw new ProcessingException('invalid_response', 'Provider 响应头字段过长');
-                }
-                $pos = strpos($line, ':');
-                if ($pos === false) {
-                    throw new ProcessingException('invalid_response', 'Provider 响应头格式无效');
-                }
-                $name = strtolower(trim(substr($line, 0, $pos)));
-                $value = trim(substr($line, $pos + 1));
-                if ($name === '' || preg_match('/[^!#$%&\'*+\-.^_`|~0-9a-z]/', $name)) {
-                    throw new ProcessingException('invalid_response', 'Provider 响应头名称无效');
-                }
-                if ($name === 'content-length' && isset($headers[$name])) {
-                    throw new ProcessingException('invalid_response', 'Provider 响应包含重复 Content-Length');
-                }
-                $headers[$name] = $value;
-            }
-            if (isset($headers['content-length'], $headers['transfer-encoding'])) {
-                throw new ProcessingException('invalid_response', 'Provider 响应同时包含 Content-Length 与 Transfer-Encoding');
-            }
-            if (isset($headers['transfer-encoding'])
-                && strtolower(trim($headers['transfer-encoding'])) !== 'chunked') {
-                throw new ProcessingException('invalid_response', 'Provider 响应 Transfer-Encoding 不支持');
-            }
-
+            $rawBody = '';
+            ['status' => $status, 'headers' => $headers] = $this->readResponseHead($socket, $deadline, $rawBody);
             $buffer = $rawBody;
             $body = $this->readBody($socket, $deadline, $headers, $buffer);
             self::assertBeforeDeadline($deadline);
@@ -279,6 +222,60 @@ final class OpenAiClient implements AiClient
                 @fclose($socket);
             }
         }
+    }
+
+    /**
+     * 严格读取并解析 HTTP 响应头；$buffer 返回首包中尚未消费的响应体字节。
+     * API 请求与 Provider 图片下载共用，避免两条路径出现不一致的头部安全规则。
+     *
+     * @return array{status:int,headers:array<string,string>}
+     */
+    private function readResponseHead($socket, float $deadline, string &$buffer): array
+    {
+        $headerBlock = '';
+        while (!str_contains($headerBlock, "\r\n\r\n")) {
+            $headerBlock .= $this->readChunk($socket, $deadline);
+            if (strlen($headerBlock) > self::MAX_HEADER_BYTES) {
+                throw new ProcessingException('invalid_response', 'Provider 响应头过大');
+            }
+        }
+        [$rawHeaders, $buffer] = explode("\r\n\r\n", $headerBlock, 2);
+        $lines = preg_split('/\r\n/', $rawHeaders) ?: [];
+        $statusLine = (string) array_shift($lines);
+        if (!preg_match('/^HTTP\/1\.[01] ([1-5][0-9]{2})(?:[ \t]|$)/', $statusLine, $matches)) {
+            throw new ProcessingException('invalid_response', 'Provider 响应状态无效');
+        }
+        if (count($lines) > self::MAX_HEADER_COUNT) {
+            throw new ProcessingException('invalid_response', 'Provider 响应头数量超限');
+        }
+        $status = (int) $matches[1];
+        $headers = [];
+        foreach ($lines as $line) {
+            if (strlen($line) > self::MAX_HEADER_LINE_BYTES) {
+                throw new ProcessingException('invalid_response', 'Provider 响应头字段过长');
+            }
+            $pos = strpos($line, ':');
+            if ($pos === false) {
+                throw new ProcessingException('invalid_response', 'Provider 响应头格式无效');
+            }
+            $name = strtolower(trim(substr($line, 0, $pos)));
+            $value = trim(substr($line, $pos + 1));
+            if ($name === '' || preg_match('/[^!#$%&\'*+\-.^_`|~0-9a-z]/', $name)) {
+                throw new ProcessingException('invalid_response', 'Provider 响应头名称无效');
+            }
+            if ($name === 'content-length' && isset($headers[$name])) {
+                throw new ProcessingException('invalid_response', 'Provider 响应包含重复 Content-Length');
+            }
+            $headers[$name] = $value;
+        }
+        if (isset($headers['content-length'], $headers['transfer-encoding'])) {
+            throw new ProcessingException('invalid_response', 'Provider 响应同时包含 Content-Length 与 Transfer-Encoding');
+        }
+        if (isset($headers['transfer-encoding'])
+            && strtolower(trim($headers['transfer-encoding'])) !== 'chunked') {
+            throw new ProcessingException('invalid_response', 'Provider 响应 Transfer-Encoding 不支持');
+        }
+        return ['status' => $status, 'headers' => $headers];
     }
 
     /**
@@ -411,33 +408,23 @@ final class OpenAiClient implements AiClient
     }
 
     /**
-     * v2.1.5：Provider 返回的图片地址不受信任。强制 TLS、禁凭证、禁重定向，
-     * 并以流式读取施加与 API 响应一致的大小与时间边界；失败不自动重试。
+     * v2.1.6：Provider 返回的图片地址同样属于不可信出站目标。
+     * 不再使用 fopen($url)（底层会独立重新解析 DNS），而是统一走 ProviderNetworkPolicy：
+     * DNS A/AAAA 全量校验 + 目标 IP 固定 + 按原域名校验 TLS/SNI + 禁重定向，
+     * 并以与主 API 完全一致的响应头/8 MiB 流式预算读取，失败不返回部分文件。
      */
     private function downloadProviderImage(string $url): string
     {
         $parts = parse_url($url);
-        if (!is_array($parts) || !isset($parts['scheme'], $parts['host'])) {
+        if (!is_array($parts)) {
             throw new ProcessingException('invalid_response', 'AI 返回图片地址无效');
         }
-        $scheme = strtolower((string) $parts['scheme']);
-        $host = (string) $parts['host'];
-        $loopback = in_array($host, ['127.0.0.1', '::1', 'localhost'], true);
-        if ($scheme !== 'https' && !($scheme === 'http' && $loopback)) {
-            throw new ProcessingException('invalid_response', 'AI 返回图片地址协议不被允许');
-        }
-        if (isset($parts['user']) || isset($parts['pass'])) {
-            throw new ProcessingException('invalid_response', 'AI 返回图片地址不得包含凭证');
-        }
+        $target = ProviderNetworkPolicy::validateEndpoint($url, $this->allowLoopbackPort);
+        $host = $target['host'];
+        $port = $target['port'];
         $deadline = microtime(true) + $this->totalTimeout;
+        $remote = ($target['scheme'] === 'https' ? 'tls://' : 'tcp://') . $target['ip'] . ':' . $port;
         $context = stream_context_create([
-            'http' => [
-                'timeout' => max(1, $this->totalTimeout),
-                'follow_location' => 0,
-                'ignore_errors' => false,
-                'protocol_version' => 1.1,
-                'header' => "Connection: close\r\n",
-            ],
             'ssl' => [
                 'verify_peer' => true,
                 'verify_peer_name' => true,
@@ -446,32 +433,91 @@ final class OpenAiClient implements AiClient
                 'SNI_enabled' => true,
             ],
         ]);
-        $handle = @fopen($url, 'rb', false, $context);
-        if ($handle === false) {
-            throw new ProcessingException('network_error', '下载 AI 图片失败');
+        self::assertBeforeDeadline($deadline);
+        $connectBudget = max(1, min($this->connectTimeout, (int) ceil($deadline - microtime(true))));
+        $errno = 0;
+        $errstr = '';
+        $socket = @stream_socket_client(
+            $remote,
+            $errno,
+            $errstr,
+            $connectBudget,
+            STREAM_CLIENT_CONNECT,
+            $context
+        );
+        if ($socket === false) {
+            throw new ProcessingException('network_error', '下载 AI 图片连接失败');
         }
         try {
-            stream_set_timeout($handle, max(1, $this->readTimeout));
-            $bytes = '';
-            while (!feof($handle)) {
-                self::assertBeforeDeadline($deadline);
-                $chunk = @fread($handle, 8192);
-                if ($chunk === false || $chunk === '') {
-                    $meta = stream_get_meta_data($handle);
-                    if (!empty($meta['timed_out'])) {
-                        throw new ProcessingException('read_timeout', '下载 AI 图片超时');
-                    }
-                    break;
-                }
-                $bytes .= $chunk;
-                if (strlen($bytes) > self::MAX_RESPONSE_BYTES) {
-                    throw new ProcessingException('response_too_large', 'AI 图片超过最大限制');
-                }
+            stream_set_timeout($socket, $this->readTimeout);
+            $requestPath = (string) ($parts['path'] ?? '/');
+            if ($requestPath === '') {
+                $requestPath = '/';
             }
+            if (isset($parts['query'])) {
+                $requestPath .= '?' . (string) $parts['query'];
+            }
+            $request = "GET {$requestPath} HTTP/1.1\r\n"
+                . "Host: {$host}:{$port}\r\n"
+                . "Accept: image/png,image/jpeg,image/gif,image/webp\r\n"
+                . "User-Agent: JingsiYuan/2.1\r\n"
+                . "Connection: close\r\n\r\n";
+            $length = strlen($request);
+            $written = 0;
+            while ($written < $length) {
+                self::assertBeforeDeadline($deadline);
+                $sent = @fwrite($socket, substr($request, $written));
+                if ($sent === false || $sent === 0) {
+                    throw new ProcessingException('network_error', '下载 AI 图片请求写入失败');
+                }
+                $written += $sent;
+            }
+
+            $buffer = '';
+            ['status' => $status, 'headers' => $headers] = $this->readResponseHead($socket, $deadline, $buffer);
+            // 显式拒绝重定向，杜绝 302 跳转到内网地址的可能。
+            if ($status >= 300 && $status < 400) {
+                throw new ProcessingException('invalid_response', 'AI 图片地址发生重定向');
+            }
+            if ($status < 200 || $status >= 300) {
+                throw new ProcessingException('invalid_response', '下载 AI 图片失败（' . $status . '）');
+            }
+            $bytes = $this->readBody($socket, $deadline, $headers, $buffer);
+            self::assertBeforeDeadline($deadline);
+            self::assertImageBytes($bytes, (string) ($headers['content-type'] ?? ''));
             return $bytes;
         } finally {
-            if (is_resource($handle)) {
-                @fclose($handle);
+            if (is_resource($socket)) {
+                @fclose($socket);
+            }
+        }
+    }
+
+    /** MIME、文件签名与实际内容三重校验；空文件、截断文件、伪装 MIME 一律拒绝。 */
+    private static function assertImageBytes(string $bytes, string $declaredMime): void
+    {
+        if ($bytes === '') {
+            throw new ProcessingException('invalid_response', 'AI 返回图片为空');
+        }
+        if (!class_exists(\finfo::class)) {
+            throw new ProcessingException('invalid_response', '无法校验 AI 图片格式');
+        }
+        $detected = (string) (new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes);
+        $signature = match ($detected) {
+            'image/png' => str_starts_with($bytes, "\x89PNG\r\n\x1a\n"),
+            'image/jpeg' => str_starts_with($bytes, "\xFF\xD8\xFF"),
+            'image/gif' => str_starts_with($bytes, 'GIF87a') || str_starts_with($bytes, 'GIF89a'),
+            'image/webp' => strlen($bytes) >= 12 && substr($bytes, 0, 4) === 'RIFF' && substr($bytes, 8, 4) === 'WEBP',
+            default => false,
+        };
+        if (!$signature) {
+            throw new ProcessingException('invalid_response', 'AI 返回内容不是有效的图片格式');
+        }
+        if ($declaredMime !== '') {
+            $declared = strtolower(trim(explode(';', $declaredMime, 2)[0]));
+            if (!in_array($declared, ['image/png', 'image/jpeg', 'image/gif', 'image/webp'], true)
+                || $declared !== $detected) {
+                throw new ProcessingException('invalid_response', 'AI 图片声明类型与实际内容不一致');
             }
         }
     }

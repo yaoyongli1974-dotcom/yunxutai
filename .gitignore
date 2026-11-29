@@ -13,6 +13,9 @@
 /restore-drill-report.json
 /storage/verifications/*
 !/storage/verifications/.gitkeep
+# 文件治理运行时审计记录（由测试/CLI 生成，不随版本提交）
+/storage/governance/*
+!/storage/governance/.gitkeep
 
 # 小程序本地配置（本地生成，不提交）
 miniprogram/project.config.json

@@ -14,6 +14,8 @@ use App\Core\Settings;
 use App\Core\View;
 use App\Models\AiJob;
 use App\Models\AiService;
+use App\Services\Ai\ProcessingException;
+use App\Services\Ai\ProviderNetworkPolicy;
 
 final class AiServiceController
 {
@@ -65,17 +67,19 @@ final class AiServiceController
             return Response::json(['message' => '尚未配置 API Key（或本次表单中填写后未保存）。可先在下方填写 Key 并保存，或直接重试。'], 422);
         }
 
-        $context = stream_context_create([
-            'http' => [
-                'method' => 'GET',
-                'timeout' => 12,
-                'ignore_errors' => true,
-                'header' => "Accept: application/json\r\nAuthorization: Bearer " . $key . "\r\n",
-            ],
-        ]);
-        $raw = @file_get_contents($baseUrl . '/models', false, $context);
-        if ($raw === false) {
-            return Response::json(['message' => '无法连接到 ' . $baseUrl . '，请检查地址与网络'], 502);
+        // v2.1.6：管理员填写的 base_url 同样不可信。统一出站策略完成 DNS/IP 校验并固定目标 IP，
+        // 避免通过管理端接口探测内网，同时防止 API Key 被发送到非预期地址。
+        try {
+            $response = ProviderNetworkPolicy::get(
+                $baseUrl . '/models',
+                ['Authorization: Bearer ' . $key]
+            );
+            $raw = $response['body'];
+            if ($response['status'] < 200 || $response['status'] >= 300) {
+                return Response::json(['message' => 'Provider 返回异常状态（' . $response['status'] . '）'], 502);
+            }
+        } catch (ProcessingException $e) {
+            return Response::json(['message' => 'Provider 地址或响应不符合安全策略（' . $e->category . '）'], 422);
         }
 
         $payload = json_decode($raw, true);

@@ -6,16 +6,8 @@ namespace App\Services\Ai;
 use RuntimeException;
 use Throwable;
 
-final class ProcessingException extends RuntimeException
-{
-    public function __construct(
-        public readonly string $category,
-        string $message,
-        public readonly bool $retryable = false
-    ) {
-        parent::__construct($message);
-    }
-}
+// v2.1.6：ProcessingException 已拆分为独立文件 app/Services/Ai/ProcessingException.php，
+// 由自动加载器按需载入，避免多文件重复声明。
 
 /**
  * OCR / 语音转写 Provider 适配层（Round 2 D-01~D-04）。
@@ -67,70 +59,20 @@ final class ProcessingClient
     }
 
     /**
-     * SSRF 防护：解析 URL、校验 scheme/userinfo/端口/DNS 全部结果，返回连接目标。
-     * 返回的 host/ip/port 供 recognize() 用 CURLOPT_RESOLVE 固定连接。
+     * SSRF 防护（v2.1.6 统一入口）：解析 URL、校验 scheme/userinfo/端口，
+     * DNS A/AAAA 全量校验后固定目标 IP。返回的 ip 供 recognize() 用 CURLOPT_RESOLVE 固定连接。
      *
-     * @return array{url:string,host:string,port:int,ip:string}
+     * @return array{url:string,scheme:string,host:string,port:int,ip:string}
      */
     public static function validateEndpoint(string $url): array
     {
-        $parts = parse_url($url);
-        if (!is_array($parts) || !isset($parts['scheme'], $parts['host'])) {
-            throw new ProcessingException('validation_error', 'Provider 地址无效');
-        }
-        $scheme = strtolower((string) $parts['scheme']);
+        // 仅在隔离测试环境允许 loopback HTTP；生产永不开启。
         $isProduction = (string) config('app.env', 'local') === 'production';
-        if ($scheme !== 'https' && !($scheme === 'http' && !$isProduction && self::trustedTestHost((string) $parts['host']))) {
-            throw new ProcessingException('validation_error', '仅允许 HTTPS Provider（非生产环境的测试地址除外）');
-        }
-        if (isset($parts['user']) || isset($parts['pass'])) {
-            throw new ProcessingException('validation_error', 'Provider 地址不得包含用户名或密码');
-        }
-        $host = (string) $parts['host'];
-        $port = isset($parts['port']) ? (int) $parts['port'] : ($scheme === 'https' ? 443 : 80);
-        if (!in_array($port, [80, 443], true)) {
-            throw new ProcessingException('validation_error', 'Provider 端口不被允许');
-        }
-        if (self::isBlockedHost($host)) {
-            throw new ProcessingException('validation_error', 'Provider 主机不被允许');
-        }
-
-        $ips = [];
-        $records = function_exists('dns_get_record') ? @dns_get_record($host, DNS_A + DNS_AAAA) : false;
-        if (is_array($records)) {
-            foreach ($records as $record) {
-                if (isset($record['ip'])) {
-                    $ips[] = (string) $record['ip'];
-                }
-                if (isset($record['ipv6'])) {
-                    $ips[] = (string) $record['ipv6'];
-                }
-            }
-        } elseif (filter_var($host, FILTER_VALIDATE_IP)) {
-            $ips[] = $host;
-        }
-        if ($ips === [] && function_exists('gethostbynamel')) {
-            $resolved = @gethostbynamel($host);
-            if (is_array($resolved)) {
-                $ips = $resolved;
-            }
-        }
-        if ($ips === []) {
-            throw new ProcessingException('dns_error', 'Provider 域名解析失败');
-        }
-        // 所有解析结果都必须安全，避免通过其中一条记录绕过校验。
-        $ips = array_values(array_unique($ips));
-        foreach ($ips as $ip) {
-            if (self::isBlockedIp($ip)) {
-                throw new ProcessingException('validation_error', 'Provider 解析到不允许的地址');
-            }
-        }
-        return [
-            'url' => rtrim($url, '/'),
-            'host' => $host,
-            'port' => $port,
-            'ip' => $ips[0],
-        ];
+        $parts = parse_url($url);
+        $host = is_array($parts) && isset($parts['host']) ? strtolower(trim((string) $parts['host'], '[]')) : '';
+        // 仅放宽显式声明的测试域名；localhost/私网地址仍由统一策略拒绝。
+        $allowTest = !$isProduction && self::trustedTestHost($host);
+        return ProviderNetworkPolicy::validateEndpoint($url, $allowTest);
     }
 
     public static function recognize(string $kind, string $absolutePath, string $mimeType, string $prompt = ''): string
@@ -346,57 +288,8 @@ final class ProcessingClient
         return in_array($host, ['provider.test', 'localhost.test'], true);
     }
 
-    private static function isBlockedHost(string $host): bool
-    {
-        $host = strtolower(trim($host, '[]'));
-        if ($host === '' || $host === 'localhost' || str_ends_with($host, '.localhost') || str_ends_with($host, '.local')) {
-            return true;
-        }
-        if (filter_var($host, FILTER_VALIDATE_IP)) {
-            return self::isBlockedIp($host);
-        }
-        foreach (['metadata.google.internal', 'metadata.goog', 'instance-data'] as $name) {
-            if ($host === $name || str_ends_with($host, '.' . $name)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static function isBlockedIp(string $ip): bool
-    {
-        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
-            return true;
-        }
-        $packed = @inet_pton($ip);
-        if ($packed === false) {
-            return true;
-        }
-        if (strlen($packed) === 4) {
-            $a = unpack('C4', $packed);
-            if (!is_array($a)) {
-                return true;
-            }
-            [$p1, $p2] = [$a[1], $a[2]];
-            if ($p1 === 0 || $p1 === 10 || $p1 === 127 || $p1 === 169 && $p2 === 254
-                || $p1 === 172 && $p2 >= 16 && $p2 <= 31
-                || $p1 === 192 && ($p2 === 168 || $p2 === 0)
-                || $p1 === 100 && $p2 >= 64 && $p2 <= 127
-                || $p1 === 198 && ($p2 === 18 || $p2 === 19)) {
-                return true;
-            }
-            return false;
-        }
-        // IPv6：ULA fc00::/7、link-local fe80::/10、loopback、未指定、IPv4 映射地址。
-        $first = ord($packed[0]);
-        if ($packed === str_repeat("\0", 16)
-            || ($first & 0xfe) === 0xfc
-            || ($first & 0xc0) === 0x80
-            || substr($packed, 0, 15) === str_repeat("\0", 15) && ord($packed[15]) === 1) {
-            return true;
-        }
-        return str_starts_with($ip, '::ffff:') && self::isBlockedIp(substr($ip, 7));
-    }
+    // v2.1.6：isBlockedHost()/isBlockedIp() 已上移到 ProviderNetworkPolicy，
+    // 所有出站客户端共用同一套 IPv4/IPv6/IPv4-mapped 判定，不再各自维护副本。
 
     private static function assertKind(string $kind): void
     {

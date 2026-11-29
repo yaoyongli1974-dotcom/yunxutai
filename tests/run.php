@@ -4263,6 +4263,9 @@ require __DIR__ . '/integration/file-asset-audit.php';
 require __DIR__ . '/integration/file-quarantine.php';
 require __DIR__ . '/integration/webhook-e2e.php';
 
+echo "\n[v2.1.6 专项测试]\n";
+require __DIR__ . '/integration/provider-ssrf-policy.php';
+
 echo "\n========== 结果 ==========\n";
 echo "通过：{$passed}，失败：{$failed}\n";
 if ($failed > 0) {

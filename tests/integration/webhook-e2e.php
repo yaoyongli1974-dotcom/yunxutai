@@ -42,7 +42,7 @@ $event = [
 ];
 
 test('v215：Webhook 正常送达且携带 HMAC 签名', static function () use ($port, $secret, $event, $log): void {
-    $channel = new WebhookChannel('http://127.0.0.1:' . $port . '/scenario/ok', $secret);
+    $channel = new WebhookChannel('http://127.0.0.1:' . $port . '/scenario/ok', $secret, true);
     $result = $channel->send($event);
     check($result['ok'] === true, 'Webhook 应送达');
     check($result['detail'] === 'http_200', '应返回 http_200');
@@ -56,14 +56,14 @@ test('v215：Webhook 正常送达且携带 HMAC 签名', static function () use 
 });
 
 test('v215：Webhook HTTP 500 被识别为发送失败', static function () use ($port, $secret, $event): void {
-    $channel = new WebhookChannel('http://127.0.0.1:' . $port . '/scenario/http500', $secret);
+    $channel = new WebhookChannel('http://127.0.0.1:' . $port . '/scenario/http500', $secret, true);
     $result = $channel->send($event);
     check($result['ok'] === false, 'HTTP 500 必须视为失败');
     check($result['detail'] === 'http_500', '应返回 http_500');
 });
 
 test('v215：Webhook HTTP 429 返回 Retry-After 提示', static function () use ($port, $secret, $event): void {
-    $channel = new WebhookChannel('http://127.0.0.1:' . $port . '/scenario/http429', $secret);
+    $channel = new WebhookChannel('http://127.0.0.1:' . $port . '/scenario/http429', $secret, true);
     $result = $channel->send($event);
     check($result['ok'] === false, 'HTTP 429 必须视为失败');
     check((int) ($result['retry_after_seconds'] ?? 0) === 1, '应解析 Retry-After');
@@ -71,7 +71,7 @@ test('v215：Webhook HTTP 429 返回 Retry-After 提示', static function () use
 
 test('v215：Webhook 连接超时不无限等待', static function () use ($secret, $event, $port): void {
     $closedPort = $port + 1;
-    $channel = new WebhookChannel('http://127.0.0.1:' . $closedPort . '/scenario/ok', $secret);
+    $channel = new WebhookChannel('http://127.0.0.1:' . $closedPort . '/scenario/ok', $secret, true);
     $started = microtime(true);
     $result = $channel->send($event);
     $elapsed = microtime(true) - $started;

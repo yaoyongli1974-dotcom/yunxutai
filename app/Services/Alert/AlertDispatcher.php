@@ -210,7 +210,11 @@ final class AlertDispatcher
             return '';
         }
         // 只保留已知错误码，防止底层异常文本泄露地址或密钥。
-        $allowed = ['log_dir_unwritable', 'log_write_failed', 'webhook_url_missing', 'curl_init_failed', 'curl_error', 'http_error'];
+        $allowed = [
+            'log_dir_unwritable', 'log_write_failed', 'webhook_url_missing',
+            'webhook_url_blocked', 'webhook_response_too_large',
+            'curl_init_failed', 'curl_error', 'http_error',
+        ];
         return in_array($error, $allowed, true) ? $error : 'channel_error';
     }
 

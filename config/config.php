@@ -93,6 +93,9 @@ return [
         'post_window'        => 600,
         'captcha_ttl'        => 600,
         'password_min'       => 10,
+        // v2.1.6：统一出站安全策略审计（默认关闭；开启后只记录 host/port/scheme/类别，不含凭证与正文）。
+        'outbound_audit_enabled' => (getenv('OUTBOUND_AUDIT_ENABLED') === '1'),
+        'outbound_audit_log'     => dirname(__DIR__) . '/storage/logs/outbound-audit.log',
     ],
     'uploads' => [
         'max_bytes' => 20 * 1024 * 1024,
