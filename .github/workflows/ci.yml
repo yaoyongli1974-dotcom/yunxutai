@@ -3,9 +3,27 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
-  # 1000 任务 / 8 Worker 压测需要更长窗口与独占资源，仅手动触发；不改变 PR/main 既有门禁。
+  schedule:
+    # main 定期容量回归（每周一 03:17 UTC），不占用每次 PR 的昂贵窗口。
+    - cron: '17 3 * * 1'
   workflow_dispatch:
+    inputs:
+      profile:
+        description: '容量测试档位（full 含 1000/8 与 30 分钟长跑）'
+        required: true
+        default: full
+        type: choice
+        options: [light, full]
+      production_change_id:
+        description: '生产/预发窗口变更单号（RC 门禁必需）'
+        required: false
+        type: string
+      production_drill_at:
+        description: '生产联合恢复演练时间（RC 门禁必需）'
+        required: false
+        type: string
 
 jobs:
   tests:
@@ -62,6 +80,9 @@ jobs:
       - name: Install system tools
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
 
+      - name: Prepare evidence directory
+        run: mkdir -p storage/logs/ci
+
       - name: Wait for database (works for MySQL and MariaDB)
         run: |
           php -r '
@@ -83,6 +104,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Record gitleaks run evidence
+        run: echo "$GITHUB_RUN_ID" > storage/logs/ci/gitleaks-run-id.txt
+
       - name: Secret scan (local patterns)
         run: bash bin/secret-scan.sh
 
@@ -98,7 +122,9 @@ jobs:
           vendor/bin/phpstan analyse --no-progress
 
       - name: Full integration suite (fresh DB + migrations + security tests)
-        run: bash bin/test.sh
+        run: |
+          set -o pipefail
+          bash bin/test.sh 2>&1 | tee storage/logs/ci/test-output.log
 
       - name: Migration status
         run: php bin/migrate-v2.php --status
@@ -107,15 +133,45 @@ jobs:
         run: php bin/migrate-v2.php >/dev/null && php bin/migrate-v2.php --status
 
       - name: Doctor (production-like upload limits)
-        run: php -d upload_max_filesize=20M -d post_max_size=25M bin/doctor.php
+        run: |
+          set +e
+          php -d upload_max_filesize=20M -d post_max_size=25M bin/doctor.php 2>&1 | tee storage/logs/ci/doctor-output.log
+          code=${PIPESTATUS[0]}
+          echo "$code" > "storage/logs/ci/doctor-exit-${{ strategy.job-index }}.txt"
+          exit "$code"
 
       - name: Secret scan (no credentials in tracked source)
         run: |
           ! git grep -nEi '(ghp_[A-Za-z0-9]{20,}|AKIA[A-Za-z0-9]{16}|sk-[A-Za-z0-9]{20,})' -- ':!.env.example'
           ! git grep -nE 'APP_KEY=.*[A-Za-z0-9]{32,}' -- .env.example
 
+      - name: Record matrix evidence
+        if: always()
+        run: |
+          php bin/ci-evidence.php \
+            --job=tests \
+            --php='${{ matrix.php }}' \
+            --database='${{ matrix.database }}' \
+            --test-log=storage/logs/ci/test-output.log \
+            --out="storage/logs/ci/evidence-tests-${{ strategy.job-index }}.json"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ci-evidence-${{ matrix.php }}-${{ strategy.job-index }}
+          path: |
+            storage/logs/ci/evidence-tests-*.json
+            storage/logs/ci/doctor-exit-*.txt
+            storage/logs/ci/gitleaks-run-id.txt
+            storage/logs/ci/test-output.log
+            storage/logs/v216/restore-drill-ci-report.json
+
   load-matrix:
-    if: github.event_name == 'workflow_dispatch'
+    if: >-
+      github.event_name == 'pull_request' ||
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -164,24 +220,136 @@ jobs:
           }
           exit(1);
           '
-      - name: 1 worker / 100 tasks (isolated DB + Mock provider)
+
+      - name: 'PR light regression: 1 worker / 100 tasks'
         run: |
           DB_DATABASE=jidian_test_v214_load_1 php bin/install.php --fresh --demo >/dev/null
           DB_DATABASE=jidian_test_v214_load_1 php tests/concurrency/workflow-load-matrix.php --tasks=100 --workers=1 --tag=1w-100
-      - name: 2 workers / 200 tasks
+
+      - name: 2 workers / 200 tasks (main scheduled and full only)
+        if: >-
+          github.event_name != 'pull_request' &&
+          !(github.event_name == 'workflow_dispatch' && github.event.inputs.profile == 'light')
         run: |
           DB_DATABASE=jidian_test_v214_load_2 php bin/install.php --fresh --demo >/dev/null
           DB_DATABASE=jidian_test_v214_load_2 php tests/concurrency/workflow-load-matrix.php --tasks=200 --workers=2 --tag=2w-200
-      - name: 4 workers / 500 tasks
+
+      - name: 4 workers / 500 tasks (main scheduled and full only)
+        if: >-
+          github.event_name != 'pull_request' &&
+          !(github.event_name == 'workflow_dispatch' && github.event.inputs.profile == 'light')
         run: |
           DB_DATABASE=jidian_test_v214_load_4 php bin/install.php --fresh --demo >/dev/null
           DB_DATABASE=jidian_test_v214_load_4 php tests/concurrency/workflow-load-matrix.php --tasks=500 --workers=4 --tag=4w-500
-      - name: 8 workers / 1000 tasks
+
+      - name: 8 workers / 1000 tasks (main scheduled and full only)
+        if: >-
+          github.event_name != 'pull_request' &&
+          !(github.event_name == 'workflow_dispatch' && github.event.inputs.profile == 'light')
         run: |
           DB_DATABASE=jidian_test_v214_load_8 php bin/install.php --fresh --demo >/dev/null
           DB_DATABASE=jidian_test_v214_load_8 php tests/concurrency/workflow-load-matrix.php --tasks=1000 --workers=8 --tag=8w-1000
+
+      - name: 30-minute continuous run with worker-crash injection (full profile only)
+        if: >-
+          github.event_name == 'schedule' ||
+          startsWith(github.ref, 'refs/tags/v') ||
+          (github.event_name == 'workflow_dispatch' && github.event.inputs.profile == 'full')
+        run: |
+          DB_DATABASE=jidian_test_v216_long php bin/install.php --fresh --demo >/dev/null
+          DB_DATABASE=jidian_test_v216_long php tests/concurrency/workflow-long-running.php \
+            --duration=1800 --tasks=1000 --workers=8 --tag=v216-long
+
+      - name: Collect load evidence
+        if: always()
+        run: |
+          mkdir -p storage/logs/ci-load-evidence
+          cp storage/logs/v214/load-*.json storage/logs/ci-load-evidence/ 2>/dev/null || true
+          cp -r storage/logs/v216/long-running-* storage/logs/ci-load-evidence/ 2>/dev/null || true
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: load-matrix-${{ matrix.php }}-${{ strategy.job-index }}
-          path: storage/logs/v214/load-*.json
+          path: |
+            storage/logs/ci-load-evidence/**
+            storage/logs/v214/load-*.json
+
+  release_gate:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      startsWith(github.ref, 'refs/tags/v') ||
+      github.event_name == 'schedule'
+    needs: [tests, load-matrix]
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+          MYSQL_DATABASE: jidian_test
+        ports: ['3306:3306']
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_USERNAME: root
+      DB_PASSWORD: ""
+      DB_DATABASE: jidian_test
+      APP_ENV: testing
+      APP_KEY: ci-only-key-0123456789abcdef0123456789abcdef
+    steps:
+      - uses: actions/checkout@v6
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: pdo_mysql, mbstring, gd, curl, zip
+          coverage: none
+          tools: composer:v2
+      - name: Wait for database
+        run: |
+          php -r '
+          for ($i = 0; $i < 90; $i++) {
+            try {
+              new PDO("mysql:host=127.0.0.1;port=3306;dbname=jidian_test;charset=utf8mb4", "root", "", [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+              exit(0);
+            } catch (Throwable $e) { sleep(1); }
+          }
+          exit(1);
+          '
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ci-evidence-*
+          path: storage/logs/ci
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: load-matrix-*
+          path: storage/logs/ci-load-evidence
+          merge-multiple: true
+      - name: Export gate evidence env
+        run: |
+          if [ -f storage/logs/ci/gitleaks-run-id.txt ]; then
+            echo "GITLEAKS_RUN_ID=$(cat storage/logs/ci/gitleaks-run-id.txt)" >> "$GITHUB_ENV"
+          fi
+          RESTORE_REPORT=$(find storage/logs/ci -name 'restore-drill-ci-report.json' -print -quit 2>/dev/null || true)
+          if [ -n "$RESTORE_REPORT" ]; then
+            echo "RESTORE_REPORT=$RESTORE_REPORT" >> "$GITHUB_ENV"
+          fi
+          LOAD_REPORT=$(find storage/logs/ci-load-evidence -name 'long-running-report.json' -print -quit 2>/dev/null || true)
+          if [ -n "$LOAD_REPORT" ]; then
+            echo "LOAD_REPORT=$LOAD_REPORT" >> "$GITHUB_ENV"
+          fi
+          if [ -n '${{ github.event.inputs.production_change_id }}' ]; then
+            echo "PRODUCTION_CHANGE_ID=${{ github.event.inputs.production_change_id }}" >> "$GITHUB_ENV"
+            echo "PRODUCTION_DRILL_AT=${{ github.event.inputs.production_drill_at }}" >> "$GITHUB_ENV"
+          fi
+      - name: Run release gate (never creates a tag or release)
+        run: |
+          php bin/release-gate.php \
+            --evidence-dir=storage/logs/ci \
+            --out=storage/logs/v216/release-gate.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-gate-report
+          path: storage/logs/v216/release-gate.json

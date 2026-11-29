@@ -34,7 +34,7 @@ final class AlertStateStore
                 return $callback();
             } catch (\PDOException $e) {
                 $code = (int) ($e->errorInfo[1] ?? 0);
-                if (!in_array($code, [1205, 1213, 1020, 3572], true) || $attempt >= 12) {
+                if (!in_array($code, [1205, 1213, 1020, 3572], true) || $attempt >= 20) {
                     throw $e;
                 }
                 usleep(random_int(2000, 20000) * $attempt);

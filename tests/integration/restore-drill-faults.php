@@ -108,7 +108,7 @@ test('v216-F：真实隔离库与文件联合恢复 PASS，记录 RPO/RTO 与归
             '--backup=' . $backup,
             '--database=jidian_restore_drill_v216_pass',
             '--restore-dir=' . $dir,
-            '--rpo-hours=24', '--rto-hours=4',
+            '--rpo-hours=24', '--rto-hours=4', '--recreate',
         ], ['BACKUP_ENCRYPTION_KEY' => $drillKey]);
         check($result['code'] === 0, '联合恢复演练 PASS：' . $result['out']);
         $report = v216DrillReport($dir);
@@ -121,6 +121,11 @@ test('v216-F：真实隔离库与文件联合恢复 PASS，记录 RPO/RTO 与归
         $archives = $report['backup_objects']['archive_inspection'] ?? [];
         check(count($archives) >= 1 && ($archives[0]['entries'] ?? 0) > 0, '归档经过条目级安全校验');
         check(($report['file_hash_check']['matched'] ?? 0) > 0, '恢复文件哈希核对通过');
+        $evidenceDir = BASE_PATH . '/storage/logs/v216';
+        if (!is_dir($evidenceDir) && !mkdir($evidenceDir, 0775, true) && !is_dir($evidenceDir)) {
+            throw new RuntimeException('无法创建灾备证据目录');
+        }
+        copy($dir . '/restore-drill-report.json', $evidenceDir . '/restore-drill-ci-report.json');
     } finally {
         v216DrillCleanup($dir);
         v216DrillCleanup($backup);
@@ -159,6 +164,7 @@ test('v216-F：故障注入导致演练失败且源备份未被篡改', function
                     '--database=' . $targetDb,
                     '--restore-dir=' . $dir,
                     '--inject=' . $scenario,
+                    '--recreate',
                 ], $env);
                 check($result['code'] !== 0, $scenario . ' 演练按预期失败');
                 check(str_contains($result['out'], $expectedCode), $scenario . ' 返回错误码 ' . $expectedCode);

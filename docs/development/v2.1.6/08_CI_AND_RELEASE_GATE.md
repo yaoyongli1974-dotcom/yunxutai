@@ -1,22 +1,22 @@
 # 阶段 8：CI、发布门禁与生产运维闭环（专项 H）
 
-## 状态：本地门禁通过；CI 与 RC 门禁未在本轮执行
+## 状态：门禁代码已完成；真实 CI Run ID 与生产窗口证据待回填
 
-### 本地已执行并通过
-- `bash bin/test.sh`：258/258（含本轮新增 11 项专项 A 测试）。
-- `vendor/bin/phpstan analyse --no-progress`：`[OK] No errors`。
-- PHP 语法检查：所有改动文件 `php -l` 通过。
-- 迁移、Doctor：沿用 v2.1.5 实测（4 矩阵由 CI 执行），本轮未修改 Migration，未破坏既有检查。
+### 已实施
+- `.github/workflows/ci.yml`：
+  - 保留 PHP 8.4/8.5 × MySQL 8.4/MariaDB 11 四矩阵，所有既有检查（Gitleaks、Secret Scan、PHP/JS 语法、PHPStan L5、集成测试、迁移状态/重复执行、Doctor、凭据 grep）逐项执行。
+  - `bin/test.sh` 输出真实日志并在同一步记录退出码；Doctor 退出码写入证据文件；Gitleaks Run ID 写入证据文件。
+  - `load-matrix`：PR 仅 1 Worker/100 任务轻量回归；main 定时（每周一）与 `workflow_dispatch`/RC 运行 2/4/8 Worker 档位；完整档位附加 30 分钟长跑与 Worker 崩溃注入。
+  - 新增 `release_gate` job：依赖 tests + load-matrix，下载真实证据后调用 `bin/release-gate.php`；skipped 不会标记为 PASS。
+- `bin/ci-evidence.php`：采集本次 `GITHUB_RUN_ID`/attempt/SHA/ref、PHP 与数据库版本、集成测试日志中的真实通过/失败数、执行命令清单，`skipped_marked_as_pass=false`。
+- `bin/release-gate.php`：校验版本一致性、干净工作区、配置模板、安装/升级/灾备脚本语法、迁移状态、回滚策略、Secret Scan/Gitleaks 证据、四矩阵证据、恢复演练 RPO/RTO、容量 1000/8/1800s、生产窗口变更单；任一缺失即 `NO-GO`；**绝不创建 Tag/Release**。
 
-### 未执行 / 未变更
-- 未在 GitHub Actions 实跑本轮代码；不回填任何 Run ID。
-- `load-matrix` 仍为 `workflow_dispatch` 手动触发（v2.1.5 CI 证据中该 job 为 skipped），本轮未改造为 PR 轻量回归 / RC 完整门禁。
-- 未创建 Tag 或 Release；无生产配置变更。
+### 本地实测
+- 本地门禁运行输出 `NO-GO`，原因如实列出：工作区未提交、无本次 Gitleaks Run ID、无四矩阵 CI 证据、长跑未完成、无生产窗口确认。没有用历史报告或 skipped 冒充本次通过。
+- YAML 已通过 `yaml.safe_load` 解析；新增 PHP 脚本 `php -l` 通过。
 
-### 发布门禁建议（供下一轮实施）
-1. 四矩阵保持原有 PHP 8.4/8.5 × MySQL 8.4/MariaDB 11，禁止删减。
-2. 每个矩阵运行 Gitleaks、Secret Scan、语法、PHPStan L5、集成测试、新增安全测试、Migration 状态与重复执行、Doctor。
-3. PR 仅运行轻量容量回归；RC 必须真实 1000/8 压测并保存 Run ID。
-4. 禁止将 skipped 标记为 PASS，禁止用历史报告冒充本次运行。
+### 待真实环境回填
+- 四矩阵 GitHub Actions Run ID、各矩阵测试命令退出码与真实数据库版本。
+- RC 完整容量报告与生产/预发联合恢复演练时间、变更单号。
 
-**判定：RC 发布门禁未满足。**
+**判定：发布门禁代码就绪；未取得真实 CI 与生产证据前，RC 维持 NO-GO。**

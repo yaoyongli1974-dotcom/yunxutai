@@ -63,6 +63,63 @@ function metrics(): array
         ) ?? 0),
         'ai_workflow_success_rate' => 0.0,
     ];
+
+    // v2.1.6 专项 G：缺失表时返回 0，不中断监控采集，也不伪造数据。
+    $safeCount = static function (string $sql) use ($count): int {
+        try {
+            return $count($sql);
+        } catch (Throwable $e) {
+            return 0;
+        }
+    };
+    $metrics['workflow_queue_depth'] = $metrics['ai_workflow_queue_depth'];
+    $metrics['workflow_running'] = $metrics['ai_workflow_processing_total'];
+    $metrics['workflow_failed'] = $metrics['ai_workflow_failed_total'];
+    $metrics['workflow_timeout'] = $metrics['ai_workflow_timeout_total'];
+    $metrics['workflow_retry'] = $metrics['ai_workflow_retry_total'];
+    $metrics['provider_request_total'] = $safeCount('SELECT COUNT(*) FROM ai_provider_requests');
+    $metrics['provider_error_total'] = $safeCount("SELECT COUNT(*) FROM ai_provider_requests WHERE status IN ('FAILED_FINAL','RECONCILIATION_REQUIRED')");
+    $metrics['provider_timeout_total'] = $safeCount("SELECT COUNT(*) FROM ai_provider_requests WHERE error_class IN ('read_timeout','total_timeout')");
+    $metrics['provider_unknown_result_total'] = $safeCount("SELECT COUNT(*) FROM ai_provider_requests WHERE status = 'RECONCILIATION_REQUIRED'");
+    $metrics['alert_pending_delivery'] = $safeCount("SELECT COUNT(*) FROM alert_outbox WHERE status IN ('pending','processing')");
+    $metrics['alert_delivery_failed'] = $safeCount("SELECT COUNT(*) FROM alert_outbox WHERE status IN ('failed','dead_letter')");
+    $metrics['storage_orphan_count'] = $safeCount("SELECT COUNT(*) FROM file_assets WHERE status = 'QUARANTINED'");
+
+    $storageBytes = 0;
+    $duOutput = [];
+    $duCode = 0;
+    exec('du -sb ' . escapeshellarg(BASE_PATH . '/storage/uploads') . ' 2>/dev/null', $duOutput, $duCode);
+    if ($duCode === 0 && isset($duOutput[0]) && preg_match('/^(\d+)/', $duOutput[0], $duMatch) === 1) {
+        $storageBytes = (int) $duMatch[1];
+    }
+    $metrics['storage_used_bytes'] = $storageBytes;
+
+    $lastBackup = 0;
+    foreach (glob(BASE_PATH . '/storage/backups/*/manifest.json') ?: [] as $manifestPath) {
+        $raw = is_file($manifestPath) ? file_get_contents($manifestPath) : false;
+        $decoded = is_string($raw) ? json_decode($raw, true) : null;
+        if (is_array($decoded) && is_string($decoded['created_at'] ?? null)) {
+            $timestamp = strtotime($decoded['created_at']);
+            if ($timestamp !== false && $timestamp > $lastBackup) {
+                $lastBackup = $timestamp;
+            }
+        }
+    }
+    $metrics['backup_last_success'] = $lastBackup;
+
+    $restoreReport = BASE_PATH . '/storage/logs/v216/restore-drill-ci-report.json';
+    $metrics['backup_last_restore_test'] = is_file($restoreReport) ? (int) filemtime($restoreReport) : 0;
+
+    $connectionErrors = 0;
+    try {
+        $row = Db::fetch("SHOW GLOBAL STATUS LIKE 'Aborted_connects'");
+        if ($row !== null) {
+            $connectionErrors = (int) ($row['Value'] ?? 0);
+        }
+    } catch (Throwable $e) {
+        $connectionErrors = 0;
+    }
+    $metrics['database_connection_errors'] = $connectionErrors;
     $total = $metrics['ai_workflow_completed_total'] + $metrics['ai_workflow_failed_total']
         + $metrics['ai_workflow_cancelled_total'] + $metrics['ai_workflow_processing_total'];
     if ($total > 0) {
