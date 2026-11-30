@@ -10,7 +10,7 @@ Run `46367036452`（SHA `5a66482…`，Attempt 1）四矩阵、容量长跑、�
 2. **生产演练窗口**：无已批准的生产演练窗口与签名证据，`production_window`、`drill_evidence` 保持 NOT_VERIFIED。
 3. **生产预检**：CI 不具备生产服务器只读上下文（Worker PID 文件、crontab、Provider 连通探针、HTTPS 终止、管理员账号），`production_preflight` 为 NOT_VERIFIED；仅在受控环境设置 `PRODUCTION_PREFLIGHT=1` 后执行。
 4. **磁盘空间不足与系统重启后恢复**：容器/CI 无法安全真实触发，未伪造 PASS。
-5. **GO 判定**：缺少正式审批与演练证据，本轮无法取得完整 GO，不具备生产放行条件。
+5. **GO 判定**：机制已完备（见 `04_CONTROLLED_GO_PROCEDURE.md`），但仍缺少授权人员提供的真实审批/演练/预检输入与受控密钥；本专项不签发正式证据，因此仍未取得完整 GO，不具备生产放行条件。
 
 ## 剩余风险
 

@@ -9,7 +9,9 @@
 | --- | --- |
 | `app/Release/ProductionDrillEvidence.php` | 变更审批与生产演练证据验证器。严格必填字段/类型/带时区 ISO8601；变更单格式、审批状态与时效；窗口顺序与演练落窗；结果必须为 success；环境隔离；`evidence_hash` 重算匹配；HMAC-SHA256 签名校验（密钥仅从受控环境读取，缺失即 NOT_VERIFIED）；`evidence_id` UUID v4 与登记簿查重；仓库/版本/SHA 绑定；Tag 上下文禁止生产放行。 |
 | `app/Release/ProductionPreflight.php` | 只读生产发布前预检：配置、数据库连通、迁移状态、存储权限与空间、隔离临时上传探针、PHP 版本/扩展、Worker PID、cron、Provider、HTTPS、管理员、备份清单、日志、部署 SHA。无法真实验证项返回 NOT_VERIFIED，不写业务数据。 |
-| `tests/integration/v218-production-gate.php` | 23 项新增测试：审批/窗口/演练/签名/哈希/SHA/版本/重复 ID/环境混淆/Tag 上下文/时区边界/落盘篡改/三态判定/SIGKILL 后真实回收与重新领取/数据库不可用与磁盘不可写。 |
+| `bin/production-evidence.php` | 受控证据签发工具：有密钥才签发；字段全量校验、哈希/签名生成、审计登记簿查重与写入；缺密钥/非法字段/重复证据非零退出。 |
+| `bin/production-preflight.php` | 受控只读预检工具：生成绑定 SHA 的预检报告，非 PASS 非零退出。 |
+| `tests/integration/v218-production-gate.php` | 24 项新增测试：审批/窗口/演练/签名/哈希/SHA/版本/重复 ID/环境混淆/Tag 上下文/时区边界/落盘篡改/三态判定/SIGKILL 后真实回收与重新领取/数据库不可用/磁盘不可写/受控签发工具正负向。 |
 | `docs/development/v2.1.8-production-gate/*.md` | 本轮交付报告。 |
 
 ## 修改文件
@@ -20,7 +22,8 @@
 | `app/Release/EvidenceReport.php` | 状态四态新增 `NOT_APPLICABLE`；PASS/NOT_APPLICABLE 才允许空 `failure_reasons`，FAIL/NOT_VERIFIED 必须有原因。 |
 | `bin/release-gate.php` | 移除“变更单号/时间非空即 PASS”逻辑；新增 `change_request`、`production_window`、`drill_evidence`、`production_preflight` 检查；演练 SHA/版本/仓库绑定失败升级 `release_sha_binding=FAIL`；报告新增 `ci_run_id`/`tag`/四矩阵/容量/崩溃/备份/审批/演练/预检/未验证项/`release_authorized`；新增 `--require-go`（非 GO 退出码 2）供下游阻断；NO_GO 退出码 1；不创建 Tag/Release。 |
 | `tests/run.php` | 新增 `[v2.1.8 生产门禁专项测试]` 区块并引入新测试文件；原有测试全部保留。 |
-| `.github/workflows/ci.yml` | workflow_dispatch 输入改为受控签名证据路径（旧非空字符串输入移除）；gate 步骤注入受控密钥 `PRODUCTION_EVIDENCE_HMAC_KEY`（普通 PR 无密钥 → NOT_VERIFIED）；保留四矩阵、容量、备份恢复与所有原门禁。 |
+| `.github/workflows/ci.yml` | workflow_dispatch 输入改为受控签名证据/预检报告路径（旧非空字符串输入移除）；gate 步骤注入受控密钥 `PRODUCTION_EVIDENCE_HMAC_KEY`（普通 PR 无密钥 → NOT_VERIFIED）；保留四矩阵、容量、备份恢复与所有原门禁。 |
+| `app/Release/ProductionPreflight.php` | Provider 连通性改为仅在显式探针授权时做真实 TCP 探测；未授权保持 NOT_VERIFIED，避免配置存在即 PASS。 |
 
 ## 明确未改范围
 

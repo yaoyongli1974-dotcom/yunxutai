@@ -59,9 +59,8 @@ final class ProductionPreflight
             $add('cron', 'NOT_VERIFIED', '未取得生产服务器 crontab 只读快照');
         }
 
-        $providerConfigured = (string) config('ai.provider') !== '' && (bool) config('ai.enabled');
-        $add('provider', $providerConfigured ? 'PASS' : 'NOT_VERIFIED',
-            'Provider 配置' . ($providerConfigured ? '存在（连通性需生产探针验证）' : '不完整'));
+        $provider = self::provider($context);
+        $add('provider', $provider['status'], $provider['detail']);
 
         $url = (string) config('app.url');
         $httpsOk = str_starts_with($url, 'https://');
@@ -109,6 +108,35 @@ final class ProductionPreflight
             'detail' => $status === 'PASS' ? '生产预检全部通过' : '预检未完成：' . implode('；', $details),
             'checks' => $checks,
         ];
+    }
+
+    /** @return array{status:string,detail:string} */
+    private static function provider(array $context): array
+    {
+        $configured = (string) config('ai.provider') !== '' && (bool) config('ai.enabled');
+        if (!$configured) {
+            return ['status' => 'FAIL', 'detail' => 'Provider 未启用或配置为空'];
+        }
+        if (!(bool) ($context['provider_probe'] ?? false)) {
+            return ['status' => 'NOT_VERIFIED', 'detail' => '未取得生产 Provider 连通性探针授权'];
+        }
+        $url = (string) config('ai.base_url');
+        $parts = parse_url($url);
+        if (!is_array($parts) || !isset($parts['host'])) {
+            return ['status' => 'FAIL', 'detail' => 'Provider base_url 不可解析'];
+        }
+        $host = (string) $parts['host'];
+        $port = (int) ($parts['port'] ?? (($parts['scheme'] ?? '') === 'https' ? 443 : 80));
+        try {
+            $socket = @fsockopen($host, $port, $errno, $errstr, 3);
+            if (!is_resource($socket)) {
+                return ['status' => 'FAIL', 'detail' => 'Provider 连通失败：' . mb_substr((string) $errstr, 0, 80)];
+            }
+            fclose($socket);
+            return ['status' => 'PASS', 'detail' => 'Provider 端点 TCP 连通（未发送任何业务请求）'];
+        } catch (\Throwable $e) {
+            return ['status' => 'FAIL', 'detail' => 'Provider 连通异常：' . mb_substr($e->getMessage(), 0, 80)];
+        }
     }
 
     /** @return array{status:string,detail:string} */

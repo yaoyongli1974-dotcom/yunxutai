@@ -365,6 +365,66 @@ test('V218P-V：真实 SIGKILL 后任务可由存活 Worker 重新领取并完�
     }
 });
 
+test('V218P-X：受控签发工具缺密钥/非法字段/重复证据必须拒绝，合法证据可被验证', function () use ($headSha): void {
+    $dir = sys_get_temp_dir() . '/v218p-sign-' . getmypid() . '-' . bin2hex(random_bytes(4));
+    mkdir($dir, 0700, true);
+    $tool = BASE_PATH . '/bin/production-evidence.php';
+    $key = bin2hex(random_bytes(32));
+    $now = time();
+    $evidenceId = EvidenceReport::newRoundId();
+    $common = [
+        '--change-request=CR-PROD-20261130-901', '--approval-status=approved',
+        '--approved-at=' . escapeshellarg(gmdate('c', $now - 3600)),
+        '--window-start=' . escapeshellarg(gmdate('c', $now - 1800)),
+        '--window-end=' . escapeshellarg(gmdate('c', $now + 1800)),
+        '--drill-started-at=' . escapeshellarg(gmdate('c', $now - 1200)),
+        '--drill-finished-at=' . escapeshellarg(gmdate('c', $now - 1100)),
+        '--drill-result=success', '--operator=ops-oncall', '--environment=production',
+        '--commit-sha=' . $headSha, '--evidence-id=' . $evidenceId,
+    ];
+    $args = implode(' ', array_map(static fn(string $a): string => str_contains($a, '=') ? $a : escapeshellarg($a), $common));
+    $registry = $dir . '/registry.jsonl';
+    $outFile = $dir . '/evidence.json';
+    $run = static function (string $prefix) use ($tool, $args, $outFile, $registry): array {
+        $command = $prefix . ' ' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($tool)
+            . ' ' . $args . ' --out=' . escapeshellarg($outFile) . ' --registry=' . escapeshellarg($registry) . ' 2>&1';
+        $lines = [];
+        $code = 1;
+        exec($command, $lines, $code);
+        return ['code' => $code, 'out' => implode("\n", $lines)];
+    };
+    try {
+        $noKey = $run('env -u PRODUCTION_EVIDENCE_HMAC_KEY');
+        check($noKey['code'] !== 0 && !is_file($outFile), '缺少受控密钥不得签发证据：' . $noKey['out']);
+        $signed = $run('PRODUCTION_EVIDENCE_HMAC_KEY=' . escapeshellarg($key));
+        check($signed['code'] === 0 && is_file($outFile), '合法审批证据必须可签发：' . $signed['out']);
+        $decoded = json_decode((string) file_get_contents($outFile), true);
+        check(is_array($decoded), '签发证据必须是合法 JSON');
+        $verified = ProductionDrillEvidence::validate($decoded, [
+            'expected_sha' => $headSha, 'expected_repository' => 'yaoyongli1974-dotcom/yunxutai',
+            'expected_environment' => 'production', 'hmac_key' => $key, 'registry_path' => '',
+        ]);
+        check($verified['status'] === 'PASS', '签发证据必须被验证器接受：' . implode('；', $verified['reasons']));
+        check(is_file($registry) && str_contains((string) file_get_contents($registry), $evidenceId), '签发必须留下审计登记');
+        $duplicate = $run('PRODUCTION_EVIDENCE_HMAC_KEY=' . escapeshellarg($key));
+        check($duplicate['code'] !== 0, '重复 evidence_id 必须拒绝：' . $duplicate['out']);
+        unlink($outFile);
+        $badCommand = 'PRODUCTION_EVIDENCE_HMAC_KEY=' . escapeshellarg($key) . ' '
+            . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($tool) . ' '
+            . str_replace('--approval-status=approved', '--approval-status=pending', $args)
+            . ' --out=' . escapeshellarg($outFile) . ' --registry=' . escapeshellarg($registry) . ' 2>&1';
+        $badLines = [];
+        $badCode = 1;
+        exec($badCommand, $badLines, $badCode);
+        check($badCode !== 0 && !is_file($outFile), '未批准变更单不得签发：' . implode("\n", $badLines));
+    } finally {
+        foreach (glob($dir . '/*') ?: [] as $file) {
+            @unlink($file);
+        }
+        @rmdir($dir);
+    }
+});
+
 test('V218P-W：数据库短暂不可用与磁盘不可写必须真实报错', function (): void {
     $child = <<<'PHP'
 define('BASE_PATH', '%%BASE%%');

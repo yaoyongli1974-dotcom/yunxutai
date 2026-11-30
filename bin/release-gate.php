@@ -28,7 +28,7 @@ $options = getopt('', [
     'expected-run-id::', 'expected-sha::', 'expected-run-attempt::',
     'expected-repository::', 'expected-workflow::', 'expected-environment::',
     'evidence-max-age-hours::', 'crash-injection::',
-    'drill-evidence::', 'evidence-registry::', 'require-go',
+    'drill-evidence::', 'evidence-registry::', 'preflight-report::', 'require-go',
 ]);
 $evidenceDir = (string) ($options['evidence-dir'] ?? 'storage/logs/v218/ci');
 $loadReport = (string) ($options['load-report'] ?? '');
@@ -56,6 +56,7 @@ if ($evidenceRegistry === '') {
     $evidenceRegistry = BASE_PATH . '/' . $evidenceRegistry;
 }
 $expectedEnvironment = (string) ($options['expected-environment'] ?? (getenv('PRODUCTION_ENVIRONMENT') ?: ProductionDrillEvidence::PRODUCTION));
+$preflightReportPath = (string) ($options['preflight-report'] ?? (getenv('PRODUCTION_PREFLIGHT_REPORT') ?: ''));
 $requireGo = array_key_exists('require-go', $options);
 
 /** @return array<string,mixed>|null */
@@ -262,7 +263,23 @@ unset($drill['signature']);
 
 // 13. production_preflight：仅在受控生产预检上下文执行，避免 CI 误读只读探针结果。
 $preflight = null;
-if ((string) (getenv('PRODUCTION_PREFLIGHT') ?: '') === '1') {
+if ($preflightReportPath !== '') {
+    $preflightRaw = readJson($preflightReportPath);
+    $shape = is_array($preflightRaw)
+        ? EvidenceReport::assertShape($preflightRaw)
+        : ['status' => 'FAIL', 'reasons' => ['预检报告不可解析']];
+    $preflightSha = strtolower((string) ($preflightRaw['git_commit'] ?? ''));
+    if ($shape['status'] === 'PASS' && $preflightSha !== strtolower((string) ($git['git_commit'] ?? ''))) {
+        $shape = ['status' => 'FAIL', 'reasons' => ['预检报告 SHA 与发布 HEAD 不一致']];
+    }
+    $preflight = is_array($preflightRaw) ? $preflightRaw : null;
+    $fromResult('production_preflight', [
+        'status' => $shape['status'] === 'PASS' ? (string) $preflightRaw['status'] : 'FAIL',
+        'detail' => $shape['status'] === 'PASS'
+            ? '受控预检报告：' . (string) ($preflightRaw['generated_at'] ?? '')
+            : implode('；', $shape['reasons']),
+    ]);
+} elseif ((string) (getenv('PRODUCTION_PREFLIGHT') ?: '') === '1') {
     $preflight = ProductionPreflight::run([
         'root' => BASE_PATH,
         'expected_sha' => $git['git_commit'] ?? '',

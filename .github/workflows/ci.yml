@@ -20,6 +20,10 @@ on:
         description: '受保护环境中已就位的签名演练证据路径（普通 PR 留空，门禁保持 NOT_VERIFIED）'
         required: false
         type: string
+      production_preflight_report_path:
+        description: '受控生产预检报告路径（普通 PR 留空，门禁保持 NOT_VERIFIED）'
+        required: false
+        type: string
 
 jobs:
   tests:
@@ -431,6 +435,9 @@ jobs:
           # 旧的非空变更单号/时间字符串不再是放行依据；普通运行不提供签名证据，门禁保持 NOT_VERIFIED。
           if [ -n '${{ github.event.inputs.production_drill_evidence_path }}' ]; then
             echo "PRODUCTION_DRILL_EVIDENCE=${{ github.event.inputs.production_drill_evidence_path }}" >> "$GITHUB_ENV"
+          fi
+          if [ -n '${{ github.event.inputs.production_preflight_report_path }}' ]; then
+            echo "PRODUCTION_PREFLIGHT_REPORT=${{ github.event.inputs.production_preflight_report_path }}" >> "$GITHUB_ENV"
           fi
       - name: Run release gate (never creates a tag or release)
         env:
