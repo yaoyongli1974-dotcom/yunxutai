@@ -69,8 +69,8 @@ jobs:
         with:
           # gitleaks 在 PR 上按 base..head 扫描提交历史，浅克隆缺少 base commit 会误报失败。
           fetch-depth: 0
-          # v2.1.8：强制 checkout 到 GITHUB_SHA，保证证据 git_commit 与运行 SHA 一致。
-          ref: ${{ github.sha }}
+          # v2.1.8：保持默认 ref（触发分支），使门禁的分支身份与证据 branch 一致；
+          # workflow_dispatch / push 下 HEAD 仍等于 GITHUB_SHA，源码身份由 release_sha_binding 校验。
 
       - uses: shivammathur/setup-php@v2
         with:
@@ -340,7 +340,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ github.sha }}
+          fetch-depth: 0
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
@@ -368,6 +368,24 @@ jobs:
           pattern: load-matrix-*
           path: storage/logs/v218/ci-load-evidence
           merge-multiple: true
+      - name: Normalize matrix evidence layout
+        run: |
+          set -e
+          # upload-artifact 保留 ci/ 前缀；merge-multiple 后证据落在 ci/ci/，
+          # 此处仅做路径归位，并强制要求四份证据全部存在（缺失即阻断）。
+          count=0
+          for f in storage/logs/v218/ci/ci/evidence-tests-*.json; do
+            [ -e "$f" ] || continue
+            cp "$f" storage/logs/v218/ci/
+            count=$((count + 1))
+          done
+          if [ "$count" -ne 4 ]; then
+            echo "四矩阵证据产物数量异常：$count（应为 4）" >&2
+            exit 1
+          fi
+          if [ -f storage/logs/v218/ci/ci/gitleaks-run-id.txt ]; then
+            cp storage/logs/v218/ci/ci/gitleaks-run-id.txt storage/logs/v218/ci/
+          fi
       - name: Verify evidence belongs to this run and covers four matrices
         run: |
           set -e
