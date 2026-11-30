@@ -460,16 +460,42 @@ final class ReleaseIdentity
             $checks['worker_crash_recovery']['status'] ?? 'NOT_VERIFIED']);
         $ci = (string) ($checks['four_matrix_ci']['status'] ?? 'NOT_VERIFIED');
         $backup = (string) ($checks['backup_restore']['status'] ?? 'NOT_VERIFIED');
-        $productionOk = ($checks['production_window']['status'] ?? 'NOT_VERIFIED') === 'PASS';
-        $verdict = $failedBlocking ? 'NO_GO' : ($productionOk ? 'GO' : 'CONDITIONAL_GO');
+        // v2.1.8 后续专项：审批/演练拆分为独立状态。旧调用方只给 production_window 时保持原语义。
+        $productionKeys = ['change_request', 'production_window', 'drill_evidence'];
+        $present = array_intersect_key($checks, array_flip($productionKeys));
+        if ($present === []) {
+            $present = ['production_window' => $checks['production_window'] ?? ['status' => 'NOT_VERIFIED']];
+        }
+        if (isset($checks['production_preflight'])) {
+            $present['production_preflight'] = $checks['production_preflight'];
+        }
+        $productionFailed = false;
+        $productionMissing = false;
+        foreach ($present as $item) {
+            $status = (string) $item['status'];
+            if ($status === 'FAIL') {
+                $productionFailed = true;
+            }
+            if ($status !== 'PASS') {
+                $productionMissing = true;
+            }
+        }
+        $verdict = ($failedBlocking || $productionFailed) ? 'NO_GO'
+            : ($productionMissing ? 'CONDITIONAL_GO' : 'GO');
         return [
             'verdict' => $verdict,
             'code_quality' => $qualityStatus,
             'capacity_validation' => $capacity,
             'ci_matrix_validation' => $ci,
             'backup_restore' => $backup,
-            'production_ready' => $productionOk,
+            'production_ready' => self::authorizesProduction($verdict),
         ];
+    }
+
+    /** 下游脚本唯一可用的生产放行判定入口：只有完整 GO 返回 true。 */
+    public static function authorizesProduction(string $verdict): bool
+    {
+        return $verdict === 'GO';
     }
 
     /** @param list<string> $statuses */

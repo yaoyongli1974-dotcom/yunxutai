@@ -14,6 +14,8 @@ define('BASE_PATH', dirname(__DIR__));
 require BASE_PATH . '/app/bootstrap.php';
 
 use App\Release\EvidenceReport;
+use App\Release\ProductionDrillEvidence;
+use App\Release\ProductionPreflight;
 use App\Release\ReleaseIdentity;
 
 if (PHP_SAPI !== 'cli') {
@@ -24,8 +26,9 @@ if (PHP_SAPI !== 'cli') {
 $options = getopt('', [
     'evidence-dir::', 'load-report::', 'restore-report::', 'expect-version::', 'out::',
     'expected-run-id::', 'expected-sha::', 'expected-run-attempt::',
-    'expected-repository::', 'expected-workflow::',
+    'expected-repository::', 'expected-workflow::', 'expected-environment::',
     'evidence-max-age-hours::', 'crash-injection::',
+    'drill-evidence::', 'evidence-registry::', 'require-go',
 ]);
 $evidenceDir = (string) ($options['evidence-dir'] ?? 'storage/logs/v218/ci');
 $loadReport = (string) ($options['load-report'] ?? '');
@@ -45,6 +48,15 @@ $expectedRepository = (string) ($options['expected-repository'] ?? (getenv('GITH
 $expectedWorkflow = (string) ($options['expected-workflow'] ?? (getenv('GITHUB_WORKFLOW') ?: ''));
 $maxAgeSeconds = max(3600, (int) ((float) ($options['evidence-max-age-hours'] ?? 24) * 3600));
 $crashInjectionRequired = (string) ($options['crash-injection'] ?? 'require') !== 'off';
+$drillEvidencePath = (string) ($options['drill-evidence'] ?? (getenv('PRODUCTION_DRILL_EVIDENCE') ?: ''));
+$evidenceRegistry = (string) ($options['evidence-registry'] ?? (getenv('PRODUCTION_EVIDENCE_REGISTRY') ?: ''));
+if ($evidenceRegistry === '') {
+    $evidenceRegistry = BASE_PATH . '/storage/logs/v218/production-evidence-registry.jsonl';
+} elseif (!str_starts_with($evidenceRegistry, '/')) {
+    $evidenceRegistry = BASE_PATH . '/' . $evidenceRegistry;
+}
+$expectedEnvironment = (string) ($options['expected-environment'] ?? (getenv('PRODUCTION_ENVIRONMENT') ?: ProductionDrillEvidence::PRODUCTION));
+$requireGo = array_key_exists('require-go', $options);
 
 /** @return array<string,mixed>|null */
 function readJson(string $path): ?array
@@ -212,14 +224,56 @@ if ($crashInjectionRequired) {
 $restore = $restoreReport === '' ? null : readJson($restoreReport);
 $fromResult('backup_restore', ReleaseIdentity::validateRestoreReport($restore, $context));
 
-// 12. production_window：生产/预发窗口确认，不能用本地测试报告替代。
-$productionAt = (string) (getenv('PRODUCTION_DRILL_AT') ?: '');
-$productionId = (string) (getenv('PRODUCTION_CHANGE_ID') ?: '');
-$productionDone = $productionAt !== '' && $productionId !== '' && $git['git_commit'] !== null;
-$add('production_window', $productionDone ? 'PASS' : 'NOT_VERIFIED',
-    $productionDone
-        ? '运维确认：' . $productionId . ' @ ' . $productionAt
-        : '未取得生产/预发窗口演练时间与变更单号；代码测试通过不等于生产放行');
+// 12. 变更审批与生产演练：只接受签名、哈希、时间、环境、SHA 全部可验证的证据。
+// 旧环境变量 PRODUCTION_CHANGE_ID / PRODUCTION_DRILL_AT 是非空字符串，不得再作为放行依据。
+$drillRaw = $drillEvidencePath === '' ? null : readJson($drillEvidencePath);
+$drill = is_array($drillRaw) ? $drillRaw : [];
+$drillContext = [
+    'expected_sha' => $git['git_commit'] ?? '',
+    'expected_repository' => $expectedRepository,
+    'expected_version' => APP_VERSION,
+    'expected_environment' => $expectedEnvironment,
+    'now' => time(),
+    'max_approval_age_seconds' => max(3600, (int) (getenv('PRODUCTION_APPROVAL_MAX_AGE_SECONDS') ?: '86400')),
+    'max_evidence_age_seconds' => $maxAgeSeconds,
+    // 签名密钥只从受控环境读取，不写入报告/CLI 参数/日志。
+    'hmac_key' => (string) (getenv('PRODUCTION_EVIDENCE_HMAC_KEY') ?: ''),
+    'registry_path' => $evidenceRegistry,
+    'tag_context' => str_starts_with((string) (getenv('GITHUB_REF') ?: ''), 'refs/tags/'),
+];
+if ($drillRaw === null) {
+    foreach (['change_request', 'production_window', 'drill_evidence'] as $missingName) {
+        $add($missingName, 'NOT_VERIFIED', '未提供真实变更审批/生产演练签名证据；非空字符串不构成审批');
+    }
+    $drillShaStatus = 'NOT_VERIFIED';
+} else {
+    $drillResult = ProductionDrillEvidence::validate($drill, $drillContext);
+    foreach (['change_request', 'production_window', 'drill_evidence'] as $drillCheck) {
+        $fromResult($drillCheck, ['status' => $drillResult['checks'][$drillCheck]['status'],
+            'detail' => $drillResult['checks'][$drillCheck]['detail']]);
+    }
+    $drillShaStatus = $drillResult['checks']['release_sha_binding']['status'];
+    if ($drillShaStatus === 'FAIL') {
+        $checks['release_sha_binding']['status'] = 'FAIL';
+        $checks['release_sha_binding']['detail'] .= '；演练证据与仓库/版本/SHA 绑定失败';
+    }
+}
+unset($drill['signature']);
+
+// 13. production_preflight：仅在受控生产预检上下文执行，避免 CI 误读只读探针结果。
+$preflight = null;
+if ((string) (getenv('PRODUCTION_PREFLIGHT') ?: '') === '1') {
+    $preflight = ProductionPreflight::run([
+        'root' => BASE_PATH,
+        'expected_sha' => $git['git_commit'] ?? '',
+        'app_env' => (string) config('app.env'),
+        'worker_pid_file' => (string) (getenv('PRODUCTION_WORKER_PID_FILE') ?: ''),
+        'cron_check' => (string) (getenv('PRODUCTION_CRON_CHECK') ?: '') === '1',
+    ]);
+    $fromResult('production_preflight', $preflight);
+} else {
+    $add('production_preflight', 'NOT_VERIFIED', '未取得受控生产预检上下文；禁止将 CI 结果当作生产预检');
+}
 
 $result = ReleaseIdentity::verdict($checks);
 $blockingFailures = [];
@@ -231,7 +285,15 @@ foreach (['version_identity', 'source_identity', 'release_sha_binding', 'clean_w
     }
 }
 if ($result['verdict'] === 'CONDITIONAL_GO') {
-    $blockingFailures[] = 'production_window=NOT_VERIFIED';
+    foreach (['change_request', 'production_window', 'drill_evidence', 'production_preflight'] as $productionName) {
+        $productionStatus = (string) ($checks[$productionName]['status'] ?? 'NOT_VERIFIED');
+        if ($productionStatus !== 'PASS') {
+            $blockingFailures[] = $productionName . '=' . $productionStatus;
+        }
+    }
+    if ($blockingFailures === []) {
+        $blockingFailures[] = 'production_authorization=NOT_VERIFIED';
+    }
 }
 $gateStatus = $result['verdict'] === 'GO' ? 'PASS' : ($result['verdict'] === 'NO_GO' ? 'FAIL' : 'NOT_VERIFIED');
 $summary = [
@@ -243,9 +305,23 @@ $summary = [
     'branch' => $git['git_branch'],
     'run_id' => $expectedRunId,
     'run_attempt' => $expectedRunAttempt,
+    'ci_run_id' => $expectedRunId,
+    'tag' => (string) (getenv('GITHUB_REF_NAME') ?: ''),
     'test_duration' => round(microtime(true) - $gateStartedAt, 3),
     'status' => $gateStatus,
     'failure_reasons' => $blockingFailures,
+    'four_matrix_results' => $checks['four_matrix_ci'] ?? ['status' => 'NOT_VERIFIED'],
+    'capacity_results' => $checks['capacity_long_running'] ?? ['status' => 'NOT_VERIFIED'],
+    'crash_recovery_results' => $checks['worker_crash_recovery'] ?? ['status' => 'NOT_VERIFIED'],
+    'backup_restore_results' => $checks['backup_restore'] ?? ['status' => 'NOT_VERIFIED'],
+    'change_request' => $checks['change_request'] ?? ['status' => 'NOT_APPLICABLE'],
+    'drill_window' => $checks['production_window'] ?? ['status' => 'NOT_APPLICABLE'],
+    'drill_evidence' => $checks['drill_evidence'] ?? ['status' => 'NOT_APPLICABLE'],
+    'production_preflight' => $preflight,
+    'unverified_items' => array_values(array_filter(
+        array_keys($checks),
+        static fn (string $name): bool => in_array((string) ($checks[$name]['status'] ?? ''), ['NOT_VERIFIED', 'NOT_APPLICABLE', 'SKIPPED'], true),
+    )),
     'git_commit' => $git['git_commit'],
     'git_branch' => $git['git_branch'],
     'worktree_clean' => $git['worktree_clean'],
@@ -263,9 +339,11 @@ $summary = [
     'ci_matrix_validation' => $result['ci_matrix_validation'],
     'backup_restore' => $result['backup_restore'],
     'production_ready' => $result['production_ready'],
+    'release_authorized' => ReleaseIdentity::authorizesProduction($result['verdict']),
+    'gate_mode' => $requireGo ? 'require-go' : 'report-only',
     'no_tag_no_release' => true,
     'never_downgrade_to_pass' => true,
-    'note' => '本脚本只输出门禁结论，不创建 Tag/Release；CONDITIONAL_GO 不等同于生产放行。',
+    'note' => '本脚本只输出门禁结论，不创建 Tag/Release；只有 GO 的 release_authorized=true，CONDITIONAL_GO 不得被下游解释为生产 GO。',
 ];
 $fullOut = str_starts_with($out, '/') ? $out : BASE_PATH . '/' . $out;
 try {
@@ -274,8 +352,12 @@ try {
     fwrite(STDERR, '门禁报告写入/身份校验失败：' . $e->getMessage() . "\n");
     exit(1);
 }
-printf("发布门禁：%s（code=%s, capacity=%s, ci=%s, restore=%s, production_ready=%s），报告：%s\n",
+printf("发布门禁：%s（code=%s, capacity=%s, ci=%s, restore=%s, production_ready=%s, release_authorized=%s），报告：%s\n",
     $summary['verdict'], $summary['code_quality'], $summary['capacity_validation'],
     $summary['ci_matrix_validation'], $summary['backup_restore'],
-    $summary['production_ready'] ? 'true' : 'false', $out);
-exit($result['verdict'] === 'NO_GO' ? 1 : 0);
+    $summary['production_ready'] ? 'true' : 'false',
+    $summary['release_authorized'] ? 'true' : 'false', $out);
+// NO_GO 必须非零；--require-go 供下游发布脚本使用，未取得完整 GO 时一律非零阻断。
+$exitCode = $result['verdict'] === 'NO_GO' ? 1
+    : ($requireGo && !ReleaseIdentity::authorizesProduction($result['verdict']) ? 2 : 0);
+exit($exitCode);

@@ -4279,6 +4279,9 @@ require __DIR__ . '/integration/v217-release-evidence.php';
 echo "\n[v2.1.8 专项测试]\n";
 require __DIR__ . '/integration/v218-release-reliability.php';
 
+echo "\n[v2.1.8 生产门禁专项测试]\n";
+require __DIR__ . '/integration/v218-production-gate.php';
+
 echo "\n========== 结果 ==========\n";
 echo "通过：{$passed}，失败：{$failed}\n";
 if ($failed > 0) {

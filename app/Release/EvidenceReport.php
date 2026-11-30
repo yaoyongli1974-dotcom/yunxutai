@@ -66,16 +66,16 @@ final class EvidenceReport
             $reasons[] = 'test_duration 非法';
         }
         $status = (string) ($report['status'] ?? '');
-        if (!in_array($status, ['PASS', 'FAIL', 'NOT_VERIFIED'], true)) {
+        if (!in_array($status, ['PASS', 'FAIL', 'NOT_VERIFIED', 'NOT_APPLICABLE'], true)) {
             $reasons[] = 'status 非法：' . var_export($status, true);
         }
         $failureReasons = $report['failure_reasons'] ?? null;
         if (!is_array($failureReasons)) {
             $reasons[] = 'failure_reasons 必须是数组';
-        } elseif ($status === 'PASS' && $failureReasons !== []) {
-            $reasons[] = 'PASS 报告不得携带 failure_reasons';
-        } elseif ($status !== 'PASS' && $failureReasons === []) {
-            $reasons[] = '非 PASS 报告必须给出 failure_reasons';
+        } elseif (in_array($status, ['PASS', 'NOT_APPLICABLE'], true) && $failureReasons !== []) {
+            $reasons[] = 'PASS/NOT_APPLICABLE 报告不得携带 failure_reasons';
+        } elseif (!in_array($status, ['PASS', 'NOT_APPLICABLE'], true) && $failureReasons === []) {
+            $reasons[] = 'FAIL/NOT_VERIFIED 报告必须给出 failure_reasons';
         }
         if ($requireRoundId && !self::isUuid((string) ($report['round_id'] ?? ''))) {
             $reasons[] = 'round_id 缺失或不是不可预测 UUID v4';
