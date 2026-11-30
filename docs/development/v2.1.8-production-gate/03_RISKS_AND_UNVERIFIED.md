@@ -2,7 +2,7 @@
 
 ## 云端最终判定
 
-Run `46367036452`（SHA `5a66482…`，Attempt 1）四矩阵、容量长跑、崩溃恢复、备份恢复全部 PASS；最终门禁为 `CONDITIONAL_GO`，`production_ready=false`、`release_authorized=false`。四项生产授权检查保持 NOT_VERIFIED，未降级为 PASS。
+Run `46387917757`（SHA `d739709a…`，Attempt 1）四矩阵、容量长跑、崩溃恢复、备份恢复全部 PASS；最终门禁为 `CONDITIONAL_GO`，`production_ready=false`、`release_authorized=false`。四项生产授权检查保持 NOT_VERIFIED，未降级为 PASS。
 
 ## 明确 NOT_VERIFIED（不得解释为 PASS）
 
