@@ -165,7 +165,9 @@ jobs:
           set -euo pipefail
           export BACKUP_ENCRYPTION_KEY="ci-drill-$(openssl rand -hex 16)"
           mkdir -p storage/logs/v218
-          php bin/backup.php --keep=1 --no-uploads >/dev/null
+          # v2.1.8：备份必须包含 uploads，否则隔离恢复的文件哈希校验必然 E_FILE_HASH，
+          # 导致无法产出真实完整的备份恢复证据，release_gate 因 needs 被跳过。
+          php bin/backup.php --keep=1 >/dev/null
           BACKUP_DIR="$(ls -1dt storage/backups/*/ | head -1)"
           DRILL_DB="jidian_restore_drill_${GITHUB_RUN_ID}"
           DRILL_DIR="/tmp/yunxutai-restore-drill-ci-${GITHUB_RUN_ID}"
