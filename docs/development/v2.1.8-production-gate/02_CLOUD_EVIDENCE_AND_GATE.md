@@ -55,3 +55,24 @@
 检查项：`version_identity`、`source_identity`、`release_sha_binding`、`clean_worktree`、`configuration_integrity`、`install_upgrade_scripts`、`migration_status`、`security_scan`、`gitleaks_evidence`、`four_matrix_ci`、`capacity_long_running`、`worker_crash_recovery`、`backup_restore` 全部 PASS；四项生产授权相关检查为 NOT_VERIFIED。
 
 结论：技术验证完整通过，但缺少受控变更审批签名、已批准生产演练窗口与签名演练证据，门禁按设计保持 CONDITIONAL_GO，**不具备生产放行条件**；未创建 Tag/Release，未部署生产。
+
+## 迭代二：受控签发机制补齐后的最终云端运行
+
+- Run ID：`46372973297`，Attempt：`1`，触发：`workflow_dispatch(profile=full)`
+- Commit SHA：`cdd54ec883801d9c0897f845cba0d0d1cad41664`
+- 结论：`success`（7 个 Job 全部成功）
+- 运行链接：https://github.com/yaoyongli1974-dotcom/yunxutai/actions/runs/46372973297
+
+| Job | 结论 | 链接 |
+| --- | --- | --- |
+| tests (8.4, mysql:8.4) | success | https://github.com/yaoyongli1974-dotcom/yunxutai/actions/runs/46372973297/job/141693872897 |
+| tests (8.5, mysql:8.4) | success | https://github.com/yaoyongli1974-dotcom/yunxutai/actions/runs/46372973297/job/141693872858 |
+| tests (8.4, mariadb:11) | success | https://github.com/yaoyongli1974-dotcom/yunxutai/actions/runs/46372973297/job/141693873071 |
+| tests (8.5, mariadb:11) | success | https://github.com/yaoyongli1974-dotcom/yunxutai/actions/runs/46372973297/job/141693872887 |
+| load-matrix (8.4, mysql:8.4) | success | https://github.com/yaoyongli1974-dotcom/yunxutai/actions/runs/46372973297/job/141693872805 |
+| load-matrix (8.5, mariadb:11) | success | https://github.com/yaoyongli1974-dotcom/yunxutai/actions/runs/46372973297/job/141693872503 |
+| release_gate | success | https://github.com/yaoyongli1974-dotcom/yunxutai/actions/runs/46372973297/job/141706807058 |
+
+四矩阵证据身份复核：`version=target_version=v2.1.8`、`git_commit=github.sha=cdd54ec8…`、`branch=fix/v2.1.8-production-gate-hardening`、`run_id=46372973297`、`run_attempt=1`、`status=PASS`、`failure_reasons=[]`、`self_test=false`；集成测试均为 **346 通过 / 0 失败 / 0 跳过**（新增受控签发工具正负向测试已在真实四矩阵执行）。
+
+最终门禁（artifact `release-gate-report-v218/release-gate.json`）：`verdict=CONDITIONAL_GO`、`status=NOT_VERIFIED`、`production_ready=false`、`release_authorized=false`、`no_tag_no_release=true`、`never_downgrade_to_pass=true`；13 项技术检查全部 PASS，`change_request`/`production_window`/`drill_evidence`/`production_preflight` 仍为 NOT_VERIFIED。原因不是技术实现不足，而是**没有授权人员提供真实审批/演练/预检输入与受控密钥**；签发工具已具备在受控环境生成合法证据的能力，但本专项不会代替审批人签发。
