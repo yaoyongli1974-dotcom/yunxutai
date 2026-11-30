@@ -59,10 +59,39 @@ $expectedEnvironment = (string) ($options['expected-environment'] ?? (getenv('PR
 $preflightReportPath = (string) ($options['preflight-report'] ?? (getenv('PRODUCTION_PREFLIGHT_REPORT') ?: ''));
 $requireGo = array_key_exists('require-go', $options);
 
+/** CI 产物下载目录可能因 merge-multiple 产生一层额外嵌套；身份校验仍由各验证器强制执行。 */
+function resolveEvidencePath(string $path): string
+{
+    $full = str_starts_with($path, '/') ? $path : BASE_PATH . '/' . $path;
+    if (is_file($full)) {
+        return $full;
+    }
+    if (!str_starts_with($path, '/')) {
+        $cwdPath = getcwd() . '/' . $path;
+        if (is_file($cwdPath)) {
+            return $cwdPath;
+        }
+    }
+    if (basename($path) === 'long-running-report.json') {
+        $patterns = [
+            BASE_PATH . '/storage/logs/v218/ci-load-evidence/*/long-running-report.json',
+            BASE_PATH . '/storage/logs/v218/ci-load-evidence/*/*/long-running-report.json',
+        ];
+        foreach ($patterns as $pattern) {
+            foreach (glob($pattern) ?: [] as $candidate) {
+                if (is_file($candidate)) {
+                    return $candidate;
+                }
+            }
+        }
+    }
+    return $full;
+}
+
 /** @return array<string,mixed>|null */
 function readJson(string $path): ?array
 {
-    $full = str_starts_with($path, '/') ? $path : BASE_PATH . '/' . $path;
+    $full = resolveEvidencePath($path);
     $raw = is_file($full) ? file_get_contents($full) : false;
     $data = is_string($raw) ? json_decode($raw, true) : null;
     return is_array($data) ? $data : null;
@@ -324,6 +353,9 @@ $summary = [
     'run_attempt' => $expectedRunAttempt,
     'ci_run_id' => $expectedRunId,
     'tag' => (string) (getenv('GITHUB_REF_NAME') ?: ''),
+    'load_report_path' => $loadReport,
+    'load_report_resolved' => resolveEvidencePath($loadReport),
+    'load_report_exists' => is_file(resolveEvidencePath($loadReport)),
     'test_duration' => round(microtime(true) - $gateStartedAt, 3),
     'status' => $gateStatus,
     'failure_reasons' => $blockingFailures,
