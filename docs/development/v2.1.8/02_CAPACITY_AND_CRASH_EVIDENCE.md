@@ -33,3 +33,12 @@
   - `reclaimed_by_other_worker=true`、`terminal_state_verified=true`；
   - `final_invariants.status=PASS`：`terminal_transitions=1`、`stuck_processing=0`、`orphan_terminal_steps=0`、`retry_exceeded=0`。
 - 结论：完整生命周期（启动登记 → 真实领取 → 真实终止 → 确认退出 → 租约过期 → 他人重领 → 终态核验）均有进程级证据，未伪造崩溃成功。
+
+## 3. GitHub Actions 云端 30 分钟长跑与崩溃恢复（full profile）
+
+- 运行：`46349560000`（`https://github.com/yaoyongli1974-dotcom/yunxutai/actions/runs/46349560000`），SHA `046e6b07a856894220b854fbecdfaf9875fa7c8a`，attempt 1。
+- 两个 load-matrix Job 均 `success`；产物内 `long-running-report.json` 均 `status=PASS`、`test_duration=1800`、`failure_reasons=[]`、`git_commit` 与运行 SHA 一致。
+- Job `load-matrix (8.4, mysql:8.4)`：崩溃轮次 `b1877c63-73b6-4c6a-b26b-363c8289b0ab`，Worker PID `3788`；`identity_verified=true`、发信号前二次核验 `identity_reverified_before_signal=true`、`process_exit_confirmed=true`、`pid_reuse_detected=false`、`lease_expired_observed=true`（等待 61.165 秒观测到真实过期）、`reclaimed_by_other_worker=true`（Worker `v214-load-6-v218-long-r2`）、`final_invariants` PASS（终态跃迁 1、stuck 0、孤儿终态步骤 0、retry_exceeded 0）。
+- Job `load-matrix (8.5, mariadb:11)`：崩溃轮次 `68055b0f-8aa8-44b6-a8c6-842b87b73e3a`，Worker PID `3145`；同样完整通过（`reclaim by v214-load-2-v218-long-r2`，等待 61.656 秒）。
+- 共 112 份 `round-report.json`（每个均 UUID v4、`status=PASS`、`failure_reasons=[]`），全局 `completed` 数单报告最高 53674（门禁记录 1800 秒完成 53674）。
+- 原始产物：`/tmp/opencode/v218-final-artifacts/load-matrix-8.4-0/ci-load-evidence/…`、`load-matrix-8.5-1/ci-load-evidence/…`（GitHub Actions artifact `load-matrix-8.4-0`、`load-matrix-8.5-1`）。

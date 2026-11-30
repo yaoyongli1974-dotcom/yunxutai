@@ -19,7 +19,7 @@
 | `bin/ci-evidence.php` | 仅允许 `GITHUB_ACTIONS=true`，`--self-test=1` 仅供单元测试；身份字段在真实模式只读环境变量；允许证据名白名单；必须包含 `[v2.1.8 专项测试]` 标记；统一经 `EvidenceReport::write()` 落盘；失败非零退出。 |
 | `bin/release-gate.php` | 新增 `--expected-run-attempt`；默认证据/输出目录 `storage/logs/v218/...`；新增 `release_sha_binding` 检查；汇总写入统一字段、`no_tag_no_release=true`、`never_downgrade_to_pass=true`。 |
 | `bin/restore-drill.php` | 报告补充 `branch`、`run_id`、`test_duration`、`failure_reasons`；成功/失败路径均填充。 |
-| `.github/workflows/ci.yml` | 四矩阵证据目录统一为 `storage/logs/v218/ci`；tests/checkout 固定 `ref: ${{ github.sha }}`；load 证据复制入 `ci-load-evidence`；门禁参数绑定 run_id / run_attempt / SHA / v2.1.8；产物 `release-gate-report-v218`。 |
+| `.github/workflows/ci.yml` | 四矩阵证据目录统一为 `storage/logs/v218/ci`；checkout 保持触发分支（门禁分支身份与证据一致，HEAD 仍等于 `GITHUB_SHA`）；load 证据复制入 `ci-load-evidence`；门禁参数绑定 run_id / run_attempt / SHA / v2.1.8；产物 `release-gate-report-v218`。修复三个真实云端暴露的门禁阻断：恢复演练备份必须含 uploads（否则 `E_FILE_HASH`）、下载产物 `ci/ci/` 路径归位并断言四份齐全、gitleaks-run-id 同步归位。 |
 | `tests/integration/v217-release-evidence.php` | 保留全部断言，硬编码版本改为 `APP_VERSION`；夹具补齐新增身份字段与崩溃终态证据；`verdict` 断言覆盖 `release_sha_binding`。 |
 | `tests/integration/v218-release-reliability.php`（新增） | 9 项专项测试（UUID、报告结构、轮次隔离、并发隔离、身份负向、终态一致性、CI 本地拒绝、门禁三态、版本身份）。 |
 | `tests/run.php` | 新增 `[v2.1.8 专项测试]` 标记并引入新测试文件；保留全部既有测试。 |

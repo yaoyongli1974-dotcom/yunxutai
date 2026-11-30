@@ -42,3 +42,8 @@
 
 ## 6. 数据库迁移
 - 应用 `database/migrations/20261130_005_workload_round_id.php`（`ai_workflows.round_id` + 索引）后执行所有容量测试；迁移对既有行（NULL）无副作用。
+
+## 7. 云端 CI 缺陷复现与修复验证
+- 本地以 CI 完全相同的 `backup.php --keep=1 --no-uploads` + `restore-drill.php` 复现 `E_FILE_HASH`（`storage_key … file_missing`），证明该既有步骤无法产出完整恢复证据；修复后在最终云端运行中该 Job success。
+- 用真实云端证据（run `46345762362`）在 SHA `046e6b0…` 干净工作区做门禁模拟：未归位产物 / detached HEAD 时 `NO_GO`；路径归位 + 分支身份一致后 `four_matrix_ci=PASS`、`capacity=PASS`、`worker_crash=PASS`、`backup=PASS`，最终 `CONDITIONAL_GO`。该模拟先于最终云端运行执行，用以一次性收敛门禁阻断项。
+- 最终云端运行 `46349560000` 全部 7 个 Job success，与模拟结论一致（详见 `03_RELEASE_GATE_REPORT.md`、`04_CI_FOUR_MATRIX_EVIDENCE.md`）。
