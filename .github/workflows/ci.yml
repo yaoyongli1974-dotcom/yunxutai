@@ -396,6 +396,20 @@ jobs:
           pattern: load-matrix-*
           path: storage/logs/v218/ci-load-evidence
           merge-multiple: true
+      - name: Normalize load evidence layout
+        run: |
+          set -e
+          # upload-artifact 保留 ci-load-evidence/ 前缀；merge-multiple 后报告落在双层目录。
+          for entry in storage/logs/v218/ci-load-evidence/ci-load-evidence/*; do
+            [ -e "$entry" ] || continue
+            cp -R "$entry" storage/logs/v218/ci-load-evidence/
+          done
+          count=$(find storage/logs/v218/ci-load-evidence -name 'long-running-report.json' -type f | wc -l)
+          if [ "$count" -lt 1 ]; then
+            echo "缺少容量长跑报告，禁止发布" >&2
+            exit 1
+          fi
+          echo "容量长跑报告归位完成：$count 份"
       - name: Normalize matrix evidence layout
         run: |
           set -e
