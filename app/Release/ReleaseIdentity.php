@@ -146,8 +146,11 @@ final class ReleaseIdentity
         $target = (string) ($context['target_version'] ?? '');
         $sha = (string) ($context['expected_sha'] ?? '');
         $runId = (string) ($context['expected_run_id'] ?? '');
+        $attempt = (string) ($context['expected_run_attempt'] ?? '');
         $seenSha = [];
         $seenRun = [];
+        $seenAttempt = [];
+        $seenEvidenceNames = [];
         foreach ($required as $key => $expectedName) {
             if (!isset($byKey[$key])) {
                 $reasons[] = '缺少矩阵证据：' . $key;
@@ -161,8 +164,23 @@ final class ReleaseIdentity
             if ((int) ($data['schema_version'] ?? 0) !== self::SUPPORTED_EVIDENCE_SCHEMA) {
                 $matrixReasons[] = 'schema_version 不受支持';
             }
-            if ((string) ($data['target_version'] ?? '') !== $target) {
-                $matrixReasons[] = 'target_version 不符';
+            if (($data['self_test'] ?? false) === true) {
+                $matrixReasons[] = '自测夹具不得作为真实 CI 证据';
+            }
+            if ((string) ($data['version'] ?? '') !== $target || (string) ($data['target_version'] ?? '') !== $target) {
+                $matrixReasons[] = 'version / target_version 不符';
+            }
+            if (basename($entry['file']) !== 'evidence-tests-' . $expectedName . '.json'
+                || (string) ($data['matrix']['evidence_name'] ?? '') !== $expectedName) {
+                $matrixReasons[] = '证据文件名或 evidence_name 与矩阵身份不符';
+            }
+            if (isset($seenEvidenceNames[$expectedName])) {
+                $matrixReasons[] = '证据名称重复';
+            }
+            $seenEvidenceNames[$expectedName] = true;
+            $evidenceFailures = $data['failure_reasons'] ?? null;
+            if (is_array($evidenceFailures) && $evidenceFailures !== []) {
+                $matrixReasons[] = '证据携带失败原因却标记为通过';
             }
             $evidenceSha = (string) ($data['git_commit'] ?? '');
             if ($sha !== '' && $evidenceSha !== $sha) {
@@ -174,17 +192,34 @@ final class ReleaseIdentity
             $seenSha[$evidenceSha] = true;
             $gh = is_array($data['github'] ?? null) ? $data['github'] : [];
             $evidenceRun = (string) ($gh['run_id'] ?? '');
+            $evidenceAttempt = (string) ($gh['run_attempt'] ?? '');
             if ($evidenceRun === '' || (string) ($gh['job_id'] ?? '') === ''
-                || (string) ($gh['repository'] ?? '') === '' || (string) ($gh['workflow'] ?? '') === '') {
-                $matrixReasons[] = '缺少真实 Run ID / Job ID / 仓库 / 工作流';
+                || (string) ($gh['repository'] ?? '') === '' || (string) ($gh['workflow'] ?? '') === ''
+                || preg_match('/^\d+$/', $evidenceAttempt) !== 1) {
+                $matrixReasons[] = '缺少真实 Run ID / Run Attempt / Job ID / 仓库 / 工作流';
             }
             if ($runId !== '' && $evidenceRun !== $runId) {
                 $matrixReasons[] = 'run_id 不属于当前发布运行';
             }
-            if ((string) ($gh['sha'] ?? '') !== $evidenceSha && (string) ($gh['sha'] ?? '') !== '') {
-                $matrixReasons[] = 'github.sha 与 git_commit 不一致';
+            if ($attempt !== '' && $evidenceAttempt !== $attempt) {
+                $matrixReasons[] = 'run_attempt 不属于当前发布运行';
+            }
+            $evidenceGhSha = strtolower((string) ($gh['sha'] ?? ''));
+            if ($evidenceGhSha === '' || $evidenceGhSha !== strtolower($evidenceSha)) {
+                $matrixReasons[] = 'github.sha 与 git_commit 不一致或缺失';
+            }
+            if ($sha !== '' && $evidenceGhSha !== strtolower($sha)) {
+                $matrixReasons[] = 'github.sha 与发布 SHA 不一致';
+            }
+            if ((string) ($data['branch'] ?? '') !== (string) ($context['expected_branch'] ?? '')) {
+                $matrixReasons[] = '证据 branch 与发布分支不符';
+            }
+            $runtime = is_array($data['runtime'] ?? null) ? $data['runtime'] : [];
+            if (!str_starts_with((string) ($runtime['php_version'] ?? ''), (string) ($data['matrix']['php'] ?? 'x'))) {
+                $matrixReasons[] = '运行时 PHP 版本与矩阵声明不符';
             }
             $seenRun[$evidenceRun] = true;
+            $seenAttempt[$evidenceAttempt] = true;
             if ((string) ($context['expected_repository'] ?? '') !== ''
                 && (string) ($gh['repository'] ?? '') !== (string) $context['expected_repository']) {
                 $matrixReasons[] = '仓库不符';
@@ -235,6 +270,9 @@ final class ReleaseIdentity
         }
         if (count($seenRun) > 1) {
             $reasons[] = '四份证据来自不同 Run ID';
+        }
+        if (count($seenAttempt) > 1) {
+            $reasons[] = '四份证据来自不同 run_attempt';
         }
         if ($runId !== '' && count($seenRun) === 1 && !isset($seenRun[$runId])) {
             $reasons[] = '证据不属于当前 Run';
@@ -339,6 +377,7 @@ final class ReleaseIdentity
         if (count($rounds) < 2) {
             $reasons[] = '有效轮次少于 2';
         }
+        $seenRoundIds = [];
         foreach ($rounds as $index => $round) {
             if (!is_array($round)) {
                 $reasons[] = '第 ' . $index . ' 轮报告结构无效';
@@ -354,6 +393,14 @@ final class ReleaseIdentity
             if (!isset($round['report']['task_events']['completed'], $round['report']['task_events']['failed'])) {
                 $reasons[] = '第 ' . ($round['round'] ?? $index) . ' 轮任务事件统计不完整';
             }
+            $roundId = (string) ($round['round_id'] ?? '');
+            if (!EvidenceReport::isUuid($roundId) || isset($seenRoundIds[$roundId])) {
+                $reasons[] = '第 ' . ($round['round'] ?? $index) . ' 轮 round_id 缺失或重复';
+            }
+            $seenRoundIds[$roundId] = true;
+            if ((string) ($round['report']['round_id'] ?? '') !== $roundId) {
+                $reasons[] = '第 ' . ($round['round'] ?? $index) . ' 轮报告 round_id 不一致';
+            }
         }
         $crash = is_array($report['worker_crash_injection'] ?? null) ? $report['worker_crash_injection'] : [];
         $crashRequired = (bool) ($context['crash_injection_required'] ?? true);
@@ -361,10 +408,19 @@ final class ReleaseIdentity
             if (($crash['crash_injection'] ?? null) !== 'PASS') {
                 $reasons[] = 'Worker 故障注入未通过';
             }
-            foreach (['process_exit_confirmed', 'lease_recovered', 'reclaimed_by_other_worker', 'terminal_state_verified'] as $flag) {
+            foreach (['process_exit_confirmed', 'lease_recovered', 'reclaimed_by_other_worker', 'terminal_state_verified',
+                'identity_verified'] as $flag) {
                 if (($crash[$flag] ?? false) !== true) {
                     $reasons[] = '故障注入证据缺失：' . $flag;
                 }
+            }
+            if (($crash['pid_reuse_detected'] ?? false) === true) {
+                $reasons[] = '故障注入检测到 PID 复用';
+            }
+            $recovery = is_array($crash['evidence']['lease_recovery'] ?? null) ? $crash['evidence']['lease_recovery'] : [];
+            $final = is_array($recovery['final_invariants'] ?? null) ? $recovery['final_invariants'] : null;
+            if ($final === null || ($final['status'] ?? '') !== 'PASS') {
+                $reasons[] = '崩溃恢复终态一致性未验证';
             }
         }
         return [
@@ -382,7 +438,7 @@ final class ReleaseIdentity
      */
     public static function verdict(array $checks): array
     {
-        $blocking = ['version_identity', 'source_identity', 'clean_worktree', 'migration_status',
+        $blocking = ['version_identity', 'source_identity', 'release_sha_binding', 'clean_worktree', 'migration_status',
             'four_matrix_ci', 'capacity_long_running', 'worker_crash_recovery', 'backup_restore'];
         $quality = ['version_identity', 'source_identity', 'clean_worktree', 'configuration_integrity',
             'install_upgrade_scripts', 'migration_status', 'security_scan'];

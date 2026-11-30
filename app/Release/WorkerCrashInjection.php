@@ -29,11 +29,51 @@ final class WorkerCrashInjection
     }
 
     /**
-     * 严格核对注册表中的 Worker 身份：字段完整、round tag 一致、脚本为绝对路径，
-     * 且 /proc/<pid>/cmdline 中同时出现脚本路径、匹配的 --id=<n> 与 --round-tag=<tag>。
-     * 只有 /proc/<pid>/stat 也存在（进程真实可见）才算通过。
+     * 读取当前进程的不可变指纹：/proc/<pid>/stat 字段 22（starttime）与内核 boot_id。
+     * PID 被复用时 starttime/boot_id 必然变化，据此禁止向错误进程发送信号。
+     *
+     * @return array{starttime:string,boot_id:string}|null
      */
-    public static function verifyIdentity(array $worker, string $scriptPath, string $roundTag): bool
+    public static function procFingerprint(int $pid): ?array
+    {
+        if ($pid <= 0) {
+            return null;
+        }
+        $statRaw = @file_get_contents('/proc/' . $pid . '/stat');
+        if (!is_string($statRaw)) {
+            return null;
+        }
+        $close = strrpos($statRaw, ')');
+        if ($close === false) {
+            return null;
+        }
+        $fields = preg_split('/\s+/', trim(substr($statRaw, $close + 1))) ?: [];
+        $starttime = $fields[19] ?? ''; // 字段 22：comm 之后的第 20 个值（索引 19）
+        if ($starttime === '') {
+            return null;
+        }
+        $bootRaw = @file_get_contents('/proc/sys/kernel/random/boot_id');
+        $bootId = is_string($bootRaw) ? trim($bootRaw) : '';
+        return ['starttime' => (string) $starttime, 'boot_id' => $bootId];
+    }
+
+    /** 判断租约是否已真实过期；未来的租约绝不允许被当作已过期。 */
+    public static function leaseIsExpired(?string $leaseUntil, int $now): bool
+    {
+        if ($leaseUntil === null || $leaseUntil === '') {
+            return false;
+        }
+        $expiry = strtotime($leaseUntil);
+        return $expiry !== false && $expiry <= $now;
+    }
+
+    /**
+     * 严格核对 Worker 身份：字段完整、round id/tag 一致、脚本为绝对路径，
+     * /proc/<pid>/cmdline 同时出现脚本路径、匹配的 --id=<n> 与 --round-tag=<tag>，
+     * 且注册表记录的 starttime/boot_id 与当前进程一致（PID 复用检测）。
+     * 任何一项不可确认都返回 false，调用方必须 FAIL 且禁止发送信号。
+     */
+    public static function verifyIdentity(array $worker, string $scriptPath, string $roundTag, string $roundId = ''): bool
     {
         $workerId = $worker['worker_id'] ?? null;
         $pid = $worker['pid'] ?? null;
@@ -47,6 +87,11 @@ final class WorkerCrashInjection
         }
         if (!is_string($tag) || $tag !== $roundTag) {
             return false;
+        }
+        if ($roundId !== '') {
+            if (!EvidenceReport::isUuid($roundId) || (string) ($worker['round_id'] ?? '') !== $roundId) {
+                return false;
+            }
         }
         if (!is_string($script) || !str_starts_with($script, '/') || !str_ends_with($script, 'workflow-load-worker.php')) {
             return false;
@@ -64,6 +109,18 @@ final class WorkerCrashInjection
         $statPath = '/proc/' . $pid . '/stat';
         if (!is_file($statPath)) {
             return false;
+        }
+        $fingerprint = self::procFingerprint($pid);
+        if ($fingerprint === null) {
+            return false;
+        }
+        $expectedStart = $worker['proc_starttime'] ?? null;
+        if ($expectedStart !== null && (string) $expectedStart !== $fingerprint['starttime']) {
+            return false; // PID 被复用或注册表已被篡改
+        }
+        $expectedBoot = $worker['boot_id'] ?? null;
+        if (is_string($expectedBoot) && $expectedBoot !== '' && $expectedBoot !== $fingerprint['boot_id']) {
+            return false; // 系统重启后 PID 可能复用
         }
         $cmdRaw = @file_get_contents('/proc/' . $pid . '/cmdline');
         if (!is_string($cmdRaw) || $cmdRaw === '') {
@@ -87,6 +144,9 @@ final class WorkerCrashInjection
         if (!in_array('--round-tag=' . $roundTag, $parts, true)) {
             return false;
         }
+        if ($roundId !== '' && !in_array('--round-id=' . $roundId, $parts, true)) {
+            return false;
+        }
         return true;
     }
 
@@ -100,7 +160,8 @@ final class WorkerCrashInjection
         array $worker,
         string $scriptPath,
         string $roundTag,
-        int $timeoutSeconds = 15
+        int $timeoutSeconds = 15,
+        string $roundId = ''
     ): array {
         $workerId = is_string($worker['worker_id'] ?? null) ? $worker['worker_id'] : '';
         $pid = is_int($worker['pid'] ?? null) ? $worker['pid'] : 0;
@@ -108,7 +169,11 @@ final class WorkerCrashInjection
             'worker_id' => $workerId,
             'worker_pid' => $pid,
             'round_tag' => $roundTag,
+            'round_id' => $roundId,
             'identity_verified' => false,
+            'identity_reverified_before_signal' => false,
+            'identity_fingerprint' => self::procFingerprint($pid),
+            'pid_reuse_detected' => false,
             'signal_sent' => false,
             'signal_method' => null,
             'process_exit_confirmed' => false,
@@ -117,11 +182,20 @@ final class WorkerCrashInjection
             'exit_status' => null,
             'status' => 'FAIL',
         ];
-        if (!self::verifyIdentity($worker, $scriptPath, $roundTag)) {
+        // 发送信号前再做一次身份核对（TOCTOU 防护）；失败绝不发送终止信号。
+        if (!self::verifyIdentity($worker, $scriptPath, $roundTag, $roundId)) {
             $result['reason'] = 'worker identity verification failed';
             return $result;
         }
         $result['identity_verified'] = true;
+        $fingerprint = self::procFingerprint($pid);
+        if ($fingerprint === null
+            || ($result['identity_fingerprint']['starttime'] ?? '') !== $fingerprint['starttime']) {
+            $result['pid_reuse_detected'] = true;
+            $result['reason'] = 'PID reuse detected before signal';
+            return $result;
+        }
+        $result['identity_reverified_before_signal'] = true;
 
         $signalNo = defined('SIGTERM') ? (int) constant('SIGTERM') : 15;
         if (function_exists('posix_kill')) {
@@ -164,6 +238,13 @@ final class WorkerCrashInjection
                 $result['exit_detected_at'] = date(DATE_ATOM);
                 break;
             }
+            // 进程仍存在但指纹变化：说明 PID 已被复用，绝不可记为成功。
+            $current = self::procFingerprint($pid);
+            if ($current !== null && $current['starttime'] !== $fingerprint['starttime']) {
+                $result['pid_reuse_detected'] = true;
+                $result['reason'] = 'PID reuse detected after signal';
+                break;
+            }
             if ((microtime(true) - $start) >= $timeoutSeconds) {
                 break;
             }
@@ -172,8 +253,8 @@ final class WorkerCrashInjection
         $result['process_exit_confirmed'] = $exitConfirmed;
         $result['exit_status'] = $exitStatus;
         $result['wait_seconds'] = round(microtime(true) - $start, 3);
-        // 身份与信号失败已在上方提前返回；此处只需确认进程真实退出。
-        $pass = $result['process_exit_confirmed'];
+        // 身份、PID 复用与信号失败已在上方处理；此处只需确认进程真实退出。
+        $pass = $result['process_exit_confirmed'] && !$result['pid_reuse_detected'];
         $result['status'] = $pass ? 'PASS' : 'FAIL';
         if (!$pass) {
             $result['reason'] = 'process exit not confirmed within ' . $timeoutSeconds . 's';
@@ -231,6 +312,8 @@ final class WorkerCrashInjection
             'terminal_state_verified' => false,
             'terminal_status' => null,
             'terminal_observed_at' => null,
+            'final_invariants' => null,
+            'premature_recovery_blocked' => true,
             'wait_seconds' => 0,
             'status' => 'FAIL',
         ];
@@ -257,13 +340,10 @@ final class WorkerCrashInjection
                 break;
             }
             $lease = $row['lease_until'] !== null ? (string) $row['lease_until'] : null;
-            if ($lease !== null) {
-                $expiry = strtotime($lease);
-                if ($expiry !== false && $expiry <= time()) {
-                    $evidence['lease_expired_observed'] = true;
-                    $evidence['lease_expired_at'] = date(DATE_ATOM);
-                    break;
-                }
+            if (self::leaseIsExpired($lease, time())) {
+                $evidence['lease_expired_observed'] = true;
+                $evidence['lease_expired_at'] = date(DATE_ATOM);
+                break;
             }
             usleep(250000);
         }
@@ -275,6 +355,9 @@ final class WorkerCrashInjection
                 $evidence['lease_expired_observed'] = true;
                 $evidence['lease_expired_at'] = date(DATE_ATOM);
             }
+        }
+        if ($evidence['lease_expired_observed']) {
+            $evidence['premature_recovery_blocked'] = false;
         }
 
         // 2) 只调用既有恢复 API，绝不直接 UPDATE ai_workflows。
@@ -337,8 +420,12 @@ final class WorkerCrashInjection
             }
             usleep(250000);
         }
+        $evidence['final_invariants'] = self::inspectFinalInvariants($workflowId);
         $evidence['wait_seconds'] = round(microtime(true) - $start, 3);
-        $pass = $evidence['lease_recovered'] && $evidence['reclaimed_by_other_worker'] && $evidence['terminal_state_verified'];
+        $finalInvariants = $evidence['final_invariants'];
+        $pass = $evidence['lease_recovered'] && $evidence['reclaimed_by_other_worker']
+            && $evidence['terminal_state_verified'] && !$evidence['premature_recovery_blocked']
+            && $finalInvariants['status'] === 'PASS';
         $evidence['status'] = $pass ? 'PASS' : 'FAIL';
         if (!$pass) {
             $reasons = [];
@@ -354,11 +441,73 @@ final class WorkerCrashInjection
             if (!$evidence['terminal_state_verified']) {
                 $reasons[] = 'terminal state not observed';
             }
+            if ($evidence['premature_recovery_blocked']) {
+                $reasons[] = 'lease not expired: recovery must not be treated as complete';
+            }
+            if ($finalInvariants['status'] !== 'PASS') {
+                $reasons[] = 'final invariants failed: ' . implode(', ', $finalInvariants['reasons']);
+            }
             if ($evidence['recovery_error'] !== null) {
                 $reasons[] = 'recoverExpired error: ' . $evidence['recovery_error'];
             }
             $evidence['reason'] = implode('; ', $reasons);
         }
         return $evidence;
+    }
+
+    /**
+     * 崩溃恢复终态一致性：禁止重复终态、永久 processing、孤儿步骤与越界重试。
+     *
+     * @return array{status:string,reasons:list<string>,terminal_transitions:int,stuck_processing:int,orphan_terminal_steps:int,retry_exceeded:int}
+     */
+    public static function inspectFinalInvariants(int $workflowId): array
+    {
+        $result = [
+            'status' => 'FAIL',
+            'reasons' => [],
+            'terminal_transitions' => 0,
+            'stuck_processing' => 0,
+            'orphan_terminal_steps' => 0,
+            'retry_exceeded' => 0,
+        ];
+        try {
+            $result['terminal_transitions'] = (int) Db::value(
+                "SELECT COUNT(*) FROM ai_workflow_status_history
+                 WHERE workflow_id = ? AND to_status IN ('completed','failed','cancelled')",
+                [$workflowId]
+            );
+            $result['stuck_processing'] = (int) Db::value(
+                "SELECT COUNT(*) FROM ai_workflows
+                 WHERE id = ? AND status = 'processing'
+                   AND (lease_until IS NULL OR lease_until < NOW())",
+                [$workflowId]
+            );
+            $result['orphan_terminal_steps'] = (int) Db::value(
+                "SELECT COUNT(*) FROM ai_workflow_steps s
+                 WHERE s.workflow_id = ? AND s.status IN ('completed','failed','skipped')
+                   AND NOT EXISTS (SELECT 1 FROM ai_workflow_step_transitions t WHERE t.step_id = s.id)",
+                [$workflowId]
+            );
+            $result['retry_exceeded'] = (int) Db::value(
+                'SELECT COUNT(*) FROM ai_workflows WHERE id = ? AND retry_count > max_retries', [$workflowId]
+            );
+        } catch (\Throwable $e) {
+            $result['reasons'][] = 'invariant query error: ' . mb_substr($e->getMessage(), 0, 120);
+            return $result;
+        }
+        if ($result['terminal_transitions'] > 1) {
+            $result['reasons'][] = 'duplicate terminal states';
+        }
+        if ($result['stuck_processing'] > 0) {
+            $result['reasons'][] = 'orphaned permanent processing lease';
+        }
+        if ($result['orphan_terminal_steps'] > 0) {
+            $result['reasons'][] = 'terminal steps without history';
+        }
+        if ($result['retry_exceeded'] > 0) {
+            $result['reasons'][] = 'retry count beyond limit';
+        }
+        $result['status'] = $result['reasons'] === [] ? 'PASS' : 'FAIL';
+        return $result;
     }
 }

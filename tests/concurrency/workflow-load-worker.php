@@ -12,6 +12,7 @@ declare(strict_types=1);
 define('BASE_PATH', dirname(__DIR__, 2));
 require BASE_PATH . '/app/bootstrap.php';
 
+use App\Release\EvidenceReport;
 use App\Services\AiWorkflowService;
 
 if (PHP_SAPI !== 'cli') {
@@ -24,9 +25,14 @@ if (!preg_match('/^jidian_test(_[a-z0-9_]+)?$/', $dbName)) {
     exit(1);
 }
 
-$options = getopt('', ['id:', 'log:', 'deadline:', 'round-tag:', 'pid-file:']);
+$options = getopt('', ['id:', 'log:', 'deadline:', 'round-tag:', 'round-id:', 'pid-file:']);
 $id = (string) ($options['id'] ?? '0');
 $roundTag = preg_replace('/[^a-z0-9_-]/i', '', (string) ($options['round-tag'] ?? '')) ?? '';
+$roundId = (string) ($options['round-id'] ?? '');
+if (!EvidenceReport::isUuid($roundId)) {
+    fwrite(STDERR, 'Worker 缺少合法 round-id（UUID v4）' . "\n");
+    exit(1);
+}
 // 兼容旧调用：未传 --round-tag 时保持 v214-load-<id> 格式。
 $workerId = 'v214-load-' . $id . ($roundTag !== '' ? '-' . $roundTag : '');
 $logFile = (string) ($options['log'] ?? '');
@@ -44,6 +50,23 @@ $script = realpath(__FILE__);
 $script = is_string($script) && $script !== '' ? $script : __FILE__;
 $startedAt = date(DATE_ATOM);
 $flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES;
+// 进程指纹：/proc/<pid>/stat 字段 22（starttime）+ 内核 boot_id，用于检测 PID 复用。
+$procStartTime = static function (int $pid): ?string {
+    $raw = @file_get_contents('/proc/' . $pid . '/stat');
+    if (!is_string($raw)) {
+        return null;
+    }
+    $close = strrpos($raw, ')');
+    if ($close === false) {
+        return null;
+    }
+    $fields = preg_split('/\s+/', trim(substr($raw, $close + 1))) ?: [];
+    return isset($fields[19]) && $fields[19] !== '' ? $fields[19] : null;
+};
+$bootIdRaw = @file_get_contents('/proc/sys/kernel/random/boot_id');
+$bootId = is_string($bootIdRaw) ? trim($bootIdRaw) : '';
+$startTime = $procStartTime($pid);
+$identityNonce = bin2hex(random_bytes(16));
 $append = static function (array $event) use ($logFile, $flags): void {
     file_put_contents($logFile, json_encode($event, $flags) . "\n", FILE_APPEND);
 };
@@ -55,6 +78,10 @@ if ($pidFile !== '') {
         'pid' => $pid,
         'script' => $script,
         'round_tag' => $roundTag,
+        'round_id' => $roundId,
+        'proc_starttime' => $startTime,
+        'boot_id' => $bootId,
+        'identity_nonce' => $identityNonce,
         'started_at' => $startedAt,
     ];
     $tmp = $pidFile . '.tmp.' . $pid;
@@ -70,13 +97,17 @@ $append([
     'pid' => $pid,
     'script' => $script,
     'round_tag' => $roundTag,
+    'round_id' => $roundId,
+    'proc_starttime' => $startTime,
+    'boot_id' => $bootId,
+    'identity_nonce' => $identityNonce,
     'started_at' => $startedAt,
 ]);
 
 $stats = ['claimed' => 0, 'succeeded' => 0, 'failed' => 0, 'idle_cycles' => 0, 'lease_recovery_runs' => 0];
 while (time() < $deadline) {
     try {
-        $claimed = AiWorkflowService::claimStrict($workerId, 1);
+        $claimed = AiWorkflowService::claimStrict($workerId, 1, $roundId !== '' ? $roundId : null);
     } catch (Throwable $e) {
         file_put_contents($logFile, json_encode([
             'worker' => $workerId, 'event' => 'claim_error',
@@ -125,6 +156,8 @@ while (time() < $deadline) {
             'lock_version' => (int) $task['lock_version'],
             'pid' => $pid,
             'round_tag' => $roundTag,
+            'round_id' => $roundId,
+            'proc_starttime' => $startTime,
             'claimed_at' => date(DATE_ATOM),
         ]);
         // 故障注入 fixture：仅 3 号 Worker 的首个任务在 claim 后人为持有 800ms，

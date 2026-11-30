@@ -69,6 +69,8 @@ jobs:
         with:
           # gitleaks 在 PR 上按 base..head 扫描提交历史，浅克隆缺少 base commit 会误报失败。
           fetch-depth: 0
+          # v2.1.8：强制 checkout 到 GITHUB_SHA，保证证据 git_commit 与运行 SHA 一致。
+          ref: ${{ github.sha }}
 
       - uses: shivammathur/setup-php@v2
         with:
@@ -85,7 +87,7 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
 
       - name: Prepare evidence directory
-        run: mkdir -p storage/logs/ci
+        run: mkdir -p storage/logs/v218/ci
 
       - name: Wait for database (works for MySQL and MariaDB)
         run: |
@@ -109,7 +111,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Record gitleaks run evidence
-        run: echo "$GITHUB_RUN_ID" > storage/logs/ci/gitleaks-run-id.txt
+        run: echo "$GITHUB_RUN_ID" > storage/logs/v218/ci/gitleaks-run-id.txt
 
       - name: Secret scan (local patterns)
         run: bash bin/secret-scan.sh
@@ -128,7 +130,7 @@ jobs:
       - name: Full integration suite (fresh DB + migrations + security tests)
         run: |
           set -o pipefail
-          bash bin/test.sh 2>&1 | tee storage/logs/ci/test-output.log
+          bash bin/test.sh 2>&1 | tee storage/logs/v218/ci/test-output.log
 
       - name: Migration status
         id: migration
@@ -146,9 +148,9 @@ jobs:
         id: doctor
         run: |
           set +e
-          php -d upload_max_filesize=20M -d post_max_size=25M bin/doctor.php 2>&1 | tee storage/logs/ci/doctor-output.log
+          php -d upload_max_filesize=20M -d post_max_size=25M bin/doctor.php 2>&1 | tee storage/logs/v218/ci/doctor-output.log
           code=${PIPESTATUS[0]}
-          echo "$code" > "storage/logs/ci/doctor-exit-${{ strategy.job-index }}.txt"
+          echo "$code" > "storage/logs/v218/ci/doctor-exit-${{ strategy.job-index }}.txt"
           echo "code=$code" >> "$GITHUB_OUTPUT"
           exit "$code"
 
@@ -162,7 +164,7 @@ jobs:
         run: |
           set -euo pipefail
           export BACKUP_ENCRYPTION_KEY="ci-drill-$(openssl rand -hex 16)"
-          mkdir -p storage/logs/v217
+          mkdir -p storage/logs/v218
           php bin/backup.php --keep=1 --no-uploads >/dev/null
           BACKUP_DIR="$(ls -1dt storage/backups/*/ | head -1)"
           DRILL_DB="jidian_restore_drill_${GITHUB_RUN_ID}"
@@ -171,7 +173,7 @@ jobs:
             --backup="$BACKUP_DIR" \
             --database="$DRILL_DB" \
             --restore-dir="$DRILL_DIR"
-          cp "$DRILL_DIR/restore-drill-report.json" storage/logs/v217/restore-drill-ci-report.json
+          cp "$DRILL_DIR/restore-drill-report.json" storage/logs/v218/restore-drill-ci-report.json
 
       - name: Record matrix evidence
         id: evidence
@@ -185,21 +187,21 @@ jobs:
             --evidence-name='${{ matrix.evidence_name }}' \
             --repository='${{ github.repository }}' \
             --workflow='${{ github.workflow }}' \
-            --test-log=storage/logs/ci/test-output.log \
+            --test-log=storage/logs/v218/ci/test-output.log \
             --doctor-exit='${{ steps.doctor.outputs.code }}' \
             --migration-exit='${{ steps.migration.outputs.code }}' \
-            --out="storage/logs/ci/evidence-tests-${{ matrix.evidence_name }}.json"
+            --out="storage/logs/v218/ci/evidence-tests-${{ matrix.evidence_name }}.json"
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: ci-evidence-${{ github.run_id }}-${{ matrix.evidence_name }}
           path: |
-            storage/logs/ci/evidence-tests-*.json
-            storage/logs/ci/doctor-exit-*.txt
-            storage/logs/ci/gitleaks-run-id.txt
-            storage/logs/ci/test-output.log
-            storage/logs/v217/restore-drill-ci-report.json
+            storage/logs/v218/ci/evidence-tests-*.json
+            storage/logs/v218/ci/doctor-exit-*.txt
+            storage/logs/v218/ci/gitleaks-run-id.txt
+            storage/logs/v218/ci/test-output.log
+            storage/logs/v218/restore-drill-ci-report.json
 
   load-matrix:
     if: >-
@@ -291,24 +293,25 @@ jobs:
           startsWith(github.ref, 'refs/tags/v') ||
           (github.event_name == 'workflow_dispatch' && github.event.inputs.profile == 'full')
         run: |
-          DB_DATABASE=jidian_test_v216_long php bin/install.php --fresh --demo >/dev/null
-          DB_DATABASE=jidian_test_v216_long php tests/concurrency/workflow-long-running.php \
-            --duration=1800 --tasks=1000 --workers=8 --tag=v216-long
+          DB_DATABASE=jidian_test_v218_long php bin/install.php --fresh --demo >/dev/null
+          DB_DATABASE=jidian_test_v218_long php tests/concurrency/workflow-long-running.php \
+            --duration=1800 --tasks=1000 --workers=8 --tag=v218-long
 
       - name: Collect load evidence
         if: always()
         run: |
-          mkdir -p storage/logs/ci-load-evidence
-          cp storage/logs/v214/load-*.json storage/logs/ci-load-evidence/ 2>/dev/null || true
-          cp -r storage/logs/v216/long-running-* storage/logs/ci-load-evidence/ 2>/dev/null || true
+          mkdir -p storage/logs/v218/ci-load-evidence
+          cp storage/logs/v218/load-*.json storage/logs/v218/ci-load-evidence/ 2>/dev/null || true
+          cp -r storage/logs/v218/rounds storage/logs/v218/ci-load-evidence/ 2>/dev/null || true
+          cp -r storage/logs/v218/long-running-* storage/logs/v218/ci-load-evidence/ 2>/dev/null || true
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: load-matrix-${{ matrix.php }}-${{ strategy.job-index }}
           path: |
-            storage/logs/ci-load-evidence/**
-            storage/logs/v214/load-*.json
+            storage/logs/v218/ci-load-evidence/**
+            storage/logs/v218/load-*.json
 
   release_gate:
     if: >-
@@ -334,6 +337,8 @@ jobs:
       APP_KEY: ci-only-key-0123456789abcdef0123456789abcdef
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
@@ -354,12 +359,12 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: ci-evidence-*
-          path: storage/logs/ci
+          path: storage/logs/v218/ci
           merge-multiple: true
       - uses: actions/download-artifact@v4
         with:
           pattern: load-matrix-*
-          path: storage/logs/ci-load-evidence
+          path: storage/logs/v218/ci-load-evidence
           merge-multiple: true
       - name: Verify evidence belongs to this run and covers four matrices
         run: |
@@ -367,14 +372,14 @@ jobs:
           HEAD_SHA="$(git rev-parse HEAD)"
           export HEAD_SHA
           for name in php84-mysql84 php85-mysql84 php84-mariadb11 php85-mariadb11; do
-            file="storage/logs/ci/evidence-tests-${name}.json"
+            file="storage/logs/v218/ci/evidence-tests-${name}.json"
             if [ ! -s "$file" ]; then
               echo "缺少本次矩阵证据：$file" >&2
               exit 1
             fi
           done
           php -r '
-          $dir = "storage/logs/ci";
+          $dir = "storage/logs/v218/ci";
           $expectedRun = getenv("GITHUB_RUN_ID");
           $head = getenv("HEAD_SHA");
           $names = ["php84-mysql84", "php85-mysql84", "php84-mariadb11", "php85-mariadb11"];
@@ -396,14 +401,14 @@ jobs:
           '
       - name: Export gate evidence env
         run: |
-          if [ -f storage/logs/ci/gitleaks-run-id.txt ]; then
-            echo "GITLEAKS_RUN_ID=$(cat storage/logs/ci/gitleaks-run-id.txt)" >> "$GITHUB_ENV"
+          if [ -f storage/logs/v218/ci/gitleaks-run-id.txt ]; then
+            echo "GITLEAKS_RUN_ID=$(cat storage/logs/v218/ci/gitleaks-run-id.txt)" >> "$GITHUB_ENV"
           fi
-          RESTORE_REPORT=$(find storage/logs/v217 storage/logs/ci -name 'restore-drill-ci-report.json' -print -quit 2>/dev/null || true)
+          RESTORE_REPORT=$(find storage/logs/v218 storage/logs/v218/ci -name 'restore-drill-ci-report.json' -print -quit 2>/dev/null || true)
           if [ -n "$RESTORE_REPORT" ]; then
             echo "RESTORE_REPORT=$RESTORE_REPORT" >> "$GITHUB_ENV"
           fi
-          LOAD_REPORT=$(find storage/logs/ci-load-evidence -name 'long-running-report.json' -print -quit 2>/dev/null || true)
+          LOAD_REPORT=$(find storage/logs/v218/ci-load-evidence -name 'long-running-report.json' -print -quit 2>/dev/null || true)
           if [ -n "$LOAD_REPORT" ]; then
             echo "LOAD_REPORT=$LOAD_REPORT" >> "$GITHUB_ENV"
           fi
@@ -414,13 +419,14 @@ jobs:
       - name: Run release gate (never creates a tag or release)
         run: |
           php bin/release-gate.php \
-            --expect-version=v2.1.7 \
+            --expect-version=v2.1.8 \
             --expected-run-id="$GITHUB_RUN_ID" \
+            --expected-run-attempt="$GITHUB_RUN_ATTEMPT" \
             --expected-sha="$GITHUB_SHA" \
-            --evidence-dir=storage/logs/ci \
-            --out=storage/logs/v217/release-gate.json
+            --evidence-dir=storage/logs/v218/ci \
+            --out=storage/logs/v218/release-gate.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: release-gate-report-v217
-          path: storage/logs/v217/release-gate.json
+          name: release-gate-report-v218
+          path: storage/logs/v218/release-gate.json

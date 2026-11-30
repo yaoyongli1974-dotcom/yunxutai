@@ -280,11 +280,22 @@ function connectDb(string $name): PDO
 $rpoBasis = '备份 created_at -> 演练开始时刻(started_at) 的实测数据年龄';
 $rtoBasis = '本次演练墙钟总耗时 total_ms（started_at -> finished_at）';
 
+$reportBranch = '';
+$branchOutput = [];
+$branchCode = 0;
+@exec('git -C ' . escapeshellarg(BASE_PATH) . ' rev-parse --abbrev-ref HEAD 2>/dev/null', $branchOutput, $branchCode);
+if ($branchCode === 0 && isset($branchOutput[0]) && trim($branchOutput[0]) !== '') {
+    $reportBranch = trim($branchOutput[0]);
+}
 $report = [
     'tool' => 'bin/restore-drill.php',
     'version' => APP_VERSION,
     'target_version' => APP_VERSION,
     'git_commit' => headCommit(),
+    'branch' => $reportBranch,
+    'run_id' => (string) (getenv('GITHUB_RUN_ID') ?: ''),
+    'test_duration' => 0,
+    'failure_reasons' => [],
     'started_at' => date(DATE_ATOM),
     'source_database' => (string) config('db.database'),
     'parameters' => ['backup' => $options['backup'] ?? null, 'database' => $options['database'] ?? null, 'restore_dir' => $options['restore-dir'] ?? null],
@@ -656,6 +667,8 @@ try {
     $totalMs = (int) round((microtime(true) - $startedAt) * 1000);
     $report['status'] = 'PASS';
     $report['error_code'] = null;
+    $report['test_duration'] = round($totalMs / 1000, 3);
+    $report['failure_reasons'] = [];
     $report['total_ms'] = $totalMs;
     $report['finished_at'] = date(DATE_ATOM);
     foreach (verificationFlags($differences) as $key => $value) {
@@ -717,6 +730,8 @@ try {
     $report['status'] = 'FAIL';
     $report['error_code'] = $lastCode;
     $report['error'] = $e->getMessage();
+    $report['failure_reasons'] = [$lastCode . ': ' . mb_substr($e->getMessage(), 0, 200)];
+    $report['test_duration'] = round($totalMs / 1000, 3);
     $report['total_ms'] = $totalMs;
     $report['finished_at'] = date(DATE_ATOM);
     foreach (verificationFlags((array) ($report['snapshot_differences'] ?? [])) as $key => $value) {

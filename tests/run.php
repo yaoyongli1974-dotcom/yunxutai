@@ -4276,6 +4276,9 @@ require __DIR__ . '/integration/restore-drill-faults.php';
 echo "\n[v2.1.7 专项测试]\n";
 require __DIR__ . '/integration/v217-release-evidence.php';
 
+echo "\n[v2.1.8 专项测试]\n";
+require __DIR__ . '/integration/v218-release-reliability.php';
+
 echo "\n========== 结果 ==========\n";
 echo "通过：{$passed}，失败：{$failed}\n";
 if ($failed > 0) {

@@ -8,6 +8,7 @@ declare(strict_types=1);
  * 这些夹具不是发布证据，也不会写入 CI 证据目录或覆盖任何正式报告。
  */
 
+use App\Release\EvidenceReport;
 use App\Release\ReleaseIdentity;
 use App\Release\WorkerCrashInjection;
 
@@ -17,10 +18,10 @@ check(preg_match('/^[0-9a-f]{40}$/', $sha) === 1, '测试需要真实 40 位 HEA
 test('V217-A：三个版本来源均为 v2.1.7 且显式目标一致时 PASS', function () use ($sha): void {
     $sources = ReleaseIdentity::versionSources(BASE_PATH);
     check($sources['all_present'] === true && $sources['all_equal'] === true, '三个版本来源必须齐全且一致');
-    check(($sources['sources']['bootstrap'] ?? '') === 'v2.1.7', 'APP_VERSION 常量应为 v2.1.7');
-    check(($sources['sources']['config_default'] ?? '') === 'v2.1.7', '配置默认版本应为 v2.1.7');
-    check(($sources['sources']['env_example'] ?? '') === 'v2.1.7', '.env.example 版本应为 v2.1.7');
-    $result = ReleaseIdentity::validateVersion('v2.1.7', $sources);
+    check(($sources['sources']['bootstrap'] ?? '') === APP_VERSION, 'APP_VERSION 常量应为 v2.1.7');
+    check(($sources['sources']['config_default'] ?? '') === APP_VERSION, '配置默认版本应为 v2.1.7');
+    check(($sources['sources']['env_example'] ?? '') === APP_VERSION, '.env.example 版本应为 v2.1.7');
+    $result = ReleaseIdentity::validateVersion(APP_VERSION, $sources);
     check($result['status'] === 'PASS', '显式目标 v2.1.7 应 PASS：' . $result['detail']);
 });
 
@@ -32,7 +33,7 @@ test('V217-A：目标版本错误、缺失、空串、非法格式必须 FAIL', 
     $mutated = $sources;
     $mutated['sources']['config_default'] = 'v2.1.5';
     $mutated['all_equal'] = false;
-    check(ReleaseIdentity::validateVersion('v2.1.7', $mutated)['status'] === 'FAIL', '任一来源为 v2.1.5 应 FAIL');
+    check(ReleaseIdentity::validateVersion(APP_VERSION, $mutated)['status'] === 'FAIL', '任一来源为 v2.1.5 应 FAIL');
 });
 
 test('V217-A：运行时 APP_VERSION 覆盖冲突必须 FAIL', function (): void {
@@ -41,12 +42,12 @@ test('V217-A：运行时 APP_VERSION 覆盖冲突必须 FAIL', function (): void
     try {
         $withOverride = ReleaseIdentity::versionSources(BASE_PATH);
         check($withOverride['runtime_override'] === 'v2.1.5', '应读取到运行时覆盖值');
-        $result = ReleaseIdentity::validateVersion('v2.1.7', $withOverride);
+        $result = ReleaseIdentity::validateVersion(APP_VERSION, $withOverride);
         check($result['status'] === 'FAIL', '运行时覆盖为其他版本必须 FAIL');
     } finally {
         putenv('APP_VERSION');
     }
-    check(ReleaseIdentity::validateVersion('v2.1.7', $sources)['status'] === 'PASS', '清除覆盖后应恢复 PASS');
+    check(ReleaseIdentity::validateVersion(APP_VERSION, $sources)['status'] === 'PASS', '清除覆盖后应恢复 PASS');
 });
 
 test('V217-A：无法读取 Git SHA 时 source_identity 必须失败', function (): void {
@@ -69,8 +70,15 @@ register_shutdown_function(static function () use ($fixtureRoot): void {
 $makeEvidence = static function (string $php, string $database, string $name) use ($sha, $fixtureRoot): array {
     return [
         'schema_version' => 1,
-        'target_version' => 'v2.1.7',
+        'version' => APP_VERSION,
+        'target_version' => APP_VERSION,
         'git_commit' => $sha,
+        'branch' => 'main',
+        'run_id' => 'test-run-100',
+        'test_duration' => 1.25,
+        'failure_reasons' => [],
+        'self_test' => false,
+        'runtime' => ['php_version' => $php . '.0'],
         'generated_at' => date(DATE_ATOM),
         'github' => [
             'repository' => 'yaoyongli1974-dotcom/yunxutai',
@@ -103,9 +111,10 @@ $writeMatrix = static function (array $items) use ($fixtureRoot): void {
     }
 };
 $matrixContext = [
-    'target_version' => 'v2.1.7',
+    'target_version' => APP_VERSION,
     'expected_sha' => $sha,
     'expected_run_id' => 'test-run-100',
+    'expected_run_attempt' => '1',
     'expected_repository' => 'yaoyongli1974-dotcom/yunxutai',
     'expected_workflow' => 'CI',
     'expected_branch' => 'main',
@@ -197,7 +206,7 @@ test('V217-C：缺失、重复、损坏、过期、混用 SHA/Run 必须 FAIL', 
 });
 
 $validRestore = [
-    'target_version' => 'v2.1.7',
+    'target_version' => APP_VERSION,
     'git_commit' => $sha,
     'status' => 'PASS',
     'backup_id' => 'unit-test-backup',
@@ -216,12 +225,12 @@ $validRestore = [
 ];
 
 test('V217-D：恢复报告完整且 RPO/RTO 达标时 PASS', function () use ($validRestore, $sha): void {
-    $context = ['target_version' => 'v2.1.7', 'expected_sha' => $sha, 'now' => time(), 'max_age_seconds' => 86400];
+    $context = ['target_version' => APP_VERSION, 'expected_sha' => $sha, 'now' => time(), 'max_age_seconds' => 86400];
     check(ReleaseIdentity::validateRestoreReport($validRestore, $context)['status'] === 'PASS', '合法恢复报告应 PASS');
 });
 
 test('V217-D：恢复失败标志、RPO/RTO 超标、历史报告、SHA 不符必须 FAIL', function () use ($validRestore, $sha): void {
-    $context = ['target_version' => 'v2.1.7', 'expected_sha' => $sha, 'now' => time(), 'max_age_seconds' => 86400];
+    $context = ['target_version' => APP_VERSION, 'expected_sha' => $sha, 'now' => time(), 'max_age_seconds' => 86400];
     check(ReleaseIdentity::validateRestoreReport(null, $context)['status'] === 'FAIL', '缺报告应 FAIL');
     foreach (['backup_verified', 'manifest_verified', 'database_restore_verified', 'file_restore_verified', 'business_sample_verified'] as $flag) {
         $mutated = $validRestore;
@@ -242,8 +251,11 @@ test('V217-D：恢复失败标志、RPO/RTO 超标、历史报告、SHA 不符�
     check(ReleaseIdentity::validateRestoreReport($mutated, $context)['status'] === 'FAIL', '源码身份不符应 FAIL');
 });
 
+$round1Id = EvidenceReport::newRoundId();
+$round2Id = EvidenceReport::newRoundId();
 $validLoad = [
-    'target_version' => 'v2.1.7',
+    'version' => APP_VERSION,
+    'target_version' => APP_VERSION,
     'git_commit' => $sha,
     'status' => 'PASS',
     'tasks_per_round' => 1000,
@@ -253,22 +265,25 @@ $validLoad = [
     'all_invariants_ok' => true,
     'db_versions' => ['test-db'],
     'rounds' => [
-        ['round' => 1, 'exit_code' => 0, 'report' => ['task_events' => ['completed' => 1000, 'failed' => 0]]],
-        ['round' => 2, 'exit_code' => 0, 'report' => ['task_events' => ['completed' => 1000, 'failed' => 0]]],
+        ['round' => 1, 'round_id' => $round1Id, 'exit_code' => 0, 'report' => ['round_id' => $round1Id, 'task_events' => ['completed' => 1000, 'failed' => 0]]],
+        ['round' => 2, 'round_id' => $round2Id, 'exit_code' => 0, 'report' => ['round_id' => $round2Id, 'task_events' => ['completed' => 1000, 'failed' => 0]]],
     ],
     'worker_crash_injection' => [
         'crash_injection' => 'PASS',
+        'identity_verified' => true,
+        'pid_reuse_detected' => false,
         'worker_pid' => 12345,
         'process_exit_confirmed' => true,
         'lease_recovered' => true,
         'reclaimed_by_other_worker' => true,
         'terminal_state_verified' => true,
+        'evidence' => ['lease_recovery' => ['final_invariants' => ['status' => 'PASS', 'reasons' => []]]],
     ],
     'totals' => ['completed' => 2000],
 ];
 
 test('V217-B：容量报告含真实故障注入证据且轮次完整时 PASS', function () use ($validLoad, $sha): void {
-    $context = ['target_version' => 'v2.1.7', 'expected_sha' => $sha, 'crash_injection_required' => true];
+    $context = ['target_version' => APP_VERSION, 'expected_sha' => $sha, 'crash_injection_required' => true];
     check(ReleaseIdentity::validateLoadReport($validLoad, $context)['status'] === 'PASS', '合法容量报告应 PASS');
     $off = $context;
     $off['crash_injection_required'] = false;
@@ -278,7 +293,7 @@ test('V217-B：容量报告含真实故障注入证据且轮次完整时 PASS', 
 });
 
 test('V217-B：故障注入失败、退出码非零、时长不足、不变量失败必须 FAIL', function () use ($validLoad, $sha): void {
-    $context = ['target_version' => 'v2.1.7', 'expected_sha' => $sha, 'crash_injection_required' => true];
+    $context = ['target_version' => APP_VERSION, 'expected_sha' => $sha, 'crash_injection_required' => true];
     $mutated = $validLoad;
     $mutated['worker_crash_injection']['process_exit_confirmed'] = false;
     check(ReleaseIdentity::validateLoadReport($mutated, $context)['status'] === 'FAIL', '进程退出未确认应 FAIL');
@@ -299,7 +314,7 @@ test('V217-B：故障注入失败、退出码非零、时长不足、不变量�
 test('V217-E：分层判定区分 GO / CONDITIONAL_GO / NO_GO', function (): void {
     $pass = static fn (): array => ['status' => 'PASS', 'detail' => 'ok'];
     $all = [
-        'version_identity' => $pass(), 'source_identity' => $pass(), 'clean_worktree' => $pass(),
+        'version_identity' => $pass(), 'source_identity' => $pass(), 'release_sha_binding' => $pass(), 'clean_worktree' => $pass(),
         'configuration_integrity' => $pass(), 'install_upgrade_scripts' => $pass(), 'migration_status' => $pass(),
         'security_scan' => $pass(), 'four_matrix_ci' => $pass(), 'capacity_long_running' => $pass(),
         'worker_crash_recovery' => $pass(), 'backup_restore' => $pass(), 'production_window' => $pass(),

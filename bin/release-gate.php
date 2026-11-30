@@ -13,6 +13,7 @@ declare(strict_types=1);
 define('BASE_PATH', dirname(__DIR__));
 require BASE_PATH . '/app/bootstrap.php';
 
+use App\Release\EvidenceReport;
 use App\Release\ReleaseIdentity;
 
 if (PHP_SAPI !== 'cli') {
@@ -22,22 +23,24 @@ if (PHP_SAPI !== 'cli') {
 
 $options = getopt('', [
     'evidence-dir::', 'load-report::', 'restore-report::', 'expect-version::', 'out::',
-    'expected-run-id::', 'expected-sha::', 'expected-repository::', 'expected-workflow::',
+    'expected-run-id::', 'expected-sha::', 'expected-run-attempt::',
+    'expected-repository::', 'expected-workflow::',
     'evidence-max-age-hours::', 'crash-injection::',
 ]);
-$evidenceDir = (string) ($options['evidence-dir'] ?? 'storage/logs/ci');
+$evidenceDir = (string) ($options['evidence-dir'] ?? 'storage/logs/v218/ci');
 $loadReport = (string) ($options['load-report'] ?? '');
 if ($loadReport === '') {
-    $loadReport = (string) (getenv('LOAD_REPORT') ?: 'storage/logs/v216/long-running-v216-long/long-running-report.json');
+    $loadReport = (string) (getenv('LOAD_REPORT') ?: '');
 }
 $restoreReport = (string) ($options['restore-report'] ?? '');
 if ($restoreReport === '') {
     $restoreReport = (string) (getenv('RESTORE_REPORT') ?: '');
 }
 $expectVersion = (string) ($options['expect-version'] ?? '');
-$out = (string) ($options['out'] ?? 'storage/logs/v217/release-gate.json');
+$out = (string) ($options['out'] ?? 'storage/logs/v218/release-gate.json');
 $expectedRunId = (string) ($options['expected-run-id'] ?? (getenv('GITHUB_RUN_ID') ?: ''));
 $expectedSha = (string) ($options['expected-sha'] ?? (getenv('GITHUB_SHA') ?: ''));
+$expectedRunAttempt = (string) ($options['expected-run-attempt'] ?? (getenv('GITHUB_RUN_ATTEMPT') ?: ''));
 $expectedRepository = (string) ($options['expected-repository'] ?? (getenv('GITHUB_REPOSITORY') ?: ''));
 $expectedWorkflow = (string) ($options['expected-workflow'] ?? (getenv('GITHUB_WORKFLOW') ?: ''));
 $maxAgeSeconds = max(3600, (int) ((float) ($options['evidence-max-age-hours'] ?? 24) * 3600));
@@ -67,6 +70,7 @@ function runGateCommand(array $command): array
     return ['code' => proc_close($process), 'out' => trim($stdout . "\n" . $stderr)];
 }
 
+$gateStartedAt = microtime(true);
 /** @var array<string,array{status:string,detail:string}> $checks */
 $checks = [];
 $add = static function (string $name, string $status, string $detail) use (&$checks): void {
@@ -96,6 +100,27 @@ if ($git['git_branch'] === '') {
 }
 $add('source_identity', $sourceReasons === [] ? 'PASS' : 'FAIL',
     $sourceReasons === [] ? $git['detail'] : implode('；', $sourceReasons));
+
+// 2b. release_sha_binding：发布 SHA 必须来自当前 GitHub Actions 运行，且等于真实 HEAD。
+$runSha = (string) (getenv('GITHUB_SHA') ?: '');
+$runIdEnv = (string) (getenv('GITHUB_RUN_ID') ?: '');
+$inActions = (string) (getenv('GITHUB_ACTIONS') ?: '') === 'true';
+$shaBindingReasons = [];
+if ($expectedRunId !== '') {
+    if (!$inActions || $runIdEnv !== $expectedRunId) {
+        $shaBindingReasons[] = '未提供匹配的真实 GITHUB_RUN_ID';
+    }
+    if ($runSha === '' || strtolower($runSha) !== strtolower($expectedSha)) {
+        $shaBindingReasons[] = '发布 SHA 与当前运行 GITHUB_SHA 不一致';
+    }
+    if ($expectedSha !== '' && $git['git_commit'] !== null && strtolower($git['git_commit']) !== strtolower($expectedSha)) {
+        $shaBindingReasons[] = '发布 SHA 与真实 HEAD 不一致';
+    }
+}
+$add('release_sha_binding', $shaBindingReasons === [] ? 'PASS' : ($expectedRunId === '' ? 'NOT_VERIFIED' : 'FAIL'),
+    $shaBindingReasons === []
+        ? '运行 ' . $expectedRunId . ' / SHA ' . $expectedSha . ' / attempt ' . ($expectedRunAttempt === '' ? '未传入' : $expectedRunAttempt)
+        : implode('；', $shaBindingReasons));
 
 // 3. clean_worktree：正式发布要求工作区干净。
 $add('clean_worktree', $git['worktree_clean'] ? 'PASS' : 'FAIL', $git['detail']);
@@ -150,6 +175,7 @@ $context = [
     'target_version' => $expectVersion,
     'expected_sha' => $git['git_commit'] ?? '',
     'expected_run_id' => $expectedRunId,
+    'expected_run_attempt' => $expectedRunAttempt,
     'expected_repository' => $expectedRepository,
     'expected_workflow' => $expectedWorkflow,
     'expected_branch' => $git['git_branch'],
@@ -196,11 +222,30 @@ $add('production_window', $productionDone ? 'PASS' : 'NOT_VERIFIED',
         : '未取得生产/预发窗口演练时间与变更单号；代码测试通过不等于生产放行');
 
 $result = ReleaseIdentity::verdict($checks);
+$blockingFailures = [];
+foreach (['version_identity', 'source_identity', 'release_sha_binding', 'clean_worktree', 'migration_status',
+    'four_matrix_ci', 'capacity_long_running', 'worker_crash_recovery', 'backup_restore'] as $blockingName) {
+    $blockingStatus = (string) ($checks[$blockingName]['status'] ?? 'NOT_VERIFIED');
+    if ($blockingStatus !== 'PASS') {
+        $blockingFailures[] = $blockingName . '=' . $blockingStatus;
+    }
+}
+if ($result['verdict'] === 'CONDITIONAL_GO') {
+    $blockingFailures[] = 'production_window=NOT_VERIFIED';
+}
+$gateStatus = $result['verdict'] === 'GO' ? 'PASS' : ($result['verdict'] === 'NO_GO' ? 'FAIL' : 'NOT_VERIFIED');
 $summary = [
     'tool' => 'bin/release-gate.php',
+    'version' => APP_VERSION,
     'generated_at' => date(DATE_ATOM),
     'target_version' => $expectVersion,
     'app_version' => APP_VERSION,
+    'branch' => $git['git_branch'],
+    'run_id' => $expectedRunId,
+    'run_attempt' => $expectedRunAttempt,
+    'test_duration' => round(microtime(true) - $gateStartedAt, 3),
+    'status' => $gateStatus,
+    'failure_reasons' => $blockingFailures,
     'git_commit' => $git['git_commit'],
     'git_branch' => $git['git_branch'],
     'worktree_clean' => $git['worktree_clean'],
@@ -218,16 +263,15 @@ $summary = [
     'ci_matrix_validation' => $result['ci_matrix_validation'],
     'backup_restore' => $result['backup_restore'],
     'production_ready' => $result['production_ready'],
+    'no_tag_no_release' => true,
+    'never_downgrade_to_pass' => true,
     'note' => '本脚本只输出门禁结论，不创建 Tag/Release；CONDITIONAL_GO 不等同于生产放行。',
 ];
 $fullOut = str_starts_with($out, '/') ? $out : BASE_PATH . '/' . $out;
-$dir = dirname($fullOut);
-if (!is_dir($dir) && !mkdir($dir, 0775, true) && !is_dir($dir)) {
-    fwrite(STDERR, "无法创建报告目录\n");
-    exit(1);
-}
-if (file_put_contents($fullOut, (string) json_encode($summary, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT)) === false) {
-    fwrite(STDERR, "无法写入门禁报告\n");
+try {
+    EvidenceReport::write($fullOut, $summary, false);
+} catch (Throwable $e) {
+    fwrite(STDERR, '门禁报告写入/身份校验失败：' . $e->getMessage() . "\n");
     exit(1);
 }
 printf("发布门禁：%s（code=%s, capacity=%s, ci=%s, restore=%s, production_ready=%s），报告：%s\n",

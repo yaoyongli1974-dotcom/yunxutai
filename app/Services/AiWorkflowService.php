@@ -228,17 +228,26 @@ final class AiWorkflowService
      *
      * @return list<array{id:int,lock_version:int,workflow_type:string}>
      */
-    public static function claimStrict(string $workerId, int $limit = 5): array
+    public static function claimStrict(string $workerId, int $limit = 5, ?string $roundId = null): array
     {
         $limit = max(1, min(50, $limit));
-        return Db::transaction(static function () use ($workerId, $limit): array {
+        // v2.1.8：可选 round_id 过滤，容量轮次的 Worker 只能领取本轮任务，禁止跨轮次抢占。
+        $roundClause = '';
+        $roundParams = [];
+        if ($roundId !== null && $roundId !== '') {
+            $roundClause = ' AND round_id = ?';
+            $roundParams = [$roundId];
+        }
+        return Db::transaction(static function () use ($workerId, $limit, $roundClause, $roundParams): array {
             $rows = Db::fetchAll(
                 "SELECT id, workflow_type, status, lock_version FROM ai_workflows
                  WHERE status IN ('queued', 'failed') AND run_after <= NOW()
                    AND retry_count < max_retries
                    AND (deadline_at IS NULL OR deadline_at > NOW())
+                   {$roundClause}
                  ORDER BY id ASC LIMIT {$limit}
-                 FOR UPDATE SKIP LOCKED"
+                 FOR UPDATE SKIP LOCKED",
+                $roundParams
             );
             $claimed = [];
             foreach ($rows as $row) {
@@ -257,7 +266,7 @@ final class AiWorkflowService
                     'started_at' => date('Y-m-d H:i:s'),
                     'lock_version' => (int) $row['lock_version'] + 1,
                 ], "id = ? AND status IN ('queued','failed') AND run_after <= NOW() AND retry_count < max_retries
-                    AND (deadline_at IS NULL OR deadline_at > NOW())", [$id]);
+                    AND (deadline_at IS NULL OR deadline_at > NOW()) {$roundClause}", array_merge([$id], $roundParams));
                 if ($updated !== 1) {
                     continue;
                 }

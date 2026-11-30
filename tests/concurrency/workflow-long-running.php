@@ -13,6 +13,7 @@ define('BASE_PATH', dirname(__DIR__, 2));
 require BASE_PATH . '/app/bootstrap.php';
 
 use App\Core\Db;
+use App\Release\EvidenceReport;
 use App\Release\WorkerCrashInjection;
 
 if (PHP_SAPI !== 'cli') {
@@ -43,15 +44,30 @@ $crashRequired = $crashMode === 'require';
 $startedAt = time();
 $deadline = $startedAt + $duration;
 
-$outDir = BASE_PATH . '/storage/logs/v217/long-running-' . $tag;
+$outDir = BASE_PATH . '/storage/logs/v218/long-running-' . $tag;
 if (!is_dir($outDir) && !mkdir($outDir, 0775, true) && !is_dir($outDir)) {
     throw new RuntimeException('无法创建长时间压测日志目录');
 }
+$runId = (string) (getenv('GITHUB_RUN_ID') ?: '');
+$gitCommit = '';
+$gitOutput = [];
+$gitCode = 0;
+@exec('git -C ' . escapeshellarg(BASE_PATH) . ' rev-parse HEAD 2>/dev/null', $gitOutput, $gitCode);
+if ($gitCode === 0 && isset($gitOutput[0]) && preg_match('/^[0-9a-f]{40}$/', trim($gitOutput[0])) === 1) {
+    $gitCommit = trim($gitOutput[0]);
+}
+$branch = '';
+$gitOutput = [];
+$gitCode = 0;
+@exec('git -C ' . escapeshellarg(BASE_PATH) . ' rev-parse --abbrev-ref HEAD 2>/dev/null', $gitOutput, $gitCode);
+if ($gitCode === 0 && isset($gitOutput[0]) && trim($gitOutput[0]) !== '') {
+    $branch = trim($gitOutput[0]);
+}
 
 /** @return array<string,mixed>|null */
-function loadRoundReport(string $tag): ?array
+function loadRoundReport(string $roundId): ?array
 {
-    $path = BASE_PATH . '/storage/logs/v214/load-' . $tag . '.json';
+    $path = BASE_PATH . '/storage/logs/v218/rounds/' . $roundId . '/round-report.json';
     $raw = is_file($path) ? file_get_contents($path) : false;
     $data = is_string($raw) ? json_decode($raw, true) : null;
     return is_array($data) ? $data : null;
@@ -136,9 +152,9 @@ function findInFlightWorkflow(string $logPath, string $workerId, int $timeoutSec
  *
  * @return array<string,mixed>
  */
-function runCrashInjection(string $roundTag, string $scriptPath, string $dbName): array
+function runCrashInjection(string $roundTag, string $roundId, string $scriptPath, string $dbName): array
 {
-    $logDir = BASE_PATH . '/storage/logs/v214/load-' . $roundTag;
+    $logDir = BASE_PATH . '/storage/logs/v218/rounds/' . $roundId;
     $registryPath = $logDir . '/worker-registry.json';
     $evidence = [
         'registry_path' => $registryPath,
@@ -146,6 +162,8 @@ function runCrashInjection(string $roundTag, string $scriptPath, string $dbName)
         'worker_id' => null,
         'worker_pid' => null,
         'round_tag' => $roundTag,
+        'round_id' => $roundId,
+        'pid_reuse_detected' => false,
         'crash_injection' => 'FAIL',
         'identity_verified' => false,
         'in_flight_workflow_id' => null,
@@ -185,8 +203,8 @@ function runCrashInjection(string $roundTag, string $scriptPath, string $dbName)
     }
     $evidence['worker_id'] = (string) ($worker['worker_id'] ?? '');
     $evidence['worker_pid'] = (int) ($worker['pid'] ?? 0);
-    if (!WorkerCrashInjection::verifyIdentity($worker, $scriptPath, $roundTag)) {
-        return $fail('worker identity verification failed');
+    if (!WorkerCrashInjection::verifyIdentity($worker, $scriptPath, $roundTag, $roundId)) {
+        return $fail('worker identity verification failed (round_id / PID fingerprint mismatch)');
     }
     $evidence['identity_verified'] = true;
 
@@ -196,8 +214,9 @@ function runCrashInjection(string $roundTag, string $scriptPath, string $dbName)
     }
     $evidence['in_flight_workflow_id'] = $workflowId;
 
-    $signal = WorkerCrashInjection::signalAndWait($worker, $scriptPath, $roundTag, 15);
+    $signal = WorkerCrashInjection::signalAndWait($worker, $scriptPath, $roundTag, 15, $roundId);
     $evidence['signal'] = $signal;
+    $evidence['pid_reuse_detected'] = (bool) ($signal['pid_reuse_detected'] ?? false);
     $evidence['process_exit_confirmed'] = (bool) ($signal['process_exit_confirmed'] ?? false);
     if (($signal['status'] ?? 'FAIL') !== 'PASS') {
         return $fail('SIGTERM / exit confirmation failed: ' . (string) ($signal['reason'] ?? 'unknown'));
@@ -220,12 +239,15 @@ $workerScript = is_string($workerScript) && $workerScript !== ''
     ? $workerScript
     : BASE_PATH . '/tests/concurrency/workflow-load-worker.php';
 $rounds = [];
+$roundIdentityMismatch = false;
 $workerIdentities = [];
 $workerCrashInjection = [
     'mode' => $crashMode,
     'worker_id' => null,
     'worker_pid' => null,
     'round_tag' => null,
+    'round_id' => null,
+    'pid_reuse_detected' => false,
     'crash_injection' => $crashRequired ? 'FAIL' : 'NOT_EXERCISED',
     'process_exit_confirmed' => false,
     'lease_recovered' => false,
@@ -237,6 +259,8 @@ $round = 1;
 
 while (time() < $deadline) {
     $roundTag = $tag . '-r' . $round;
+    // 每轮独立 UUID，round tag 仅作标签，绝不参与统计或身份判定。
+    $roundId = EvidenceReport::newRoundId();
     $roundStartedAt = time();
     $roundDeadline = min(time() + 300, $deadline);
     $stdout = $outDir . '/round-' . $round . '.stdout';
@@ -251,12 +275,15 @@ while (time() < $deadline) {
         $env['AI_WORKER_KEEP_ALIVE'] = '1';
         // 3 号 Worker 首个任务保持 800ms 在途，供取证脚本确认真实租约归属。
         $env['AI_WORKER_SLOW_FIRST_TASK'] = '1';
+        // 显式声明即将被真实终止的 Worker；编排器只豁免其退出码，不伪造崩溃证据。
+        $env['AI_WORKER_EXPECTED_CRASH_ID'] = '3';
+        $env['AI_WORKER_EXPECTED_CRASH_ROUND'] = $roundId;
     }
     $process = proc_open(
         [
             PHP_BINARY, BASE_PATH . '/tests/concurrency/workflow-load-matrix.php',
             '--tasks=' . $tasks, '--workers=' . $workers,
-            '--tag=' . $roundTag, '--deadline=' . $roundDeadline,
+            '--tag=' . $roundTag, '--round-id=' . $roundId, '--deadline=' . $roundDeadline,
         ],
         [1 => ['file', $stdout, 'w'], 2 => ['file', $stderr, 'w']],
         $pipes,
@@ -269,9 +296,9 @@ while (time() < $deadline) {
 
     $crashEvidence = null;
     if ($round === 2 && $crashRequired) {
-        $crashEvidence = runCrashInjection($roundTag, $workerScript, $dbName);
+        $crashEvidence = runCrashInjection($roundTag, $roundId, $workerScript, $dbName);
         foreach ([
-            'worker_id', 'worker_pid', 'round_tag', 'crash_injection',
+            'worker_id', 'worker_pid', 'round_tag', 'round_id', 'identity_verified', 'pid_reuse_detected', 'crash_injection',
             'process_exit_confirmed', 'lease_recovered', 'reclaimed_by_other_worker',
             'terminal_state_verified', 'reason',
         ] as $key) {
@@ -284,13 +311,22 @@ while (time() < $deadline) {
 
     $exitCode = proc_close($process);
     $finishedAtRound = time();
-    $report = loadRoundReport($roundTag);
+    $report = loadRoundReport($roundId);
+    if (is_array($report) && (string) ($report['round_id'] ?? '') !== $roundId) {
+        fwrite(STDERR, "第 {$round} 轮报告 round_id 不匹配，疑似跨轮次污染\n");
+        $roundIdentityMismatch = true;
+    }
+    if (is_array($report) && (string) ($report['status'] ?? '') !== 'PASS') {
+        fwrite(STDERR, "第 {$round} 轮报告状态非 PASS\n");
+        $roundIdentityMismatch = true;
+    }
     if ($workerIdentities === [] && is_array($report['worker_registry']['workers'] ?? null)) {
         $workerIdentities = $report['worker_registry']['workers'];
     }
     $rounds[] = [
         'round' => $round,
         'tag' => $roundTag,
+        'round_id' => $roundId,
         'started_at' => date(DATE_ATOM, $roundStartedAt),
         'finished_at' => date(DATE_ATOM, $finishedAtRound),
         'exit_code' => $exitCode,
@@ -393,14 +429,6 @@ $maxThroughput = $throughput === [] ? null : max($throughput);
 $metricsComputable = $maxP95 !== null && $maxP99 !== null
     && $minThroughput !== null && $maxThroughput !== null;
 
-$gitCommit = null;
-$gitOutput = [];
-$gitCode = 0;
-@exec('git -C ' . escapeshellarg(BASE_PATH) . ' rev-parse HEAD 2>/dev/null', $gitOutput, $gitCode);
-if ($gitCode === 0 && isset($gitOutput[0]) && preg_match('/^[0-9a-f]{40}$/', trim($gitOutput[0])) === 1) {
-    $gitCommit = trim($gitOutput[0]);
-}
-
 $leaseRecoveryPass = !$crashRequired
     || ((bool) ($workerCrashInjection['lease_recovered'] ?? false)
         && (bool) ($workerCrashInjection['reclaimed_by_other_worker'] ?? false)
@@ -422,26 +450,40 @@ if ($crashRequired) {
     $notExercised[] = 'Worker 崩溃注入与租约恢复验证（--crash-injection=off）';
 }
 
-$pass = $actualDuration >= $duration
-    && count($rounds) >= 2
-    && $fullRoundPresent
-    && $allReportsValid
-    && $allExitCodesZero
-    && $allTaskEventsPresent
-    && $allInvariantsOk
-    && $allStatsBalanced
-    && $allRegistriesComplete
-    && $metricsComputable
-    && $dbVersions !== []
-    && $leaseRecoveryPass
-    && $crashInjectionPass;
+$failureReasons = [];
+$require = static function (bool $ok, string $reason) use (&$failureReasons): void {
+    if (!$ok) {
+        $failureReasons[] = $reason;
+    }
+};
+$require($actualDuration >= $duration, '实际时长不足');
+$require(count($rounds) >= 2, '有效轮次少于 2');
+$require($fullRoundPresent, '缺少完整规模轮次');
+$require($allReportsValid, '轮次报告无效');
+$require(!$roundIdentityMismatch, '轮次 round_id 不一致或报告状态非 PASS');
+$require($allExitCodesZero, '存在非零退出码轮次');
+$require($allTaskEventsPresent, '任务事件统计缺失');
+$require($allInvariantsOk, '状态机不变量失败');
+$require($allStatsBalanced, '轮次统计不平衡');
+$require($allRegistriesComplete, 'Worker 注册表不完整');
+$require($metricsComputable, '性能指标不可计算');
+$require($dbVersions !== [], '缺少数据库版本信息');
+$require($gitCommit !== '' && $branch !== '', 'Git 身份不可确认');
+$require($leaseRecoveryPass, '租约恢复证据不足');
+$require($crashInjectionPass, 'Worker 崩溃注入未通过');
+$require(!(bool) ($workerCrashInjection['pid_reuse_detected'] ?? false), '检测到 PID 复用');
+$pass = $failureReasons === [];
 
 $summary = [
     'tool' => 'tests/concurrency/workflow-long-running.php',
+    'version' => APP_VERSION,
     'target_version' => APP_VERSION,
     'git_commit' => $gitCommit,
-    'v216' => true,
-    'v217' => true,
+    'branch' => $branch,
+    'run_id' => $runId,
+    'test_duration' => $actualDuration,
+    'failure_reasons' => $failureReasons,
+    'v218' => true,
     'database' => $dbName,
     'db_versions' => array_keys($dbVersions),
     'php_version' => PHP_VERSION,
@@ -470,7 +512,11 @@ $summary = [
     'status' => $pass ? 'PASS' : 'FAIL',
 ];
 $path = $outDir . '/long-running-report.json';
-file_put_contents($path, (string) json_encode($summary, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+try {
+    EvidenceReport::write($path, $summary, false);
+} catch (Throwable $e) {
+    fwrite(STDERR, '长时间容量报告写入/身份校验失败：' . $e->getMessage() . "\n");
+    exit(1);
+}
 fwrite(STDOUT, $summary['status'] . ' 长时间容量报告：' . $path . "\n");
-Db::value('SELECT 1');
 exit($summary['status'] === 'PASS' ? 0 : 1);

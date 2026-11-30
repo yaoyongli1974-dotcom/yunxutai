@@ -12,6 +12,7 @@ define('BASE_PATH', dirname(__DIR__));
 require BASE_PATH . '/app/bootstrap.php';
 
 use App\Core\Db;
+use App\Release\EvidenceReport;
 
 if (PHP_SAPI !== 'cli') {
     fwrite(STDERR, "仅限命令行运行\n");
@@ -23,7 +24,7 @@ $options = getopt('', [
     'run-id::', 'attempt::', 'sha::', 'ref::',
     'repository:', 'workflow:', 'job-id:',
     'doctor-exit:', 'migration-exit:', 'skipped:',
-    'evidence-name:', 'schema-version:',
+    'evidence-name:', 'schema-version:', 'self-test:',
 ]);
 
 /** @return string */
@@ -74,30 +75,50 @@ $databaseImage = (string) ($options['database'] ?? '');
 $out = (string) ($options['out'] ?? '');
 $testLog = (string) ($options['test-log'] ?? 'storage/logs/test-output.log');
 
-// 身份字段来自本次 runner 环境；--sha 仅为兼容旧调用保留，不作为权威值。
-$repository = (string) ($options['repository'] ?? envValue('GITHUB_REPOSITORY'));
-$workflow = (string) ($options['workflow'] ?? envValue('GITHUB_WORKFLOW'));
-$jobId = (string) ($options['job-id'] ?? envValue('GITHUB_JOB'));
-$runId = (string) ($options['run-id'] ?? envValue('GITHUB_RUN_ID'));
-$attempt = (string) ($options['attempt'] ?? envValue('GITHUB_RUN_ATTEMPT'));
+$scriptStartedAt = microtime(true);
+// v2.1.8：真实证据只能来自 GitHub Actions Runner；命令行身份参数仅在 --self-test 下生效。
+$selfTest = (string) ($options['self-test'] ?? '') === '1';
+$inGitHubActions = envValue('GITHUB_ACTIONS') === 'true';
+if (!$selfTest && !$inGitHubActions) {
+    fwrite(STDERR, "拒绝在非 GitHub Actions Runner 生成发布证据（禁止本地夹具/历史报告冒充云端证据）\n");
+    exit(1);
+}
+$pick = static function (string $envName, string $optionName) use ($options, $selfTest): string {
+    return $selfTest ? (string) ($options[$optionName] ?? '') : envValue($envName);
+};
+$repository = $pick('GITHUB_REPOSITORY', 'repository');
+$workflow = $pick('GITHUB_WORKFLOW', 'workflow');
+$jobId = $pick('GITHUB_JOB', 'job-id');
+$runId = $pick('GITHUB_RUN_ID', 'run-id');
+$attempt = $pick('GITHUB_RUN_ATTEMPT', 'attempt');
 $envSha = envValue('GITHUB_SHA');
-$sha = $envSha;
-$ref = (string) ($options['ref'] ?? envValue('GITHUB_REF'));
+$sha = $selfTest ? (string) ($options['sha'] ?? '') : $envSha;
+$ref = $pick('GITHUB_REF', 'ref');
+$branch = preg_replace('#^refs/heads/#', '', $ref) ?? $ref;
 
 $doctorExit = parseNonNegativeInt($options['doctor-exit'] ?? null);
 $migrationExit = parseNonNegativeInt($options['migration-exit'] ?? null);
 $evidenceName = (string) ($options['evidence-name'] ?? '');
 $schemaVersion = parseNonNegativeInt($options['schema-version'] ?? null) ?? 1;
+$allowedEvidenceNames = ['php84-mysql84', 'php85-mysql84', 'php84-mariadb11', 'php85-mariadb11'];
 
 if ($out === '') {
     fwrite(STDERR, "必须提供 --out\n");
     exit(1);
 }
 
-// git_commit 必须来自真实仓库 HEAD；只有 git 失败时才退回 runner 提供的 GITHUB_SHA。
+// git_commit 必须来自真实仓库 HEAD；CI 中必须与 GITHUB_SHA 完全一致。
 [$gitCommit, $gitCommitSource] = detectGitCommit(BASE_PATH);
-if ($gitCommit === '') {
-    $gitCommit = $envSha;
+if (!$selfTest && $gitCommit === '') {
+    fwrite(STDERR, "无法读取真实 checkout HEAD SHA\n");
+    exit(1);
+}
+if (!$selfTest && strtolower($gitCommit) !== strtolower($envSha)) {
+    fwrite(STDERR, "checkout HEAD 与 GITHUB_SHA 不一致：{$gitCommit} / {$envSha}\n");
+    exit(1);
+}
+if ($gitCommit === '' && $envSha !== '') {
+    $gitCommit = strtolower($envSha);
     $gitCommitSource = 'env';
 }
 
@@ -131,7 +152,7 @@ if ($skipped === null) {
 }
 
 // 必须出现的测试日志章节标记；缺失不视为通过。
-$requiredMarkers = ['云叙台 · 集成测试', '[v2.1.6 专项测试]', '通过：'];
+$requiredMarkers = ['云叙台 · 集成测试', '[v2.1.6 专项测试]', '[v2.1.7 专项测试]', '[v2.1.8 专项测试]', '通过：'];
 $requiredMarkersPresent = [];
 foreach ($requiredMarkers as $marker) {
     if (str_contains($logContent, $marker)) {
@@ -170,6 +191,12 @@ $failReasons = [];
 if ($missingIdentity !== []) {
     $failReasons[] = '身份字段为空：' . implode(', ', $missingIdentity);
 }
+if (!in_array($evidenceName, $allowedEvidenceNames, true)) {
+    $failReasons[] = 'evidence_name 非法或缺失：' . $evidenceName;
+}
+if ($phpArg === '' || $databaseImage === '') {
+    $failReasons[] = '缺少矩阵 PHP 版本或数据库镜像';
+}
 if ($passed === null || $passed <= 0) {
     $failReasons[] = '集成测试通过数为 0 或未解析到结果行';
 }
@@ -195,7 +222,13 @@ $status = $failReasons === [] ? 'PASS' : 'FAIL';
 $evidence = [
     'tool' => 'bin/ci-evidence.php',
     'schema_version' => $schemaVersion,
+    'version' => APP_VERSION,
     'target_version' => APP_VERSION,
+    'branch' => $branch,
+    'run_id' => $runId,
+    'test_duration' => round(microtime(true) - $scriptStartedAt, 3),
+    'failure_reasons' => $failReasons,
+    'self_test' => $selfTest,
     'generated_at' => date(DATE_ATOM),
     'git_commit' => $gitCommit,
     'git_commit_source' => $gitCommitSource,
@@ -259,13 +292,10 @@ $evidence = [
     ],
 ];
 
-$dir = dirname($out);
-if (!is_dir($dir) && !mkdir($dir, 0775, true) && !is_dir($dir)) {
-    fwrite(STDERR, "无法创建证据目录：{$dir}\n");
-    exit(1);
-}
-if (file_put_contents($out, (string) json_encode($evidence, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT)) === false) {
-    fwrite(STDERR, "写入证据失败\n");
+try {
+    EvidenceReport::write($out, $evidence, false);
+} catch (Throwable $e) {
+    fwrite(STDERR, '证据写入/身份校验失败：' . $e->getMessage() . "\n");
     exit(1);
 }
 printf(
