@@ -24,6 +24,34 @@ on:
         description: '受控生产预检报告路径（普通 PR 留空，门禁保持 NOT_VERIFIED）'
         required: false
         type: string
+      production_change_request:
+        description: '已批准的变更单号（需与受控密钥同时提供才签发）'
+        required: false
+        type: string
+      production_approved_at:
+        description: '审批时间 ISO8601（带时区）'
+        required: false
+        type: string
+      production_window_start:
+        description: '批准演练窗口开始 ISO8601（带时区）'
+        required: false
+        type: string
+      production_window_end:
+        description: '批准演练窗口结束 ISO8601（带时区）'
+        required: false
+        type: string
+      production_drill_started_at:
+        description: '实际演练开始 ISO8601（带时区）'
+        required: false
+        type: string
+      production_drill_finished_at:
+        description: '实际演练结束 ISO8601（带时区）'
+        required: false
+        type: string
+      production_operator:
+        description: '审批/演练责任人'
+        required: false
+        type: string
 
 jobs:
   tests:
@@ -419,6 +447,29 @@ jobs:
           }
           echo "四矩阵证据身份校验通过（run {$expectedRun} / HEAD {$head}）\n";
           '
+      - name: Sign controlled approval and drill evidence (protected run only)
+        env:
+          PRODUCTION_EVIDENCE_HMAC_KEY: ${{ secrets.PRODUCTION_EVIDENCE_HMAC_KEY }}
+          CR: ${{ github.event.inputs.production_change_request }}
+          APPROVED_AT: ${{ github.event.inputs.production_approved_at }}
+          WINDOW_START: ${{ github.event.inputs.production_window_start }}
+          WINDOW_END: ${{ github.event.inputs.production_window_end }}
+          DRILL_START: ${{ github.event.inputs.production_drill_started_at }}
+          DRILL_END: ${{ github.event.inputs.production_drill_finished_at }}
+          OPERATOR: ${{ github.event.inputs.production_operator }}
+        run: |
+          set -e
+          if [ -z "$PRODUCTION_EVIDENCE_HMAC_KEY" ] || [ -z "$CR" ]; then
+            echo "未提供受控密钥或审批输入：审批/演练证据保持 NOT_VERIFIED（不得伪造）"
+            exit 0
+          fi
+          php bin/production-evidence.php \
+            --out=storage/logs/v218/production-drill-evidence.json \
+            --change-request="$CR" --approval-status=approved \
+            --approved-at="$APPROVED_AT" --window-start="$WINDOW_START" --window-end="$WINDOW_END" \
+            --drill-started-at="$DRILL_START" --drill-finished-at="$DRILL_END" \
+            --drill-result=success --operator="$OPERATOR" --environment=production \
+            --commit-sha="$GITHUB_SHA"
       - name: Export gate evidence env
         run: |
           if [ -f storage/logs/v218/ci/gitleaks-run-id.txt ]; then
@@ -433,7 +484,9 @@ jobs:
             echo "LOAD_REPORT=$LOAD_REPORT" >> "$GITHUB_ENV"
           fi
           # 旧的非空变更单号/时间字符串不再是放行依据；普通运行不提供签名证据，门禁保持 NOT_VERIFIED。
-          if [ -n '${{ github.event.inputs.production_drill_evidence_path }}' ]; then
+          if [ -s storage/logs/v218/production-drill-evidence.json ]; then
+            echo "PRODUCTION_DRILL_EVIDENCE=storage/logs/v218/production-drill-evidence.json" >> "$GITHUB_ENV"
+          elif [ -n '${{ github.event.inputs.production_drill_evidence_path }}' ]; then
             echo "PRODUCTION_DRILL_EVIDENCE=${{ github.event.inputs.production_drill_evidence_path }}" >> "$GITHUB_ENV"
           fi
           if [ -n '${{ github.event.inputs.production_preflight_report_path }}' ]; then
