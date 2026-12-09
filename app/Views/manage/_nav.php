@@ -15,6 +15,8 @@ if ($navCanEdit) {
 }
 if ($navCanModerate) {
     $navItems[] = ['key' => 'moderation', 'label' => '内容审核', 'href' => $navBase . '/moderation'];
+    $navItems[] = ['key' => 'submissions', 'label' => '记忆征集', 'href' => $navBase . '/submissions'];
+    $navItems[] = ['key' => 'gatherings', 'label' => '线上追思会', 'href' => $navBase . '/gatherings'];
 }
 if ($navCanManage) {
     $navItems[] = ['key' => 'ai', 'label' => 'AI 工作室', 'href' => $navBase . '/ai'];

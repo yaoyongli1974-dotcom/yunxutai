@@ -17,6 +17,7 @@ use App\Core\Validator;
 use App\Core\View;
 use App\Models\DataRequest;
 use App\Models\User;
+use App\Services\EmailVerificationService;
 
 final class AccountController
 {
@@ -32,6 +33,7 @@ final class AccountController
             'title' => '账号设置',
             'user' => $user,
             'requests' => DataRequest::forUser((int) $user['id']),
+            'wxIdentities' => $this->wxIdentities((int) $user['id']),
             'errors' => [],
             'tab' => $tab,
         ];
@@ -104,6 +106,7 @@ final class AccountController
                 'title' => '账号设置',
                 'user' => $user,
                 'requests' => DataRequest::forUser((int) $user['id']),
+                'wxIdentities' => $this->wxIdentities((int) $user['id']),
                 'errors' => $errors,
                 'tab' => 'security',
             ], 'layout', 422);
@@ -231,6 +234,66 @@ final class AccountController
         Audit::log('data_request.create', 'data_request', $id, ['type' => $type, 'memorial_id' => $memorialId]);
         Flash::success('申请已记录。平台会在核验身份后处理，并通过你留下的联系方式回复。');
         return Response::redirect('/account?tab=privacy');
+    }
+
+    /** 重发邮箱验证链接（每小时每账号最多 3 次）。 */
+    public function resendVerification(Request $request): Response
+    {
+        Csrf::verify($request);
+        $user = Auth::user();
+        if (!empty($user['email_verified_at'])) {
+            Flash::info('你的邮箱已完成验证，无需重复发送。');
+            return Response::redirect('/account?tab=security');
+        }
+        if (str_ends_with((string) ($user['email'] ?? ''), '@wx.local')) {
+            Flash::error('当前为微信小程序临时占位邮箱，暂不支持发送邮箱验证邮件。');
+            return Response::redirect('/account?tab=security');
+        }
+        if (!RateLimiter::hit(\App\Core\RateLimitKeys::make('email_verify', (string) $user['id']), 3, 3600)) {
+            Flash::error('发送验证邮件过于频繁，请 1 小时后再试。');
+            return Response::redirect('/account?tab=security');
+        }
+        $issued = EmailVerificationService::issue($user);
+        if ($issued['sent']) {
+            Flash::success('验证邮件已发送到 ' . (string) $user['email'] . '，请在 24 小时内点击验证。');
+        } else {
+            Flash::info('验证令牌已生成（当前环境未配置 SMTP 邮件通道，请联系管理员或配置邮件服务后重试）。');
+        }
+        return Response::redirect('/account?tab=security');
+    }
+
+    /** 解除微信账号绑定（前提：账号具备独立可用邮箱与密码，防止解除后无法登录）。 */
+    public function unbindWechat(Request $request): Response
+    {
+        Csrf::verify($request);
+        $user = Auth::user();
+        $userId = (int) $user['id'];
+        $email = (string) ($user['email'] ?? '');
+        $passwordHash = (string) ($user['password_hash'] ?? '');
+
+        if ($email === '' || str_ends_with($email, '@wx.local') || $passwordHash === '') {
+            Flash::error('当前账号未设置独立邮箱和密码，为防止账号失联，请先完善邮箱密码后再解绑微信。');
+            return Response::redirect('/account?tab=security');
+        }
+
+        $deleted = Db::query('DELETE FROM wx_identities WHERE user_id = ?', [$userId])->rowCount();
+        if ($deleted > 0) {
+            ApiAuth::revokeAllFor($userId);
+            Audit::log('account.wechat.unbind', 'user', $userId, ['removed' => $deleted], $userId);
+            Flash::success('已解除微信绑定，相关小程序会话已同步失效。');
+        } else {
+            Flash::info('当前账号未绑定微信身份。');
+        }
+        return Response::redirect('/account?tab=security');
+    }
+
+    /** @return list<array<string,mixed>> */
+    private function wxIdentities(int $userId): array
+    {
+        return Db::fetchAll(
+            'SELECT id, openid, provider, last_login_at, created_at FROM wx_identities WHERE user_id = ? ORDER BY id DESC',
+            [$userId]
+        );
     }
 
     private function twofactorViewData(array $user): array

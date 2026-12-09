@@ -10,6 +10,7 @@ use App\Core\Flash;
 use App\Core\HttpException;
 use App\Core\Paginator;
 use App\Core\Policy;
+use App\Core\QrCode;
 use App\Core\RateLimiter;
 use App\Core\Request;
 use App\Core\Response;
@@ -92,6 +93,52 @@ final class MemorialController
         ]);
     }
 
+    public function poster(Request $request, string $slug): Response
+    {
+        [$memorial] = $this->loadViewable($slug);
+        $shareUrl = $this->baseUrl() . '/m/' . $memorial['slug'];
+        return View::render('memorial/poster', [
+            'title' => '纪念码海报 · ' . $memorial['title'],
+            'memorial' => $memorial,
+            'shareUrl' => $shareUrl,
+            'qrSvg' => QrCode::svg($shareUrl),
+            'noindex' => true,
+        ]);
+    }
+
+    public function qrSvg(Request $request, string $slug): Response
+    {
+        [$memorial] = $this->loadViewable($slug);
+        $shareUrl = $this->baseUrl() . '/m/' . $memorial['slug'];
+        $svg = QrCode::svg($shareUrl);
+        $filename = 'yunxutai-' . preg_replace('/[^a-zA-Z0-9_-]/', '', (string) $memorial['slug']) . '-qr.svg';
+        return (new Response($svg, 200, [
+            'Content-Type' => 'image/svg+xml; charset=UTF-8',
+            'Content-Disposition' => 'attachment; filename="' . $filename . '"',
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control' => 'private, no-store',
+        ]));
+    }
+
+    public function printBook(Request $request, string $slug): Response
+    {
+        [$memorial, $user] = $this->loadViewable($slug);
+        $isMember = Policy::role($memorial, $user) !== null;
+        $memorialId = (int) $memorial['id'];
+        $shareUrl = $this->baseUrl() . '/m/' . $memorial['slug'];
+
+        return View::render('memorial/print', [
+            'title' => '纪念册 · ' . $memorial['title'],
+            'memorial' => $memorial,
+            'lifeEvents' => LifeEvent::forMemorial($memorialId),
+            'photos' => Media::photos($memorialId, 24, $isMember),
+            'articles' => Article::publishedFor($memorialId),
+            'messages' => Message::recentVisible($memorialId, 50),
+            'qrSvg' => QrCode::svg($shareUrl),
+            'noindex' => true,
+        ]);
+    }
+
     public function life(Request $request, string $slug): Response
     {
         [$memorial, $user] = $this->loadViewable($slug);
@@ -161,10 +208,15 @@ final class MemorialController
         [$memorial, $user] = $this->loadViewable($slug);
         $paginator = Paginator::fromRequest($request, Message::visibleCount((int) $memorial['id']), 15);
 
+        $privateMessages = $user !== null
+            ? Message::privateForViewer((int) $memorial['id'], (int) $user['id'], Policy::canManage($memorial, $user))
+            : [];
+
         return View::render('memorial/messages', [
             'title' => '留言 · ' . $memorial['title'],
             'memorial' => $memorial,
             'messages' => Message::visiblePaginate((int) $memorial['id'], $paginator->perPage, $paginator->offset),
+            'privateMessages' => $privateMessages,
             'paginator' => $paginator,
             'canPost' => Policy::canPost($memorial, $user) && (int) $memorial['allow_guestbook'] === 1,
             'isMember' => Policy::role($memorial, $user) !== null,

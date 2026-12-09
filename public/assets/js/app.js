@@ -75,5 +75,12 @@
                 }
             });
         });
+
+        // 打印海报与纪念册（遵守 CSP script-src 'self'，不使用内联 onclick）
+        document.querySelectorAll('[data-print-trigger]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                window.print();
+            });
+        });
     });
 })();

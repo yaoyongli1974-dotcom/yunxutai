@@ -4300,6 +4300,12 @@ require __DIR__ . '/integration/v218-production-gate.php';
 echo "\n[Web 2.0 入口与找回密码回归测试]\n";
 require __DIR__ . '/integration/web-v2-entry-and-password-reset.php';
 
+echo "\n[四项核心增强功能集成测试]\n";
+require __DIR__ . '/integration/four-feature-enhancements.php';
+
+echo "\n[其余九项完整功能（模块 A–G）集成测试]\n";
+require __DIR__ . '/integration/remaining-features-e2e.php';
+
 echo "\n========== 结果 ==========\n";
 echo "通过：{$passed}，失败：{$failed}\n";
 if ($failed > 0) {

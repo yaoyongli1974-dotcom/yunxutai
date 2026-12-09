@@ -41,15 +41,37 @@ $base = '/manage/memorials/' . (int) $memorial['id'];
                         <?php if (!empty($errors['gender'])): ?><small class="field__error"><?= e($errors['gender']) ?></small><?php endif; ?>
                     </label>
                     <label class="field">
-                        <span>出生日期</span>
+                        <span>出生日期（公历）</span>
                         <input type="date" name="birth_date" value="<?= e($value('birth_date')) ?>">
+                        <?php if (($blHint = App\Core\LunarCalendar::formatSolarAsLunar($value('birth_date'))) !== null): ?>
+                            <small class="field__hint">对应<?= e($blHint) ?></small>
+                        <?php endif; ?>
                         <?php if (!empty($errors['birth_date'])): ?><small class="field__error"><?= e($errors['birth_date']) ?></small><?php endif; ?>
                     </label>
                     <label class="field">
-                        <span>逝世日期</span>
+                        <span>逝世日期（公历）</span>
                         <input type="date" name="death_date" value="<?= e($value('death_date')) ?>">
+                        <?php if (($dlHint = App\Core\LunarCalendar::formatSolarAsLunar($value('death_date'))) !== null): ?>
+                            <small class="field__hint">对应<?= e($dlHint) ?></small>
+                        <?php endif; ?>
                         <?php if (!empty($errors['death_date'])): ?><small class="field__error"><?= e($errors['death_date']) ?></small><?php endif; ?>
                     </label>
+                    <div class="field">
+                        <span>农历诞辰（选填，用于农历提醒）</span>
+                        <div style="display:flex;gap:0.4rem;align-items:center;flex-wrap:wrap;">
+                            <input type="number" name="birth_lunar_month" min="1" max="12" placeholder="月(1-12)" value="<?= e($value('birth_lunar_month')) ?>" style="width:6.5rem;">
+                            <input type="number" name="birth_lunar_day" min="1" max="30" placeholder="日(1-30)" value="<?= e($value('birth_lunar_day')) ?>" style="width:6.5rem;">
+                            <label class="checkbox" style="margin:0;"><input type="checkbox" name="birth_lunar_leap" value="1"<?= !empty($old['birth_lunar_leap']) ? ' checked' : '' ?>><span>闰月</span></label>
+                        </div>
+                    </div>
+                    <div class="field">
+                        <span>农历忌日（选填，用于农历提醒）</span>
+                        <div style="display:flex;gap:0.4rem;align-items:center;flex-wrap:wrap;">
+                            <input type="number" name="death_lunar_month" min="1" max="12" placeholder="月(1-12)" value="<?= e($value('death_lunar_month')) ?>" style="width:6.5rem;">
+                            <input type="number" name="death_lunar_day" min="1" max="30" placeholder="日(1-30)" value="<?= e($value('death_lunar_day')) ?>" style="width:6.5rem;">
+                            <label class="checkbox" style="margin:0;"><input type="checkbox" name="death_lunar_leap" value="1"<?= !empty($old['death_lunar_leap']) ? ' checked' : '' ?>><span>闰月</span></label>
+                        </div>
+                    </div>
                     <label class="field">
                         <span>出生地</span>
                         <input type="text" name="birth_place" value="<?= e($value('birth_place')) ?>" maxlength="190">

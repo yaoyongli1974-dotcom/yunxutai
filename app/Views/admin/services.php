@@ -89,17 +89,37 @@ $oldId = (int) ($old['id'] ?? 0);
                                 <?php endif; ?>
                             </td>
                             <td>
-                                <form class="admin-inline-form" method="post" action="<?= e(url('/admin/services/' . (int) $service['id'])) ?>">
+                                <form class="admin-inline-form" method="post" action="<?= e(url('/admin/services/' . (int) $service['id'])) ?>" style="display:grid;gap:0.4rem;">
                                     <?= csrf_field() ?>
                                     <label class="field">
-                                        <span>状态</span>
+                                        <span>联系状态</span>
                                         <select name="status" required>
                                             <?php foreach (['new' => '新申请', 'contacted' => '已联系', 'closed' => '已关闭'] as $value => $label): ?>
                                                 <option value="<?= e($value) ?>"<?= ($oldId === (int) $service['id'] ? ($old['status'] ?? $service['status']) : $service['status']) === $value ? ' selected' : '' ?>><?= e($label) ?></option>
                                             <?php endforeach; ?>
                                         </select>
                                     </label>
-                                    <button class="button button--small" type="submit">更新状态</button>
+                                    <label class="field">
+                                        <span>交付阶段</span>
+                                        <select name="delivery_stage">
+                                            <?php foreach (\App\Models\ServiceRequest::DELIVERY_STAGES as $stKey => $stLabel): ?>
+                                                <option value="<?= e($stKey) ?>"<?= ((string) ($service['delivery_stage'] ?? 'submitted')) === $stKey ? ' selected' : '' ?>><?= e($stLabel) ?></option>
+                                            <?php endforeach; ?>
+                                        </select>
+                                    </label>
+                                    <label class="field">
+                                        <span>书面报价（元，选填）</span>
+                                        <input type="number" step="0.01" min="0" name="quoted_price_yuan" value="<?= isset($service['quoted_price_cents']) && $service['quoted_price_cents'] !== null ? e(number_format(((int) $service['quoted_price_cents']) / 100, 2, '.', '')) : '' ?>" placeholder="如 180.00">
+                                    </label>
+                                    <label class="field">
+                                        <span>报价说明</span>
+                                        <input type="text" name="quote_note" maxlength="500" value="<?= e((string) ($service['quote_note'] ?? '')) ?>" placeholder="交付物、周期与修改次数">
+                                    </label>
+                                    <label class="field">
+                                        <span>样稿进度说明</span>
+                                        <input type="text" name="sample_note" maxlength="500" value="<?= e((string) ($service['sample_note'] ?? '')) ?>" placeholder="样稿已发邮箱/待验收">
+                                    </label>
+                                    <button class="button button--small" type="submit">保存进度</button>
                                 </form>
                             </td>
                         </tr>

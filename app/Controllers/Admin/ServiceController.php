@@ -48,13 +48,35 @@ final class ServiceController
             ], ['id' => (int) $serviceRequest['id'], 'status' => $status], 422);
         }
 
-        ServiceRequest::setStatus((int) $serviceRequest['id'], $status, (int) $admin['id']);
+        $deliveryStage = (string) $request->input('delivery_stage', (string) ($serviceRequest['delivery_stage'] ?? 'submitted'));
+        if (!isset(ServiceRequest::DELIVERY_STAGES[$deliveryStage])) {
+            $deliveryStage = 'submitted';
+        }
+        $rawYuan = trim((string) $request->input('quoted_price_yuan', ''));
+        $quotedCents = null;
+        if ($rawYuan !== '' && is_numeric($rawYuan) && (float) $rawYuan >= 0) {
+            $quotedCents = (int) round((float) $rawYuan * 100);
+        }
+        $quoteNote = (string) $request->input('quote_note', '');
+        $sampleNote = (string) $request->input('sample_note', '');
+
+        ServiceRequest::updateProgress(
+            (int) $serviceRequest['id'],
+            $status,
+            $deliveryStage,
+            $quotedCents,
+            $quoteNote,
+            $sampleNote,
+            (int) $admin['id']
+        );
         Audit::log('admin.service_request.update', 'service_request', (int) $serviceRequest['id'], [
             'status' => $status,
+            'delivery_stage' => $deliveryStage,
+            'quoted_price_cents' => $quotedCents,
             'service_type' => (string) $serviceRequest['service_type'],
         ]);
 
-        Flash::success('服务申请状态已更新。');
+        Flash::success('服务申请状态与透明报价/样稿进度已更新。');
         return Response::redirect('/admin/services');
     }
 

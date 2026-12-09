@@ -12,6 +12,8 @@ use App\Controllers\Admin\DataRequestController as AdminDataRequestController;
 use App\Controllers\Admin\AiJobController as AdminAiJobController;
 use App\Controllers\Admin\AiOrderController as AdminAiOrderController;
 use App\Controllers\Admin\AiServiceController as AdminAiServiceController;
+use App\Controllers\Admin\GovernanceController as AdminGovernanceController;
+use App\Controllers\Admin\InstitutionController as AdminInstitutionController;
 use App\Controllers\Admin\LogController as AdminLogController;
 use App\Controllers\Admin\MemorialController as AdminMemorialController;
 use App\Controllers\Admin\ModerationController as AdminModerationController;
@@ -20,10 +22,12 @@ use App\Controllers\Admin\ServiceController as AdminServiceController;
 use App\Controllers\Admin\UserController as AdminUserController;
 use App\Controllers\Admin\VerificationController as AdminVerificationController;
 use App\Controllers\AuthController;
+use App\Controllers\CollectController;
 use App\Controllers\DashboardController;
 use App\Controllers\ArchiveController;
 use App\Controllers\FamilyController;
 use App\Controllers\FamilyPersonController;
+use App\Controllers\GatheringController;
 use App\Controllers\GenealogyController;
 use App\Controllers\HomeController;
 use App\Controllers\InvitationController;
@@ -32,6 +36,8 @@ use App\Controllers\Manage\ContentController;
 use App\Controllers\Manage\MemberController;
 use App\Controllers\Manage\MemorialController as ManageMemorialController;
 use App\Controllers\Manage\ModerationController as ManageModerationController;
+use App\Controllers\Manage\StewardshipController as ManageStewardshipController;
+use App\Controllers\Manage\SubmissionController as ManageSubmissionController;
 use App\Controllers\Manage\VerificationController as ManageVerificationController;
 use App\Controllers\MediaController;
 use App\Controllers\MemorialController;
@@ -54,6 +60,15 @@ $router->get('/m/{slug}/articles', [MemorialController::class, 'articles']);
 $router->get('/m/{slug}/articles/{id}', [MemorialController::class, 'article']);
 $router->get('/m/{slug}/tributes', [MemorialController::class, 'tributes']);
 $router->get('/m/{slug}/messages', [MemorialController::class, 'messages']);
+$router->get('/m/{slug}/poster', [MemorialController::class, 'poster']);
+$router->get('/m/{slug}/qr.svg', [MemorialController::class, 'qrSvg']);
+$router->get('/m/{slug}/print', [MemorialController::class, 'printBook']);
+$router->get('/collect/done', [CollectController::class, 'done']);
+$router->get('/collect/{token}', [CollectController::class, 'show']);
+$router->post('/collect/{token}', [CollectController::class, 'store']);
+$router->get('/gathering/{token}', [GatheringController::class, 'show']);
+$router->post('/gathering/{token}', [GatheringController::class, 'signIn']);
+$router->get('/verify-email/{token}', [AuthController::class, 'verifyEmail']);
 $router->get('/media/{id}', [MediaController::class, 'show']);
 $router->get('/sitemap.xml', [HomeController::class, 'sitemap']);
 $router->get('/robots.txt', [HomeController::class, 'robots']);
@@ -63,6 +78,7 @@ $router->get('/privacy', [PageController::class, 'privacy']);
 $router->get('/terms', [PageController::class, 'terms']);
 $router->get('/services', [PageController::class, 'services']);
 $router->post('/services', [PageController::class, 'submitService']);
+$router->post('/services/requests/{id}/confirm', [PageController::class, 'confirmServiceRequest'], ['auth']);
 
 // 举报
 $router->get('/report', [ReportController::class, 'create']);
@@ -90,6 +106,8 @@ $router->post('/account/password', [AccountController::class, 'updatePassword'],
 $router->post('/account/totp/activate', [AccountController::class, 'activateTotp'], ['auth']);
 $router->post('/account/totp/disable', [AccountController::class, 'disableTotp'], ['auth']);
 $router->post('/account/data-request', [AccountController::class, 'requestData'], ['auth']);
+$router->post('/account/verify-email/resend', [AccountController::class, 'resendVerification'], ['auth']);
+$router->post('/account/wechat/unbind', [AccountController::class, 'unbindWechat'], ['auth']);
 
 // 祭奠与留言
 $router->post('/m/{slug}/tributes', [TributeController::class, 'store'], ['auth']);
@@ -97,9 +115,11 @@ $router->post('/m/{slug}/messages', [TributeController::class, 'message'], ['aut
 $router->get('/m/{slug}/claim', [MemorialController::class, 'claimForm'], ['auth']);
 $router->post('/m/{slug}/claim', [MemorialController::class, 'claimStore'], ['auth']);
 
-// 邀请
+// 邀请与馆主移交确认
 $router->get('/invitations/{token}', [InvitationController::class, 'show'], ['auth']);
 $router->post('/invitations/{token}', [InvitationController::class, 'accept'], ['auth']);
+$router->get('/stewardship/transfer/{token}', [ManageStewardshipController::class, 'showTransfer'], ['auth']);
+$router->post('/stewardship/transfer/{token}', [ManageStewardshipController::class, 'acceptTransfer'], ['auth']);
 
 // 云叙台 2.0：家族空间、人物与谱系（阶段 C）
 $router->get('/families', [FamilyController::class, 'index'], ['auth']);
@@ -114,6 +134,9 @@ $router->post('/families/{id}/members/{userId}/role', [FamilyController::class, 
 $router->post('/families/{id}/members/{userId}/remove', [FamilyController::class, 'removeMember'], ['auth']);
 $router->post('/families/{id}/invitations/{invitationId}/revoke', [FamilyController::class, 'revokeInvitation'], ['auth']);
 $router->post('/families/{id}/leave', [FamilyController::class, 'leave'], ['auth']);
+$router->post('/families/{id}/export-zip', [ManageStewardshipController::class, 'exportFamily'], ['auth']);
+$router->get('/families/{id}/chronicle', [FamilyController::class, 'chronicle'], ['auth']);
+$router->post('/families/{id}/chronicle/archive', [FamilyController::class, 'archiveChronicle'], ['auth']);
 
 $router->get('/families/{id}/persons', [FamilyPersonController::class, 'index'], ['auth']);
 $router->get('/families/{id}/persons/new', [FamilyPersonController::class, 'create'], ['auth']);
@@ -127,6 +150,7 @@ $router->post('/families/{id}/persons/{personId}/memorial', [FamilyPersonControl
 $router->post('/families/{id}/persons/{personId}/branch', [GenealogyController::class, 'assignBranch'], ['auth']);
 
 $router->get('/families/{id}/genealogy', [GenealogyController::class, 'index'], ['auth']);
+$router->get('/families/{id}/genealogy/graph', [GenealogyController::class, 'graph'], ['auth']);
 $router->post('/families/{id}/genealogy/relationships', [GenealogyController::class, 'submit'], ['auth']);
 $router->post('/families/{id}/genealogy/relationships/{relationId}/review', [GenealogyController::class, 'review'], ['auth']);
 $router->post('/families/{id}/genealogy/relationships/{relationId}/revoke', [GenealogyController::class, 'revoke'], ['auth']);
@@ -180,14 +204,29 @@ $router->get('/manage/memorials/{id}/moderation', [ManageModerationController::c
 $router->post('/manage/memorials/{id}/moderation/messages/{messageId}', [ManageModerationController::class, 'messageStatus'], ['auth']);
 $router->post('/manage/memorials/{id}/moderation/tributes/{tributeId}', [ManageModerationController::class, 'tributeStatus'], ['auth']);
 
+// 记忆征集、长期托付与全量离线导出
+$router->get('/manage/memorials/{id}/submissions', [ManageSubmissionController::class, 'index'], ['auth']);
+$router->post('/manage/memorials/{id}/submissions/links', [ManageSubmissionController::class, 'createLink'], ['auth']);
+$router->post('/manage/memorials/{id}/submissions/links/{linkId}/revoke', [ManageSubmissionController::class, 'revokeLink'], ['auth']);
+$router->post('/manage/memorials/{id}/submissions/{submissionId}/review', [ManageSubmissionController::class, 'review'], ['auth']);
+$router->post('/manage/memorials/{id}/steward', [ManageStewardshipController::class, 'saveSteward'], ['auth']);
+$router->post('/manage/memorials/{id}/transfer', [ManageStewardshipController::class, 'initiateTransfer'], ['auth']);
+$router->post('/manage/memorials/{id}/transfer/{transferId}/cancel', [ManageStewardshipController::class, 'cancelTransfer'], ['auth']);
+$router->post('/manage/memorials/{id}/export-zip', [ManageStewardshipController::class, 'exportMemorial'], ['auth']);
+$router->get('/manage/memorials/{id}/gatherings', [GatheringController::class, 'manageIndex'], ['auth']);
+$router->post('/manage/memorials/{id}/gatherings', [GatheringController::class, 'create'], ['auth']);
+$router->post('/manage/memorials/{id}/gatherings/{gatheringId}/archive', [GatheringController::class, 'archive'], ['auth']);
+
 // 平台运营后台
 // 阶段 E：AI 家族记忆工坊（新链路，不触碰旧 ai_jobs / ManageAiController）
 $router->get('/families/{id}/ai', [AiWorkshopController::class, 'index'], ['auth']);
 $router->post('/families/{id}/ai/workflows', [AiWorkshopController::class, 'createWorkflow'], ['auth']);
+$router->post('/families/{id}/ai/batch-workflows', [AiWorkshopController::class, 'batchCreateWorkflows'], ['auth']);
 $router->get('/families/{id}/ai/workflows/{jobId}', [AiWorkshopController::class, 'showWorkflow'], ['auth']);
 $router->post('/families/{id}/ai/workflows/{jobId}/run', [AiWorkshopController::class, 'runWorkflow'], ['auth']);
 $router->post('/families/{id}/ai/workflows/{jobId}/cancel', [AiWorkshopController::class, 'cancelWorkflow'], ['auth']);
 $router->post('/ai/facts/{id}/review', [AiWorkshopController::class, 'reviewFact'], ['auth']);
+$router->post('/ai/facts/{id}/promote-timeline', [AiWorkshopController::class, 'promoteFact'], ['auth']);
 $router->post('/families/{id}/ai/oral-sessions', [AiWorkshopController::class, 'createSession'], ['auth']);
 $router->post('/families/{id}/ai/oral-sessions/{sessionId}/consent', [AiWorkshopController::class, 'consent'], ['auth']);
 $router->post('/families/{id}/ai/oral-sessions/{sessionId}/segments', [AiWorkshopController::class, 'addSegment'], ['auth']);
@@ -213,9 +252,11 @@ $router->get('/families/{id}/archives', [ArchiveController::class, 'index'], ['a
 $router->get('/families/{id}/archives/new', [ArchiveController::class, 'create'], ['auth']);
 $router->post('/families/{id}/archives/new', [ArchiveController::class, 'store'], ['auth']);
 $router->get('/archives/files/{id}/download', [ArchiveController::class, 'download'], ['auth']);
+$router->get('/archives/voice-notes/{noteId}/play', [ArchiveController::class, 'playVoiceNote'], ['auth']);
 $router->get('/archives/{id}', [ArchiveController::class, 'show'], ['auth']);
 $router->post('/archives/{id}/edit', [ArchiveController::class, 'update'], ['auth']);
 $router->post('/archives/{id}/files', [ArchiveController::class, 'upload'], ['auth']);
+$router->post('/archives/{id}/voice-notes', [ArchiveController::class, 'addVoiceNote'], ['auth']);
 $router->post('/archives/{id}/tags', [ArchiveController::class, 'addTag'], ['auth']);
 $router->post('/archives/{id}/persons', [ArchiveController::class, 'linkPerson'], ['auth']);
 $router->post('/archives/{id}/files/{fileId}/tags', [ArchiveController::class, 'addPhotoTag'], ['auth']);
@@ -270,6 +311,18 @@ $router->post('/admin/ai-jobs/{id}/retry', [AdminAiJobController::class, 'retry'
 $router->get('/admin/users', [AdminUserController::class, 'index'], ['admin']);
 $router->post('/admin/users/{id}/status', [AdminUserController::class, 'updateStatus'], ['admin']);
 $router->post('/admin/users/{id}/totp/reset', [AdminUserController::class, 'resetTotp'], ['admin']);
+
+$router->get('/admin/governance', [AdminGovernanceController::class, 'index'], ['admin']);
+$router->post('/admin/governance/provider-requests/{requestId}/reconcile', [AdminGovernanceController::class, 'reconcileProvider'], ['admin']);
+$router->post('/admin/governance/file-approvals', [AdminGovernanceController::class, 'issueFileApproval'], ['admin']);
+$router->post('/admin/governance/file-approvals/revoke', [AdminGovernanceController::class, 'revokeFileApproval'], ['admin']);
+
+$router->get('/admin/institutions', [AdminInstitutionController::class, 'index'], ['admin']);
+$router->post('/admin/institutions', [AdminInstitutionController::class, 'create'], ['admin']);
+$router->post('/admin/institutions/{id}/status', [AdminInstitutionController::class, 'updateStatus'], ['admin']);
+$router->post('/admin/institutions/{id}/families', [AdminInstitutionController::class, 'attachFamily'], ['admin']);
+$router->post('/admin/institutions/{id}/families/detach', [AdminInstitutionController::class, 'detachFamily'], ['admin']);
+$router->post('/admin/institutions/{id}/members', [AdminInstitutionController::class, 'addMember'], ['admin']);
 
 $router->get('/admin/logs', [AdminLogController::class, 'index'], ['admin']);
 

@@ -8,6 +8,7 @@ use App\Core\Request;
 use App\Core\Response;
 use App\Core\View;
 use App\Models\Memorial;
+use App\Services\AnniversaryReminderService;
 use App\Services\FamilyService;
 use App\Services\NotificationService;
 
@@ -20,9 +21,11 @@ final class DashboardController
         $memorials = Memorial::forUser($userId);
         $families = [];
         $unreadNotifications = 0;
+        $upcomingAnniversaries = [];
         try {
             $families = FamilyService::forUser($user);
             $unreadNotifications = NotificationService::unreadCount($userId);
+            $upcomingAnniversaries = AnniversaryReminderService::upcomingForUser($userId, 45);
         } catch (\Throwable) {
             // 2.0 表尚未初始化时不阻断纪念馆主流程。
         }
@@ -32,6 +35,7 @@ final class DashboardController
             'memorials' => $memorials,
             'families' => $families,
             'unreadNotifications' => $unreadNotifications,
+            'upcomingAnniversaries' => $upcomingAnniversaries,
             'user' => $user,
         ]);
     }

@@ -16,6 +16,7 @@ use App\Core\View;
 use App\Services\ArchiveService;
 use App\Services\FamilyPersonService;
 use App\Services\FamilyService;
+use App\Services\VoiceNoteService;
 
 /** 数字档案馆 Web 入口；与 API 共用 ArchiveService。 */
 final class ArchiveController
@@ -117,6 +118,7 @@ final class ArchiveController
             'canUpload' => Policy::can('archive.upload', ['family_id' => $familyId], Auth::user()),
             'canApprove' => Policy::can('archive.delete.approve', ['family_id' => $familyId], Auth::user()),
             'canDelete' => Policy::can('archive.delete.request', ['family_id' => $familyId], Auth::user()),
+            'voiceNotes' => VoiceNoteService::listForArchive(Auth::user(), (int) $archive['id']),
             'noindex' => true,
         ]);
     }
@@ -274,5 +276,25 @@ final class ArchiveController
             Flash::error($e->getMessage());
         }
         return Response::redirect('/families/' . (int) ($request->post['family_id'] ?? 0) . '/archives');
+    }
+
+    public function addVoiceNote(Request $request, string $id): Response
+    {
+        Csrf::verify($request);
+        $archive = $this->archive((int) $id);
+        try {
+            $res = VoiceNoteService::create(Auth::user(), (int) $archive['id'], $request->post, $request->file('audio'));
+            $msg = '语音附注已保存。' . ($res['workflow_id'] !== null ? '已自动创建 AI 转写工作流 #' . $res['workflow_id'] . '。' : '');
+            Flash::success($msg);
+        } catch (HttpException $e) {
+            Flash::error($e->getMessage());
+        }
+        return Response::redirect('/archives/' . (int) $archive['id'] . '#voice-notes');
+    }
+
+    public function playVoiceNote(Request $request, string $noteId): Response
+    {
+        $audio = VoiceNoteService::resolveAudioForPlayback(Auth::user(), (int) $noteId);
+        return Response::file($audio['path'], $audio['mime']);
     }
 }

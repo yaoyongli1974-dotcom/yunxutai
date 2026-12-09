@@ -79,6 +79,32 @@
                 ]); ?>
             <?php endif; ?>
 
+            <?php if (($upcomingAnniversaries ?? []) !== []): ?>
+                <hr class="divider">
+                <section style="margin-bottom:2rem;" aria-label="近期纪念日与传统祭扫日">
+                    <div class="section-heading section-heading--row" style="margin-bottom:1rem;">
+                        <div>
+                            <p class="eyebrow">时节与纪念日</p>
+                            <h2 style="font-size:1.3rem;margin-bottom:0.2rem;">未来 45 天纪念日与传统祭扫日</h2>
+                        </div>
+                        <a class="text-link" href="<?= e(url('/notifications')) ?>">通知偏好设置</a>
+                    </div>
+                    <div class="grid grid--3">
+                        <?php foreach ($upcomingAnniversaries as $item): ?>
+                            <article class="card">
+                                <p class="eyebrow" style="margin-bottom:0.25rem;">
+                                    <?= $item['days_left'] === 0 ? '今日' : ('还有 ' . (int) $item['days_left'] . ' 天') ?> · <?= e((string) $item['calendar']) ?>
+                                </p>
+                                <h3 style="margin-top:0;font-size:1.05rem;">
+                                    <a href="<?= e(url((string) $item['link'])) ?>" style="text-decoration:none;color:inherit;"><?= e((string) $item['title']) ?></a>
+                                </h3>
+                                <p class="small muted" style="margin-bottom:0;"><?= e((string) $item['date']) ?> · <?= e((string) $item['subtitle']) ?></p>
+                            </article>
+                        <?php endforeach; ?>
+                    </div>
+                </section>
+            <?php endif; ?>
+
             <hr class="divider">
             <section style="margin-bottom:2rem;" aria-label="我的家族空间">
                 <div class="section-heading section-heading--row" style="margin-bottom:1.1rem;">

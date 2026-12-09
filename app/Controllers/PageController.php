@@ -42,13 +42,33 @@ final class PageController
 
     public function services(Request $request): Response
     {
+        $user = Auth::user();
         return View::render('pages/services', [
             'title' => '长期纪念服务',
             'metaDescription' => '云叙台长期纪念与数字整理服务：老照片修复、纪念视频、生平文章整理、家族数字档案与 AI 自助工作室，明码标价、不卖虚拟祭品。',
             'old' => [],
             'errors' => [],
             'aiServices' => AiService::all(true),
+            'myRequests' => $user !== null ? ServiceRequest::forUser((int) $user['id']) : [],
+            'deliveryStages' => ServiceRequest::DELIVERY_STAGES,
         ]);
+    }
+
+    public function confirmServiceRequest(Request $request, string $id): Response
+    {
+        Csrf::verify($request);
+        $user = Auth::user();
+        if ($user === null) {
+            return Response::redirect('/login');
+        }
+        $reqId = (int) $id;
+        if (ServiceRequest::confirmByUser($reqId, (int) $user['id'])) {
+            Audit::log('service_request.customer_confirm', 'service_request', $reqId, [], (int) $user['id']);
+            Flash::success('已确认当前报价/样稿进度，我们将按约定继续为您跟进交付。');
+        } else {
+            Flash::error('当前服务预约暂无待确认的报价或样稿。');
+        }
+        return Response::redirect('/services#my-service-requests');
     }
 
     public function submitService(Request $request): Response
@@ -83,11 +103,14 @@ final class PageController
         }
 
         if ($errors !== []) {
+            $user = Auth::user();
             return View::render('pages/services', [
                 'title' => '长期纪念服务',
                 'old' => $data,
                 'errors' => $errors,
                 'aiServices' => AiService::all(true),
+                'myRequests' => $user !== null ? ServiceRequest::forUser((int) $user['id']) : [],
+                'deliveryStages' => ServiceRequest::DELIVERY_STAGES,
             ], 'layout', 422);
         }
 

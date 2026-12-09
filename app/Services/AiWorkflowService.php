@@ -1620,6 +1620,94 @@ final class AiWorkflowService
         }
     }
 
+    /**
+     * 将已人工确认的记忆事实一键写入家族时间轴（幂等，重复调用返回同一事件 ID）。
+     * 未经人工确认或受访者已撤回授权的事实禁止入轴。
+     */
+    public static function promoteFactToTimeline(
+        ?array $user,
+        int $factId,
+        ?string $overrideDate = null,
+        ?string $overrideTitle = null
+    ): int {
+        $fact = Db::fetch('SELECT * FROM memory_facts WHERE id = ? LIMIT 1', [$factId]);
+        if ($fact === null) {
+            throw new HttpException(404, '事实记录不存在');
+        }
+        $familyId = (int) $fact['family_id'];
+        Policy::require('timeline.edit', ['family_id' => $familyId, 'resource' => null], $user);
+
+        $workflowId = (int) ($fact['workflow_id'] ?? 0);
+        if ($workflowId > 0 && self::consentRevokedForWorkflow($workflowId)) {
+            throw new HttpException(422, '受访者已撤回授权，不能将该事实写入时间轴');
+        }
+        $isApproved = ((string) ($fact['review_status'] ?? '') === 'approved')
+            || ((string) ($fact['verification_status'] ?? '') === 'confirmed');
+        if (!$isApproved) {
+            throw new HttpException(422, '请先人工确认该候选事实，再写入家族时间轴');
+        }
+
+        // 幂等去重：同一事实仅入轴一次
+        $existingId = Db::value(
+            "SELECT id FROM family_events WHERE family_id = ? AND source_type = 'archive' AND source_id = ? AND status = 'active' LIMIT 1",
+            [$familyId, $factId]
+        );
+        if ($existingId !== null) {
+            return (int) $existingId;
+        }
+
+        $content = trim((string) ($fact['fact_content'] ?? ''));
+        $date = trim((string) ($overrideDate ?? ''));
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) !== 1) {
+            $date = self::extractDateFromText($content) ?? date('Y-m-d');
+        }
+        $title = trim((string) ($overrideTitle ?? ''));
+        if ($title === '') {
+            $firstLine = trim((string) preg_split('/[\r\n。！？]+/u', $content)[0]);
+            $title = mb_substr($firstLine !== '' ? $firstLine : $content, 0, 80);
+        }
+        if ($title === '') {
+            $title = 'AI 核实记忆事实 #' . $factId;
+        }
+
+        $eventId = FamilyTimelineService::create($user, $familyId, [
+            'title' => $title,
+            'description' => $content,
+            'event_date' => $date,
+            'event_type' => 'memory',
+            'privacy' => 'family',
+            'source_type' => 'archive',
+            'source_id' => $factId,
+        ]);
+
+        Audit::log('ai.fact.promoted_timeline', 'memory_fact', $factId, [
+            'family_id' => $familyId,
+            'event_id' => $eventId,
+        ], (int) ($user['id'] ?? 0));
+
+        return $eventId;
+    }
+
+    /** 从中文或标准日期文本中提取最可能的 YYYY-MM-DD 日期。 */
+    public static function extractDateFromText(string $text): ?string
+    {
+        if (preg_match('/(1[89]\d{2}|20\d{2})[-\/.年](\d{1,2})[-\/.月](\d{1,2})/u', $text, $m) === 1) {
+            $y = (int) $m[1];
+            $mo = max(1, min(12, (int) $m[2]));
+            $d = max(1, min(28, (int) $m[3]));
+            return sprintf('%04d-%02d-%02d', $y, $mo, $d);
+        }
+        if (preg_match('/(1[89]\d{2}|20\d{2})年(\d{1,2})月/u', $text, $m) === 1) {
+            $y = (int) $m[1];
+            $mo = max(1, min(12, (int) $m[2]));
+            return sprintf('%04d-%02d-01', $y, $mo);
+        }
+        if (preg_match('/(1[89]\d{2}|20\d{2})年/u', $text, $m) === 1) {
+            return sprintf('%04d-01-01', (int) $m[1]);
+        }
+        return null;
+    }
+
     /** 一个工作流的所有候选事实审核完毕后，推进其 awaiting_review 步骤。 */
     private static function syncWorkflowReview(int $workflowId, ?array $user): void
     {
@@ -1782,8 +1870,9 @@ final class AiWorkflowService
                 throw new HttpException(422, '未获得受访者授权，不能处理采访内容');
             }
         }
-        if ($type === 'transcribe_audio' && empty($input['file_id']) && empty($input['session_id'])) {
-            throw new HttpException(422, '转写任务必须提供档案文件或采访记录');
+        if ($type === 'transcribe_audio' && empty($input['file_id']) && empty($input['session_id'])
+            && (empty($input['archive_id']) || empty($input['audio_path']))) {
+            throw new HttpException(422, '转写任务必须提供档案文件、语音附注或采访记录');
         }
     }
 

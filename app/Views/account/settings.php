@@ -80,6 +80,44 @@
                     </form>
                 </section>
 
+                <section class="card" style="max-width:36rem;margin-top:1.5rem;">
+                    <h2 style="font-size:1.15rem;">邮箱验证状态</h2>
+                    <?php if (!empty($user['email_verified_at'])): ?>
+                        <p class="small">当前邮箱 <strong><?= e((string) $user['email']) ?></strong> 已于 <?= e(format_datetime((string) $user['email_verified_at'])) ?> 完成验证。</p>
+                    <?php else: ?>
+                        <p class="small muted">当前邮箱 <strong><?= e((string) $user['email']) ?></strong> 尚未验证。完成验证可提高找回密码与周年提醒送达的可靠性。</p>
+                        <form method="post" action="<?= e(url('/account/verify-email/resend')) ?>" style="margin-top:0.75rem;">
+                            <?= csrf_field() ?>
+                            <button class="button button--small" type="submit">发送验证邮件</button>
+                        </form>
+                    <?php endif; ?>
+                </section>
+
+                <section class="card" style="max-width:36rem;margin-top:1.25rem;">
+                    <h2 style="font-size:1.15rem;">微信账号绑定</h2>
+                    <?php $wxList = $wxIdentities ?? []; ?>
+                    <?php if ($wxList !== []): ?>
+                        <ul class="small" style="margin:0.5rem 0 0.85rem;padding-left:1.1rem;">
+                            <?php foreach ($wxList as $wx): ?>
+                                <?php
+                                $oid = (string) ($wx['openid'] ?? '');
+                                $masked = strlen($oid) > 8 ? substr($oid, 0, 4) . '****' . substr($oid, -4) : '已绑定';
+                                ?>
+                                <li>
+                                    渠道：<?= e((string) ($wx['provider'] ?? 'miniapp')) ?> · 标识：<code><?= e($masked) ?></code>
+                                    <?php if (!empty($wx['last_login_at'])): ?> · 最近登录：<?= e(format_datetime((string) $wx['last_login_at'])) ?><?php endif; ?>
+                                </li>
+                            <?php endforeach; ?>
+                        </ul>
+                        <form method="post" action="<?= e(url('/account/wechat/unbind')) ?>">
+                            <?= csrf_field() ?>
+                            <button class="button button--small button--ghost" type="submit">解除微信绑定</button>
+                        </form>
+                    <?php else: ?>
+                        <p class="small muted">当前账号未绑定微信小程序。打开「云叙台」微信小程序，在登录页选择「绑定已有账号」并输入当前邮箱与密码，即可与本账号互通。</p>
+                    <?php endif; ?>
+                </section>
+
             <?php elseif ($currentTab === '2fa'): ?>
                 <?php /* ---------- 二次验证 ---------- */ ?>
                 <?php App\Core\View::partial('account/security', [

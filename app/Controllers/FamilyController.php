@@ -12,6 +12,7 @@ use App\Core\Policy;
 use App\Core\Request;
 use App\Core\Response;
 use App\Core\View;
+use App\Services\FamilyAnnualChronicleService;
 use App\Services\FamilyService;
 
 final class FamilyController
@@ -193,5 +194,31 @@ final class FamilyController
         FamilyService::leave(Auth::user(), (int) $family['id']);
         Flash::success('已退出家族。');
         return Response::redirect('/families');
+    }
+
+    /** 家族年度记忆年记页面。 */
+    public function chronicle(Request $request, string $id): Response
+    {
+        $familyId = (int) $id;
+        $year = $request->int('year', (int) date('Y'));
+        $report = FamilyAnnualChronicleService::build(Auth::user(), $familyId, $year);
+        return View::render('family/chronicle', [
+            'title' => (string) $report['family']['name'] . ' · ' . (int) $report['year'] . ' 家族记忆年记',
+            'family' => $report['family'],
+            'report' => $report,
+            'canUpload' => Policy::can('archive.upload', ['family_id' => $familyId, 'family' => $report['family']], Auth::user()),
+            'noindex' => true,
+        ]);
+    }
+
+    /** 将本年度家族记忆年记永久归档至数字档案馆。 */
+    public function archiveChronicle(Request $request, string $id): Response
+    {
+        Csrf::verify($request);
+        $familyId = (int) $id;
+        $year = (int) $request->input('year', (int) date('Y'));
+        $archiveId = FamilyAnnualChronicleService::archiveChronicle(Auth::user(), $familyId, $year);
+        Flash::success('已将 ' . $year . ' 年度家族记忆年记归档至数字档案馆。');
+        return Response::redirect('/archives/' . $archiveId);
     }
 }

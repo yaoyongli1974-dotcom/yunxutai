@@ -63,7 +63,7 @@ function is_private_path(?string $path = null): bool
     if ($path === null) {
         $path = (string) (parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH) ?: '/');
     }
-    foreach (['/admin', '/manage', '/account', '/dashboard', '/login', '/register', '/forgot-password', '/reset-password', '/2fa', '/invitations', '/report', '/families', '/family-events', '/archives', '/ai', '/exhibitions', '/notifications', '/media', '/api'] as $prefix) {
+    foreach (['/admin', '/manage', '/account', '/dashboard', '/login', '/register', '/forgot-password', '/reset-password', '/verify-email', '/2fa', '/invitations', '/collect', '/gathering', '/stewardship', '/report', '/families', '/family-events', '/archives', '/ai', '/exhibitions', '/notifications', '/media', '/api'] as $prefix) {
         if ($path === $prefix || str_starts_with($path, $prefix . '/')) {
             return true;
         }

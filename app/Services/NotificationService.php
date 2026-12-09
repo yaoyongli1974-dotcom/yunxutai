@@ -15,6 +15,7 @@ final class NotificationService
     public const TYPES = [
         'family_invitation', 'family_member_joined', 'relationship_review', 'archive_review',
         'ai_workflow_completed', 'oral_review', 'anniversary', 'exhibition_review', 'export_ready',
+        'memory_submission', 'ownership_transfer',
     ];
 
     /** 站内通知必达；邮件按偏好与配置发送，失败只记录状态，不抛异常。 */

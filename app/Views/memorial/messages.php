@@ -28,6 +28,10 @@
                         <span>你的留言（2–1000 字，以 <?= e(auth_user()['display_name']) ?> 的名义发出）</span>
                         <textarea name="content" rows="4" minlength="2" maxlength="1000" required placeholder="称呼与想说的话。"></textarea>
                     </label>
+                    <label class="checkbox" style="margin-bottom:0.8rem;">
+                        <input type="checkbox" name="is_private" value="1">
+                        <span>仅自己与馆主可见（作为写给逝者的私密寄语，不对其他访客公开）</span>
+                    </label>
                     <div class="form__actions">
                         <button class="button" type="submit">发布留言</button>
                         <span class="form__foot">也可以留下只言片语，不必写长。</span>
@@ -40,6 +44,23 @@
                 </p>
             <?php else: ?>
                 <p class="small muted" style="margin-bottom:2rem;">馆主未开放留言。若你是馆主，可在管理后台的设置里开启。</p>
+            <?php endif; ?>
+
+            <?php if (($privateMessages ?? []) !== []): ?>
+                <section id="private-letters" style="max-width:40rem;margin-bottom:2.2rem;">
+                    <h2 style="font-size:1.15rem;margin-bottom:0.8rem;">写给逝者的私密寄语（仅本人与馆主可见）</h2>
+                    <div class="msg-list">
+                        <?php foreach ($privateMessages as $pm): ?>
+                            <div class="msg-card" style="border-left:3px solid var(--seal);">
+                                <p class="msg-card__head">
+                                    <strong><?= e((string) $pm['author_name']) ?> <span class="chip">私密寄语</span></strong>
+                                    <span><?= e(format_datetime((string) $pm['created_at'])) ?></span>
+                                </p>
+                                <p class="msg-card__content"><?= nl2br(e((string) $pm['content'])) ?></p>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                </section>
             <?php endif; ?>
 
             <?php if ($messages !== []): ?>

@@ -123,6 +123,85 @@ final class InstitutionService
         return $row;
     }
 
+    /** @return list<array<string,mixed>> */
+    public static function all(): array
+    {
+        return Db::fetchAll(
+            "SELECT i.*,
+                    (SELECT COUNT(*) FROM institution_members m WHERE m.institution_id = i.id AND m.status = 'active') AS member_count,
+                    (SELECT COUNT(*) FROM family_institutions fi WHERE fi.institution_id = i.id) AS family_count
+             FROM institutions i
+             ORDER BY i.id DESC LIMIT 200"
+        );
+    }
+
+    /** @return list<array<string,mixed>> */
+    public static function attachedFamilies(int $institutionId): array
+    {
+        return Db::fetchAll(
+            'SELECT f.id, f.name, f.slug, fi.created_at AS attached_at
+             FROM family_institutions fi
+             INNER JOIN families f ON f.id = fi.family_id
+             WHERE fi.institution_id = ? ORDER BY fi.created_at DESC',
+            [$institutionId]
+        );
+    }
+
+    public static function updateStatus(array $user, int $institutionId, string $status): void
+    {
+        self::requirePlatformAdmin($user);
+        if (!in_array($status, ['active', 'suspended'], true)) {
+            throw new HttpException(422, '无效的机构状态');
+        }
+        $exists = (int) Db::value('SELECT COUNT(*) FROM institutions WHERE id = ?', [$institutionId]);
+        if ($exists === 0) {
+            throw new HttpException(404, '机构不存在');
+        }
+        Db::update('institutions', ['status' => $status], 'id = ?', [$institutionId]);
+        Audit::log('institution.status_changed', 'institution', $institutionId, ['status' => $status], (int) $user['id']);
+    }
+
+    public static function addMember(array $user, int $institutionId, int $targetUserId, string $role = 'member'): void
+    {
+        self::requirePlatformAdmin($user);
+        if (!in_array($role, ['owner', 'admin', 'member'], true)) {
+            throw new HttpException(422, '无效的机构角色');
+        }
+        if (self::find($institutionId) === null) {
+            throw new HttpException(404, '机构不存在');
+        }
+        if ((int) Db::value('SELECT COUNT(*) FROM users WHERE id = ?', [$targetUserId]) === 0) {
+            throw new HttpException(404, '目标用户不存在');
+        }
+        $existing = Db::fetch(
+            'SELECT id FROM institution_members WHERE institution_id = ? AND user_id = ? LIMIT 1',
+            [$institutionId, $targetUserId]
+        );
+        if ($existing !== null) {
+            Db::update('institution_members', ['role' => $role, 'status' => 'active'], 'id = ?', [(int) $existing['id']]);
+        } else {
+            Db::insert('institution_members', [
+                'institution_id' => $institutionId,
+                'user_id' => $targetUserId,
+                'role' => $role,
+                'status' => 'active',
+            ]);
+        }
+        Audit::log('institution.member_added', 'institution', $institutionId, [
+            'user_id' => $targetUserId, 'role' => $role,
+        ], (int) $user['id']);
+    }
+
+    public static function detachFamily(array $user, int $institutionId, int $familyId): void
+    {
+        self::requirePlatformAdmin($user);
+        Db::query(
+            'DELETE FROM family_institutions WHERE institution_id = ? AND family_id = ?',
+            [$institutionId, $familyId]
+        );
+        Audit::log('institution.family_detached', 'family', $familyId, ['institution_id' => $institutionId], (int) $user['id']);
+    }
+
     private static function requirePlatformAdmin(array $user): void
     {
         $current = $user['id'] ?? (Auth::user()['id'] ?? 0);

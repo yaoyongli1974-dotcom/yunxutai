@@ -153,5 +153,85 @@ $inviteRole = (string) ($old['role'] ?? 'viewer');
                 </table>
             <?php endif; ?>
         </section>
+
+        <section class="manage-section">
+            <h2>长期托付 · 接任保管人</h2>
+            <p class="manage-note" style="margin-top:-0.4rem;">
+                提前指定一位可信赖的家人作为接任保管人；若未来长期无法登录维护，平台可据此协助家属核验并平滑交接。
+            </p>
+            <form class="form manage-form manage-form--grid" method="post" action="<?= e(url($base . '/steward')) ?>">
+                <?= csrf_field() ?>
+                <label class="field">
+                    <span>接任保管人姓名</span>
+                    <input type="text" name="steward_name" maxlength="80" required value="<?= e((string) ($steward['steward_name'] ?? '')) ?>">
+                </label>
+                <label class="field">
+                    <span>联系邮箱</span>
+                    <input type="email" name="steward_email" maxlength="190" required value="<?= e((string) ($steward['steward_email'] ?? '')) ?>">
+                </label>
+                <label class="field">
+                    <span>与馆主/逝者关系</span>
+                    <input type="text" name="relation" maxlength="80" placeholder="例如：女儿、弟弟" value="<?= e((string) ($steward['relation'] ?? '')) ?>">
+                </label>
+                <label class="field">
+                    <span>长期未登录交接参考天数</span>
+                    <input type="number" name="inactivity_days" min="90" max="1825" value="<?= (int) ($steward['inactivity_days'] ?? 365) ?>">
+                </label>
+                <label class="field field--wide">
+                    <span>托付说明（选填）</span>
+                    <textarea name="note" rows="2" maxlength="500" placeholder="可说明纪念馆资料备份方式或特别嘱托"><?= e((string) ($steward['note'] ?? '')) ?></textarea>
+                </label>
+                <div class="field--wide">
+                    <button class="button button--small" type="submit">保存接任保管人</button>
+                </div>
+            </form>
+        </section>
+
+        <?php if (!empty($isOwner)): ?>
+            <section class="manage-section">
+                <h2>主动移交馆主身份</h2>
+                <p class="manage-note" style="margin-top:-0.4rem;">
+                    可将馆主身份移交给本馆其他有效成员。对方登录确认后生效，您本人将自动转为协作者，不会失去浏览和协作权限。
+                </p>
+                <?php
+                $candidates = array_values(array_filter(
+                    $members,
+                    static fn (array $m): bool => (string) $m['role'] !== 'owner' && (int) $m['user_id'] !== $currentUserId
+                ));
+                ?>
+                <?php if ($candidates === []): ?>
+                    <p class="manage-empty">暂无可移交的成员。请先邀请家人加入纪念馆，再发起馆主移交。</p>
+                <?php else: ?>
+                    <form class="form manage-form" method="post" action="<?= e(url($base . '/transfer')) ?>" data-confirm="确认向该成员发起馆主移交？对方确认后您将成为协作者。" style="display:flex;gap:0.7rem;flex-wrap:wrap;align-items:end;">
+                        <?= csrf_field() ?>
+                        <label class="field" style="margin:0;min-width:16rem;">
+                            <span>选择接任成员</span>
+                            <select name="to_user_id" required>
+                                <?php foreach ($candidates as $cand): ?>
+                                    <option value="<?= (int) $cand['user_id'] ?>"><?= e((string) $cand['display_name']) ?>（<?= e((string) $cand['email']) ?>）</option>
+                                <?php endforeach; ?>
+                            </select>
+                        </label>
+                        <button class="button button--small button--ghost" type="submit">发起馆主移交</button>
+                    </form>
+                <?php endif; ?>
+
+                <?php if (($pendingTransfers ?? []) !== []): ?>
+                    <div style="margin-top:1rem;">
+                        <?php foreach ($pendingTransfers as $tr): ?>
+                            <div class="notice-card" style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;">
+                                <p style="margin:0;">
+                                    待确认移交：已向 <strong><?= e((string) $tr['to_name']) ?></strong>（<?= e((string) $tr['to_email']) ?>）发出邀请，有效期至 <?= e(format_datetime((string) $tr['expires_at'])) ?>。
+                                </p>
+                                <form method="post" action="<?= e(url($base . '/transfer/' . (int) $tr['id'] . '/cancel')) ?>">
+                                    <?= csrf_field() ?>
+                                    <button class="button button--small button--danger" type="submit">撤销移交</button>
+                                </form>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                <?php endif; ?>
+            </section>
+        <?php endif; ?>
     </div>
 </div>

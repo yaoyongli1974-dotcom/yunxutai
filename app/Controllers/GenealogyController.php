@@ -13,6 +13,7 @@ use App\Core\Response;
 use App\Core\View;
 use App\Services\FamilyService;
 use App\Services\GenealogyService;
+use App\Services\KinshipService;
 
 final class GenealogyController
 {
@@ -29,11 +30,18 @@ final class GenealogyController
     {
         $familyId = (int) $id;
         $family = $this->family($request, $familyId, 'family.view');
-        $tree = GenealogyService::tree(Auth::user(), $familyId, $request->int('center'), $request->int('depth', 2));
+        $tree = GenealogyService::tree(Auth::user(), $familyId, $request->int('center'), $request->int('depth', 3));
+        $focusId = $request->int('focus', $request->int('center'));
+        if ($focusId <= 0 && !empty($tree['persons'])) {
+            $focusId = (int) $tree['persons'][0]['id'];
+        }
+        $kinship = KinshipService::computeFromFocus($focusId, $tree['persons'], $tree['relations']);
         return View::render('family/genealogy', [
             'title' => '家族谱系',
             'family' => $family,
             'tree' => $tree,
+            'focusId' => $focusId,
+            'kinship' => $kinship,
             'relations' => GenealogyService::relations(Auth::user(), $familyId),
             'branches' => GenealogyService::branches(Auth::user(), $familyId),
             'persons' => $tree['persons'],
@@ -41,6 +49,26 @@ final class GenealogyController
             'canEdit' => Policy::can('person.edit', ['family_id' => $familyId, 'family' => $family], Auth::user()),
             'canReview' => Policy::can('relationship.review', ['family_id' => $familyId, 'family' => $family], Auth::user()),
             'errors' => [], 'noindex' => true,
+        ]);
+    }
+
+    /** 交互式世系图与亲属称谓 JSON（供点击人物动态切换观察视角）。 */
+    public function graph(Request $request, string $id): Response
+    {
+        $familyId = (int) $id;
+        $this->family($request, $familyId, 'family.view');
+        $tree = GenealogyService::tree(Auth::user(), $familyId, $request->int('center'), $request->int('depth', 3));
+        $focusId = $request->int('focus', $request->int('center'));
+        if ($focusId <= 0 && !empty($tree['persons'])) {
+            $focusId = (int) $tree['persons'][0]['id'];
+        }
+        $kinship = KinshipService::computeFromFocus($focusId, $tree['persons'], $tree['relations']);
+        return Response::json([
+            'focus_id' => $focusId,
+            'persons' => $tree['persons'],
+            'relations' => $tree['relations'],
+            'kinship' => $kinship,
+            'truncated' => $tree['truncated'],
         ]);
     }
 

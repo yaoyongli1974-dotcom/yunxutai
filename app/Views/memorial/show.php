@@ -431,6 +431,10 @@
                         </label>
                         <button class="button button--ghost" type="button" data-copy="<?= e((string) ($canonical ?? url('/m/' . $memorial['slug']))) ?>">复制链接</button>
                     </div>
+                    <p style="margin:0.75rem 0 0.4rem;display:flex;gap:0.6rem;flex-wrap:wrap;">
+                        <a class="button button--small button--ghost" href="<?= e(url('/m/' . $memorial['slug'] . '/poster')) ?>">专属纪念码海报</a>
+                        <a class="button button--small button--ghost" href="<?= e(url('/m/' . $memorial['slug'] . '/print')) ?>">打印纪念册 / PDF</a>
+                    </p>
                     <p class="share-note">私密馆与未收录馆不会被搜索引擎收录，请只分享给想让他们看到的人。</p>
                 </div>
                 <div>

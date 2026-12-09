@@ -85,17 +85,26 @@ final class TributeController
             return Response::redirect('/m/' . $memorial['slug'] . '#messages');
         }
 
-        $pending = (int) $memorial['moderate_messages'] === 1;
+        $isPrivate = $request->bool('is_private');
+        $pending = !$isPrivate && (int) $memorial['moderate_messages'] === 1;
         $id = Message::create(
             (int) $memorial['id'],
             (int) $user['id'],
             (string) $user['display_name'],
             $content,
             \App\Core\Str::ipHash($request->ip()),
-            $pending ? 'pending' : 'visible'
+            $pending ? 'pending' : 'visible',
+            $isPrivate ? 'private' : 'public'
         );
 
-        Audit::log('message.create', 'message', $id, ['memorial_id' => (int) $memorial['id']]);
+        Audit::log('message.create', 'message', $id, [
+            'memorial_id' => (int) $memorial['id'],
+            'visibility' => $isPrivate ? 'private' : 'public',
+        ]);
+        if ($isPrivate) {
+            Flash::success('私密寄语已安放，仅你本人与馆主可见。');
+            return Response::redirect('/m/' . $memorial['slug'] . '/messages#private-letters');
+        }
         Flash::success($pending ? '留言已提交，馆主确认后展示。' : '留言已发布。');
         return Response::redirect('/m/' . $memorial['slug'] . '#messages');
     }

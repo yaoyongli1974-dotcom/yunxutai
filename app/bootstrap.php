@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 // v2.1.7：应用内置版本。发布门禁以 --expect-version 显式校验本常量、配置默认版本、
 // .env.example 与运行时 APP_VERSION 覆盖值；任何不一致都阻止正式放行，不静默覆盖。
-const APP_VERSION = 'v2.1.9';
+const APP_VERSION = 'v2.2.0';
 
 $envFile = BASE_PATH . '/.env';
 if (is_file($envFile)) {
@@ -67,8 +67,8 @@ if (PHP_SAPI !== 'cli') {
     header('X-Content-Type-Options: nosniff');
     header('X-Frame-Options: SAMEORIGIN');
     header('Referrer-Policy: strict-origin-when-cross-origin');
-    header('Permissions-Policy: geolocation=(), microphone=(), camera=()');
-    header("Content-Security-Policy: default-src 'self'; img-src 'self' data: blob:; media-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'");
+    header('Permissions-Policy: geolocation=(), microphone=(self), camera=()');
+    header("Content-Security-Policy: default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'");
     // HSTS 统一由边缘（deploy/nginx.conf 或 1Panel 站点配置）下发，应用层不再重复发送。
 
     // 请求关联 ID：优先采用合法的客户端 X-Request-Id，否则生成一个，贯穿审计/日志/响应头。

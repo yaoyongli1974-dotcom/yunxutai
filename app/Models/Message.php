@@ -12,42 +12,94 @@ final class Message
         return Db::fetch('SELECT * FROM messages WHERE id = ? LIMIT 1', [$id]);
     }
 
-    public static function create(int $memorialId, ?int $userId, string $authorName, string $content, ?string $ipHash, string $status): int
+    public static function create(int $memorialId, ?int $userId, string $authorName, string $content, ?string $ipHash, string $status, string $visibility = 'public'): int
     {
-        return Db::insert('messages', [
+        $row = [
             'memorial_id' => $memorialId,
             'user_id' => $userId,
             'author_name' => $authorName,
             'content' => $content,
             'status' => $status,
             'ip_hash' => $ipHash,
-        ]);
+        ];
+        if ($visibility === 'private') {
+            $row['visibility'] = 'private';
+        }
+        return Db::insert('messages', $row);
     }
 
     public static function visiblePaginate(int $memorialId, int $limit, int $offset): array
     {
-        return Db::fetchAll(
-            "SELECT * FROM messages WHERE memorial_id = ? AND status = 'visible'
-             ORDER BY created_at DESC, id DESC LIMIT {$limit} OFFSET {$offset}",
-            [$memorialId]
-        );
+        try {
+            return Db::fetchAll(
+                "SELECT * FROM messages WHERE memorial_id = ? AND status = 'visible' AND visibility = 'public'
+                 ORDER BY created_at DESC, id DESC LIMIT {$limit} OFFSET {$offset}",
+                [$memorialId]
+            );
+        } catch (\Throwable) {
+            return Db::fetchAll(
+                "SELECT * FROM messages WHERE memorial_id = ? AND status = 'visible'
+                 ORDER BY created_at DESC, id DESC LIMIT {$limit} OFFSET {$offset}",
+                [$memorialId]
+            );
+        }
     }
 
     public static function visibleCount(int $memorialId): int
     {
-        return (int) Db::value(
-            'SELECT COUNT(*) FROM messages WHERE memorial_id = ? AND status = ?',
-            [$memorialId, 'visible']
-        );
+        try {
+            return (int) Db::value(
+                "SELECT COUNT(*) FROM messages WHERE memorial_id = ? AND status = ? AND visibility = 'public'",
+                [$memorialId, 'visible']
+            );
+        } catch (\Throwable) {
+            return (int) Db::value(
+                'SELECT COUNT(*) FROM messages WHERE memorial_id = ? AND status = ?',
+                [$memorialId, 'visible']
+            );
+        }
     }
 
     public static function recentVisible(int $memorialId, int $limit = 5): array
     {
-        return Db::fetchAll(
-            "SELECT * FROM messages WHERE memorial_id = ? AND status = 'visible'
-             ORDER BY created_at DESC, id DESC LIMIT {$limit}",
-            [$memorialId]
-        );
+        try {
+            return Db::fetchAll(
+                "SELECT * FROM messages WHERE memorial_id = ? AND status = 'visible' AND visibility = 'public'
+                 ORDER BY created_at DESC, id DESC LIMIT {$limit}",
+                [$memorialId]
+            );
+        } catch (\Throwable) {
+            return Db::fetchAll(
+                "SELECT * FROM messages WHERE memorial_id = ? AND status = 'visible'
+                 ORDER BY created_at DESC, id DESC LIMIT {$limit}",
+                [$memorialId]
+            );
+        }
+    }
+
+    /**
+     * 获取当前登录用户可见的私密寄语（馆主/管理员可见本馆全部私密信，普通用户仅可见自己写的）。
+     *
+     * @return list<array<string,mixed>>
+     */
+    public static function privateForViewer(int $memorialId, int $userId, bool $canManage): array
+    {
+        try {
+            if ($canManage) {
+                return Db::fetchAll(
+                    "SELECT * FROM messages WHERE memorial_id = ? AND visibility = 'private' AND status = 'visible'
+                     ORDER BY created_at DESC, id DESC LIMIT 50",
+                    [$memorialId]
+                );
+            }
+            return Db::fetchAll(
+                "SELECT * FROM messages WHERE memorial_id = ? AND visibility = 'private' AND user_id = ? AND status = 'visible'
+                 ORDER BY created_at DESC, id DESC LIMIT 50",
+                [$memorialId, $userId]
+            );
+        } catch (\Throwable) {
+            return [];
+        }
     }
 
     public static function forModeration(int $memorialId): array

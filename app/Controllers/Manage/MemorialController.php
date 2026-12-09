@@ -12,6 +12,7 @@ use App\Core\Request;
 use App\Core\Response;
 use App\Core\View;
 use App\Models\Memorial;
+use App\Services\AnniversaryReminderService;
 use App\Services\MemorialService;
 
 final class MemorialController
@@ -73,12 +74,13 @@ final class MemorialController
     {
         $memorial = $this->load((int) $id);
         $this->requireEdit($memorial);
+        $lunar = AnniversaryReminderService::deceasedLunarDates((int) $memorial['deceased_id']);
 
         return View::render('manage/profile', [
             'title' => '纪念馆资料 · ' . $memorial['title'],
             'memorial' => $memorial,
             'errors' => [],
-            'old' => $memorial,
+            'old' => array_merge($memorial, $lunar),
             'noindex' => true,
         ]);
     }
@@ -114,6 +116,8 @@ final class MemorialController
                 'noindex' => true,
             ], 'layout', 422);
         }
+
+        AnniversaryReminderService::saveDeceasedLunarDates((int) $memorial['deceased_id'], $request->post);
 
         $newSlug = $data['slug'] !== '' ? $data['slug'] : (string) $memorial['slug'];
         Flash::success('纪念馆资料已保存。');

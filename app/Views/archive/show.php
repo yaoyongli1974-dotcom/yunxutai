@@ -148,6 +148,65 @@
         </section>
     <?php endif; ?>
 
+    <section class="section section--tight" id="voice-notes">
+        <h2>老照片 / 档案语音附注与口述录音（<?= count($voiceNotes ?? []) ?>）</h2>
+        <p class="small muted">对着老照片录一段口述讲解，记录“照片里是谁、在哪一年拍的”，避免珍贵背景随岁月流失。</p>
+        <?php if (($voiceNotes ?? []) !== []): ?>
+            <?php foreach ($voiceNotes as $vn): ?>
+                <article class="card" style="margin-bottom:0.8rem;">
+                    <p class="eyebrow">
+                        讲述人：<?= e((string) $vn['speaker_name']) ?> · <?= e(format_datetime((string) $vn['created_at'])) ?>
+                        <?php if (!empty($vn['duration_sec'])): ?> · <?= (int) $vn['duration_sec'] ?> 秒<?php endif; ?>
+                    </p>
+                    <?php if (!empty($vn['audio_disk_path'])): ?>
+                        <audio controls preload="none" src="<?= e(url('/archives/voice-notes/' . (int) $vn['id'] . '/play')) ?>" style="width:100%;max-width:28rem;margin:0.4rem 0;"></audio>
+                    <?php endif; ?>
+                    <?php if (!empty($vn['transcript'])): ?>
+                        <p class="small" style="margin:0.4rem 0 0;"><?= nl2br(e((string) $vn['transcript'])) ?></p>
+                    <?php endif; ?>
+                    <?php if (!empty($vn['workflow_id'])): ?>
+                        <p class="small muted" style="margin:0.3rem 0 0;">
+                            <a class="text-link" href="<?= e(url('/families/' . (int) $family['id'] . '/ai/workflows/' . (int) $vn['workflow_id'])) ?>">查看关联 AI 转写任务 #<?= (int) $vn['workflow_id'] ?></a>
+                        </p>
+                    <?php endif; ?>
+                </article>
+            <?php endforeach; ?>
+        <?php endif; ?>
+
+        <?php if ($canEdit): ?>
+            <div class="card" data-voice-recorder style="margin-top:0.8rem;">
+                <h3 style="margin-top:0;">录制或上传新语音附注</h3>
+                <div style="display:flex;gap:0.6rem;flex-wrap:wrap;align-items:center;margin-bottom:0.8rem;">
+                    <button class="button button--small" type="button" data-rec-start>开始网页录音</button>
+                    <button class="button button--small button--danger" type="button" data-rec-stop disabled>停止录音</button>
+                    <span class="small muted" data-rec-status role="status" aria-live="polite">点击「开始网页录音」即可直录，或直接选择下方音频文件。</span>
+                </div>
+                <audio controls hidden data-rec-preview style="width:100%;max-width:28rem;margin-bottom:0.8rem;"></audio>
+                <form class="form" method="post" enctype="multipart/form-data" action="<?= e(url('/archives/' . (int) $archive['id'] . '/voice-notes')) ?>">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="duration_sec" value="">
+                    <label class="field">
+                        <span>讲述人称呼</span>
+                        <input type="text" name="speaker_name" maxlength="80" value="<?= e((string) (auth_user()['display_name'] ?? '')) ?>" required>
+                    </label>
+                    <label class="field">
+                        <span>音频文件（录音自动填入，也可手动选择 WebM/MP3/M4A/WAV）</span>
+                        <input type="file" name="audio" accept="audio/*">
+                    </label>
+                    <label class="field">
+                        <span>口述文字说明（选填，录音与文字至少填一项）</span>
+                        <textarea name="transcript" rows="3" maxlength="4000" placeholder="例如：前排左二是二姑，摄于 1982 年老宅门口。"></textarea>
+                    </label>
+                    <label class="checkbox" style="margin-bottom:0.8rem;">
+                        <input type="checkbox" name="trigger_transcribe" value="1">
+                        <span>同步发起 AI 语音转写工作流（生成草稿，人工审核后生效）</span>
+                    </label>
+                    <button class="button button--small" type="submit">保存语音附注</button>
+                </form>
+            </div>
+        <?php endif; ?>
+    </section>
+
     <?php if ($canDelete && $archive['status'] === 'active'): ?>
         <form method="post" action="<?= e(url('/archives/' . (int) $archive['id'] . '/delete-request')) ?>" class="form" onsubmit="return confirm('确认提交删除申请？');">
             <?= csrf_field() ?>
@@ -165,3 +224,4 @@
 </div>
 <script src="<?= e(url('assets/js/photo-tags.js')) ?>" defer></script>
 <script src="<?= e(url('assets/js/batch-upload.js')) ?>" defer></script>
+<script src="<?= e(asset('js/voice-note.js')) ?>" defer></script>

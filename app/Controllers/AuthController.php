@@ -15,6 +15,7 @@ use App\Core\Totp;
 use App\Core\Validator;
 use App\Core\View;
 use App\Models\User;
+use App\Services\EmailVerificationService;
 use App\Services\PasswordResetService;
 
 final class AuthController
@@ -88,9 +89,16 @@ final class AuthController
 
         $userId = User::create($data['email'], $data['password'], $data['display_name']);
         $user = User::find($userId);
+        if ($user !== null) {
+            try {
+                EmailVerificationService::issue($user);
+            } catch (\Throwable) {
+                // 邮件配置缺失不阻塞注册
+            }
+        }
         Auth::login($user);
 
-        Flash::success('账号已创建。你可以先为亲人建立一座纪念馆。');
+        Flash::success('账号已创建。你可以先为亲人建立一座纪念馆，验证邮件已发送到你的邮箱。');
         return Response::redirect('/dashboard');
     }
 
@@ -410,6 +418,19 @@ final class AuthController
         Flash::success('密码已重置，请使用新密码登录。');
         return Response::redirect('/login')
             ->withHeader('Referrer-Policy', 'no-referrer');
+    }
+
+    /** 一次性邮箱验证链接消费入口。 */
+    public function verifyEmail(Request $request, string $token): Response
+    {
+        $verifiedUser = EmailVerificationService::verify($token);
+        if ($verifiedUser === null) {
+            Flash::error('验证链接无效或已过期，请在账号安全设置中重新发送验证邮件。');
+        } else {
+            Flash::success('邮箱已完成验证。');
+        }
+        $target = Auth::check() ? '/account?tab=security' : '/login';
+        return Response::redirect($target)->withHeader('Referrer-Policy', 'no-referrer');
     }
 
     private function renderRegister(array $errors, array $old): Response

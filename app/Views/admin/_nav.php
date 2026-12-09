@@ -23,6 +23,8 @@ $navGroups = [
         'ai-jobs' => ['/admin/ai-jobs', 'AI 任务'],
     ],
     '系统' => [
+        'governance' => ['/admin/governance', '运维治理'],
+        'institutions' => ['/admin/institutions', '机构管理'],
         'logs' => ['/admin/logs', '操作日志'],
     ],
 ];

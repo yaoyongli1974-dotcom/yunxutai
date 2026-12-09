@@ -285,7 +285,10 @@ test('V218-I：版本身份与源码一致，其他版本必须拒绝', function
     $sources = ReleaseIdentity::versionSources(BASE_PATH);
     check($sources['all_present'] === true && $sources['all_equal'] === true, '三个版本来源必须一致');
     check(ReleaseIdentity::validateVersion(APP_VERSION, $sources)['status'] === 'PASS', '目标版本与源码一致应 PASS');
-    foreach (['v2.1.7', 'v2.1.9', '2.1.8'] as $bad) {
+    foreach (['v2.1.7', 'v9.9.9', '2.1.8'] as $bad) {
+        if ($bad === APP_VERSION) {
+            continue;
+        }
         check(ReleaseIdentity::validateVersion($bad, $sources)['status'] === 'FAIL', '版本不一致应 FAIL：' . $bad);
     }
 });

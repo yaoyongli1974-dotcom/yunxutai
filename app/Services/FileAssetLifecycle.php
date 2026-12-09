@@ -210,10 +210,18 @@ final class FileAssetLifecycle
 
     public static function revokeApproval(string $token, string $actor, string $reason): void
     {
+        self::revokeApprovalByHash(hash('sha256', $token), $actor, $reason);
+    }
+
+    /** 按 token_hash 撤销未消费的审批令牌（供治理后台直接撤销，无需保存明文令牌）。 */
+    public static function revokeApprovalByHash(string $tokenHash, string $actor, string $reason): void
+    {
         if ($actor === '' || $reason === '') {
             throw new RuntimeException('撤销必须提供操作人与原因');
         }
-        $tokenHash = hash('sha256', $token);
+        if (preg_match('/^[a-f0-9]{64}$/', $tokenHash) !== 1) {
+            throw new RuntimeException('审批令牌摘要格式非法');
+        }
         $lock = 'v216.fa.token.' . substr($tokenHash, 0, 24);
         if ((int) Db::value('SELECT GET_LOCK(?, 10)', [$lock]) !== 1) {
             throw new RuntimeException('审批令牌正被其他操作占用');

@@ -38,6 +38,11 @@ final class AiWorkshopController
     {
         $familyId = (int) $id;
         $family = $this->family($familyId, 'family.view');
+        $archives = Db::fetchAll(
+            "SELECT id, title, archive_type, created_at FROM archives
+             WHERE family_id = ? AND status <> 'deleted' ORDER BY id DESC LIMIT 30",
+            [$familyId]
+        );
         return View::render('ai/index', [
             'title' => 'AI 家族记忆工坊 · 云叙台',
             'noindex' => true,
@@ -46,6 +51,7 @@ final class AiWorkshopController
             'facts' => AiWorkflowService::facts($familyId),
             'sessions' => AiWorkflowService::sessions($familyId),
             'logs' => AiWorkflowService::generationLogs($familyId),
+            'archives' => $archives,
             'types' => AiWorkflowService::TYPES,
             'statusLabels' => self::STATUS_LABELS,
         ]);
@@ -65,6 +71,96 @@ final class AiWorkshopController
         );
         Flash::success('AI 任务已创建，输出将作为草稿等待人工审核。');
         return Response::redirect(url('/families/' . $familyId . '/ai/workflows/' . $id));
+    }
+
+    /** 批量扫描/多封老家书一键建立多个整理任务（最多单批 10 条）。 */
+    public function batchCreateWorkflows(Request $request, string $id): Response
+    {
+        Csrf::verify($request);
+        $familyId = (int) $id;
+        $this->family($familyId, 'ai.workflow.create');
+        $type = (string) $request->input('type', 'extract_facts');
+        if (!in_array($type, ['ocr_document', 'extract_facts', 'biography_draft'], true)) {
+            $type = 'extract_facts';
+        }
+
+        $created = 0;
+        $rawArchiveIds = $request->post['archive_ids'] ?? [];
+        if (is_array($rawArchiveIds)) {
+            $archiveIds = array_slice(array_values(array_unique(array_filter(array_map('intval', $rawArchiveIds)))), 0, 10);
+            foreach ($archiveIds as $aid) {
+                $arch = Db::fetch(
+                    "SELECT id, title, description FROM archives WHERE id = ? AND family_id = ? AND status <> 'deleted' LIMIT 1",
+                    [$aid, $familyId]
+                );
+                if ($arch === null) {
+                    continue;
+                }
+                $text = trim((string) $arch['title'] . "\n" . (string) ($arch['description'] ?? ''));
+                AiWorkflowService::create(
+                    Auth::user(),
+                    $familyId,
+                    $type,
+                    ['archive_id' => $aid, 'text' => $text],
+                    'batch-archive-' . $aid . '-' . $type . '-' . date('YmdH')
+                );
+                $created++;
+            }
+        }
+
+        $bulkText = trim((string) $request->input('bulk_text', ''));
+        if ($bulkText !== '' && $created < 10) {
+            $segments = preg_split('/\R\s*---+\s*\R/u', $bulkText) ?: [];
+            foreach ($segments as $idx => $seg) {
+                if ($created >= 10) {
+                    break;
+                }
+                $seg = trim($seg);
+                if ($seg === '') {
+                    continue;
+                }
+                AiWorkflowService::create(
+                    Auth::user(),
+                    $familyId,
+                    $type,
+                    ['text' => $seg],
+                    'batch-text-' . hash('sha256', $seg) . '-' . $idx
+                );
+                $created++;
+            }
+        }
+
+        if ($created === 0) {
+            Flash::error('请至少勾选一份档案，或输入以 --- 分隔的多段资料文本。');
+        } else {
+            Flash::success('已批量创建 ' . $created . ' 个 AI 整理任务，所有输出均需人工审核。');
+        }
+        return Response::redirect(url('/families/' . $familyId . '/ai'));
+    }
+
+    /** 将已人工确认的记忆事实一键写入家族时间轴。 */
+    public function promoteFact(Request $request, string $id): Response
+    {
+        Csrf::verify($request);
+        $factId = (int) $id;
+        $fact = Db::fetch('SELECT family_id FROM memory_facts WHERE id = ? LIMIT 1', [$factId]);
+        if ($fact === null) {
+            throw new HttpException(404, '事实记录不存在');
+        }
+        $familyId = (int) $fact['family_id'];
+        $this->family($familyId, 'timeline.edit');
+        try {
+            $eventId = AiWorkflowService::promoteFactToTimeline(
+                Auth::user(),
+                $factId,
+                (string) $request->input('event_date', ''),
+                (string) $request->input('title', '')
+            );
+            Flash::success('已写入家族时间轴（事件 #' . $eventId . '）。');
+        } catch (HttpException $e) {
+            Flash::error($e->getMessage());
+        }
+        return Response::redirect(url('/families/' . $familyId . '/ai'));
     }
 
     public function showWorkflow(Request $request, string $id, string $jobId): Response

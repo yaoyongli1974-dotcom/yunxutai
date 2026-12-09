@@ -152,9 +152,16 @@ $canResume = $canManage && (!$isPlatformSuspended || $isAdmin);
                 <?php endif; ?>
                 <?php if (App\Core\Policy::canModerate($memorial, auth_user())): ?>
                     <a class="button button--small button--ghost" href="<?= e(url($base . '/moderation')) ?>">审核留言与祭奠</a>
+                    <a class="button button--small button--ghost" href="<?= e(url($base . '/submissions')) ?>">亲友记忆征集</a>
                 <?php endif; ?>
+                <a class="button button--small button--ghost" href="<?= e(url($publicUrl . '/poster')) ?>">纪念码海报</a>
+                <a class="button button--small button--ghost" href="<?= e(url($publicUrl . '/print')) ?>">打印纪念册</a>
                 <?php if ($canManage): ?>
                     <a class="button button--small button--ghost" href="<?= e(url($base . '/settings')) ?>">访问与留言设置</a>
+                    <form method="post" action="<?= e(url($base . '/export-zip')) ?>" style="display:inline;">
+                        <?= csrf_field() ?>
+                        <button class="button button--small button--ghost" type="submit">导出全量离线包 (ZIP)</button>
+                    </form>
                 <?php endif; ?>
             </div>
         </section>

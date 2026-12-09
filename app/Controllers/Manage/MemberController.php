@@ -18,6 +18,7 @@ use App\Core\View;
 use App\Models\Invitation;
 use App\Models\Member;
 use App\Models\Memorial;
+use App\Services\StewardshipService;
 
 final class MemberController
 {
@@ -175,11 +176,16 @@ final class MemberController
         }
         unset($invitation);
 
+        $memorialId = (int) $memorial['id'];
+        $currentUser = Auth::user();
         return View::render('manage/members', [
             'title' => '成员与邀请 · ' . $memorial['title'],
             'memorial' => $memorial,
-            'members' => Member::all((int) $memorial['id']),
+            'members' => Member::all($memorialId),
             'invitations' => $invitations,
+            'steward' => StewardshipService::getSteward($memorialId),
+            'pendingTransfers' => StewardshipService::pendingTransfersForMemorial($memorialId),
+            'isOwner' => Policy::memberRole($memorialId, (int) ($currentUser['id'] ?? 0)) === 'owner',
             'errors' => $errors,
             'old' => $old,
             'noindex' => true,

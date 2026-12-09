@@ -42,6 +42,125 @@
         </div>
     </section>
 
+    <section class="section" aria-label="交付样例参考">
+        <div class="shell">
+            <div class="page-head" style="padding:0 0 1.2rem;">
+                <p class="eyebrow">交付样例</p>
+                <h2>先看成品标准，再决定是否委托</h2>
+                <p class="muted">每项手工整理服务均先提供书面报价与样稿预览，经家属确认满意后再交付完整原件。</p>
+            </div>
+            <div class="grid grid--3">
+                <article class="card">
+                    <h3>老照片修复 · 折痕与褪色还原</h3>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.5rem;margin:0.75rem 0;">
+                        <div style="border:1px dashed #c8b89e;background:#efe6d5;padding:0.75rem;text-align:center;">
+                            <svg viewBox="0 0 120 80" width="100%" height="68" role="img" aria-label="修复前泛黄折痕示意">
+                                <rect width="120" height="80" fill="#e5d7be"/>
+                                <circle cx="60" cy="30" r="14" fill="#b7a48a" opacity="0.7"/>
+                                <path d="M36 74 C36 52,84 52,84 74" fill="#b7a48a" opacity="0.65"/>
+                                <line x1="12" y1="0" x2="96" y2="80" stroke="#fbf8f1" stroke-width="2.5"/>
+                                <line x1="88" y1="0" x2="64" y2="80" stroke="#d1c0a3" stroke-width="1.5"/>
+                            </svg>
+                            <span class="small muted">修复前：泛黄折痕</span>
+                        </div>
+                        <div style="border:1px solid #9c3d33;background:#fbf8f1;padding:0.75rem;text-align:center;">
+                            <svg viewBox="0 0 120 80" width="100%" height="68" role="img" aria-label="修复后清晰还原示意">
+                                <rect width="120" height="80" fill="#f7f1e6"/>
+                                <circle cx="60" cy="30" r="14" fill="#5d6f55"/>
+                                <path d="M36 74 C36 52,84 52,84 74" fill="#5d6f55"/>
+                            </svg>
+                            <span class="small" style="color:#9c3d33;">修复后：高清原图</span>
+                        </div>
+                    </div>
+                    <p class="small muted">交付物：高清无损 PNG + 打印级 JPEG + 修复前后对比图；保留自然年代质感，不做失真磨皮。</p>
+                </article>
+                <article class="card">
+                    <h3>生平文稿 · 叙事排版样例</h3>
+                    <blockquote style="margin:0.75rem 0;padding:0.75rem 0.9rem;background:#fbf8f1;border-left:3px solid #9c3d33;font-size:0.9rem;line-height:1.7;">
+                        “一九五八年秋，父亲带着一只藤箱从苏州北上，在机修车间一干便是三十六年。家里至今留着他手写的笔记……”
+                    </blockquote>
+                    <p class="small muted">交付物：约 1500–3500 字生平长文 + 可直接导入纪念馆的 Markdown/可打印排版本，含 1 次全家审校修改。</p>
+                </article>
+                <article class="card">
+                    <h3>家族数字档案 · 整卷目录</h3>
+                    <ul class="small" style="margin:0.75rem 0;padding-left:1.1rem;line-height:1.75;">
+                        <li>01_世系谱图与称谓总表（PDF + SVG）</li>
+                        <li>02_家族大事年表与迁徙路线</li>
+                        <li>03_老照片高清扫描与语音旁白合集</li>
+                        <li>04_整族离线备份 ZIP（脱网永久可阅读）</li>
+                    </ul>
+                    <p class="small muted">交付物：线上家族空间完整录入 + 离线归档包，数据完全归家族所有。</p>
+                </article>
+            </div>
+        </div>
+    </section>
+
+    <?php if (!empty($myRequests)): ?>
+    <section class="section" id="my-service-requests">
+        <div class="shell">
+            <div class="page-head" style="padding:0 0 1rem;">
+                <p class="eyebrow">透明进度</p>
+                <h2>我的服务预约与报价确认</h2>
+                <p class="muted">工作人员更新书面报价或上传样稿说明后，你可以在此核对并一键确认。</p>
+            </div>
+            <?php
+            $typeNames = [
+                'photo_restore' => '老照片修复',
+                'memorial_video' => '纪念视频',
+                'life_archive' => '生平文章整理',
+                'family_archive' => '家族数字档案',
+                'institution' => '机构合作',
+                'other' => '其他',
+            ];
+            ?>
+            <div class="table-wrap" style="border:1px solid var(--line);border-radius:var(--radius);">
+                <table class="table">
+                    <thead>
+                        <tr><th>预约编号</th><th>服务类型</th><th>当前阶段</th><th>书面报价</th><th>样稿与备注</th><th>操作</th></tr>
+                    </thead>
+                    <tbody>
+                    <?php foreach ($myRequests as $req): ?>
+                        <?php $stage = (string) ($req['delivery_stage'] ?? 'submitted'); ?>
+                        <tr>
+                            <td>#<?= (int) $req['id'] ?><br><span class="small muted"><?= e(substr((string) $req['created_at'], 0, 10)) ?></span></td>
+                            <td><?= e($typeNames[$req['service_type']] ?? (string) $req['service_type']) ?></td>
+                            <td><strong><?= e($deliveryStages[$stage] ?? $stage) ?></strong></td>
+                            <td>
+                                <?php if (isset($req['quoted_price_cents']) && $req['quoted_price_cents'] !== null): ?>
+                                    <?= e(format_price((int) $req['quoted_price_cents'])) ?>
+                                    <?php if (!empty($req['quote_note'])): ?><div class="small muted"><?= e((string) $req['quote_note']) ?></div><?php endif; ?>
+                                <?php else: ?>
+                                    <span class="muted small">待评估书面报价</span>
+                                <?php endif; ?>
+                            </td>
+                            <td class="small">
+                                <?php if (!empty($req['sample_note'])): ?>
+                                    <?= e((string) $req['sample_note']) ?>
+                                <?php else: ?>
+                                    <span class="muted">—</span>
+                                <?php endif; ?>
+                            </td>
+                            <td>
+                                <?php if (in_array($stage, ['quoted', 'sample_ready'], true)): ?>
+                                    <form method="post" action="<?= e(url('/services/requests/' . (int) $req['id'] . '/confirm')) ?>">
+                                        <?= csrf_field() ?>
+                                        <button type="submit" class="button button--small"><?= $stage === 'quoted' ? '确认书面报价' : '确认样稿验收' ?></button>
+                                    </form>
+                                <?php elseif (!empty($req['customer_confirmed_at'])): ?>
+                                    <span class="small muted">已确认 · <?= e(substr((string) $req['customer_confirmed_at'], 0, 10)) ?></span>
+                                <?php else: ?>
+                                    <span class="small muted">跟进中</span>
+                                <?php endif; ?>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+    <?php endif; ?>
+
     <section class="section section--tint">
         <div class="shell">
             <div class="page-head" style="padding:0 0 1.4rem;">

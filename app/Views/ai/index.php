@@ -44,6 +44,39 @@ $familyId = (int) $family['id'];
             <button class="button" type="submit">创建任务</button>
         </form>
     </section>
+
+    <section class="section section--tight">
+        <h2>批量家书 / 档案一键建单</h2>
+        <form class="form card" method="post" action="<?= e(url('/families/' . $familyId . '/ai/batch-workflows')) ?>">
+            <?= csrf_field() ?>
+            <div class="field">
+                <label for="batch-type">批量整理方式</label>
+                <select id="batch-type" name="type">
+                    <option value="extract_facts">人物与事件提取（推荐）</option>
+                    <option value="ocr_document">文档 OCR 识别整理</option>
+                    <option value="biography_draft">人物传记草稿</option>
+                </select>
+            </div>
+            <?php if (!empty($archives)): ?>
+            <div class="field">
+                <label>勾选已有家族档案（最多一次 10 份）</label>
+                <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:0.4rem;">
+                    <?php foreach (array_slice($archives, 0, 12) as $arch): ?>
+                        <label class="small" style="display:flex;align-items:center;gap:0.4rem;">
+                            <input type="checkbox" name="archive_ids[]" value="<?= (int) $arch['id'] ?>">
+                            <span><?= e($arch['title']) ?></span>
+                        </label>
+                    <?php endforeach; ?>
+                </div>
+            </div>
+            <?php endif; ?>
+            <div class="field">
+                <label for="bulk-text">或粘贴多封老家书 / 多段资料（用单独一行 <code>---</code> 分隔）</label>
+                <textarea id="bulk-text" name="bulk_text" rows="5" placeholder="第一封家书内容&#10;---&#10;第二封家书内容"></textarea>
+            </div>
+            <button class="button button--small" type="submit">批量创建整理任务</button>
+        </form>
+    </section>
     <?php endif; ?>
 
     <section class="section section--tight">
@@ -84,6 +117,14 @@ $familyId = (int) $family['id'];
                     <form method="post" action="<?= e(url('/ai/facts/' . (int) $fact['id'] . '/review')) ?>" style="display:inline;">
                         <?= csrf_field() ?>
                         <input type="hidden" name="status" value="disputed"><button class="button button--ghost button--small" type="submit">标记争议</button>
+                    </form>
+                <?php endif; ?>
+                <?php if ((($fact['review_status'] ?? '') === 'approved' || ($fact['verification_status'] ?? '') === 'confirmed') && Policy::can('timeline.edit', ['family_id' => $familyId, 'family' => $family], Auth::user())): ?>
+                    <?php $suggestedDate = AiWorkflowService::extractDateFromText((string) ($fact['fact_content'] ?? '')) ?? date('Y-m-d'); ?>
+                    <form method="post" action="<?= e(url('/ai/facts/' . (int) $fact['id'] . '/promote-timeline')) ?>" style="display:inline-flex;gap:0.4rem;align-items:center;margin-left:0.5rem;flex-wrap:wrap;">
+                        <?= csrf_field() ?>
+                        <input type="date" name="event_date" value="<?= e($suggestedDate) ?>" style="padding:0.2rem 0.4rem;font-size:0.85rem;">
+                        <button class="button button--small" type="submit">写入家族时间轴</button>
                     </form>
                 <?php endif; ?>
             </div>
