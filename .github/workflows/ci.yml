@@ -506,12 +506,17 @@ jobs:
           if [ -n '${{ github.event.inputs.production_preflight_report_path }}' ]; then
             echo "PRODUCTION_PREFLIGHT_REPORT=${{ github.event.inputs.production_preflight_report_path }}" >> "$GITHUB_ENV"
           fi
+      - name: Resolve application version
+        run: |
+          VERSION="$(php -r 'define("BASE_PATH", getcwd()); require "app/bootstrap.php"; echo APP_VERSION;')"
+          test -n "$VERSION"
+          echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
       - name: Run release gate (never creates a tag or release)
         env:
           PRODUCTION_EVIDENCE_HMAC_KEY: ${{ secrets.PRODUCTION_EVIDENCE_HMAC_KEY }}
         run: |
           php bin/release-gate.php \
-            --expect-version=v2.1.9 \
+            --expect-version="$APP_VERSION" \
             --expected-run-id="$GITHUB_RUN_ID" \
             --expected-run-attempt="$GITHUB_RUN_ATTEMPT" \
             --expected-sha="$GITHUB_SHA" \
