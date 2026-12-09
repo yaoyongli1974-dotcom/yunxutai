@@ -97,6 +97,8 @@ final class Router
             'api-auth' => ApiAuth::resolve() !== null
                 ? null
                 : \App\Api\Api::error('unauthorized', '请先登录', 401),
+            // 公开读取端点：带 Bearer 时解析身份，未带时按匿名继续。
+            'api-optional-auth' => $this->optionalApiAuth(),
             'api-admin' => ApiAuth::resolve() !== null
                 ? (Auth::isAdmin()
                     ? null
@@ -104,5 +106,11 @@ final class Router
                 : \App\Api\Api::error('unauthorized', '请先登录', 401),
             default => throw new \RuntimeException('Unknown middleware: ' . $name),
         };
+    }
+
+    private function optionalApiAuth(): null
+    {
+        ApiAuth::resolve();
+        return null;
     }
 }

@@ -153,7 +153,7 @@ function createMemorial(payload) {
 /* ------------------------------------------------------------------ */
 
 /** GET /manage/memorials/{id}/members —— 成员列表 + 待接受邀请。 */
-function listMembers(memorialId) {
+function listMemorialMembers(memorialId) {
   return request.get(BASE + '/manage/memorials/' + idPath(memorialId) + '/members');
 }
 
@@ -197,7 +197,7 @@ function revokeInvitation(memorialId, invitationId) {
 function listFamilies() { return request.get(BASE + '/families'); }
 function createFamily(payload) { return request.post(BASE + '/families', payload); }
 function getFamily(id) { return request.get(BASE + '/families/' + idPath(id)); }
-function listMembers(id) { return request.get(BASE + '/families/' + idPath(id) + '/members'); }
+function listFamilyMembers(id) { return request.get(BASE + '/families/' + idPath(id) + '/members'); }
 function inviteFamilyMember(id, payload) { return request.post(BASE + '/families/' + idPath(id) + '/invitations', payload); }
 function acceptInvitation(token) { return request.post(BASE + '/invitations/accept', { token: token }); }
 function listPersons(id) { return request.get(BASE + '/families/' + idPath(id) + '/persons'); }
@@ -255,7 +255,7 @@ module.exports = {
   // manage
   listManagedMemorials: listManagedMemorials,
   createMemorial: createMemorial,
-  listMembers: listMembers,
+  listMemorialMembers: listMemorialMembers,
   inviteMember: inviteMember,
   updateMemberRole: updateMemberRole,
   removeMember: removeMember,
@@ -264,7 +264,7 @@ module.exports = {
   listFamilies: listFamilies,
   createFamily: createFamily,
   getFamily: getFamily,
-  listFamilyMembers: listMembers,
+  listFamilyMembers: listFamilyMembers,
   inviteFamilyMember: inviteFamilyMember,
   acceptInvitation: acceptInvitation,
   listPersons: listPersons,

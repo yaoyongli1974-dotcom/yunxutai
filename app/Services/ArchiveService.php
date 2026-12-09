@@ -16,8 +16,8 @@ use App\Core\Storage;
  */
 final class ArchiveService
 {
-    private const PRIVACY = ['private', 'family', 'public'];
-    private const TYPES = ['photo', 'document', 'audio', 'video', 'letter', 'certificate', 'other'];
+    public const PRIVACY = ['private', 'family', 'public'];
+    public const TYPES = ['photo', 'document', 'audio', 'video', 'letter', 'certificate', 'other'];
 
     private static function context(int $familyId, ?array $resource = null, ?array $family = null): array
     {
@@ -41,46 +41,72 @@ final class ArchiveService
         return $family;
     }
 
-    /** @return array<string, string> */
-    private static function normalize(array $data, bool $creating): array
+    /**
+     * 部分更新契约：创建时套用默认值；更新时只覆盖请求中显式出现的字段，
+     * 避免旧表单未提交的字段被默认值清空。
+     *
+     * @param array<string,mixed> $data
+     * @param array<string,mixed>|null $existing
+     * @return array<string, mixed>
+     */
+    private static function normalize(array $data, bool $creating, ?array $existing = null): array
     {
-        $title = trim((string) ($data['title'] ?? ''));
-        if ($title === '' || mb_strlen($title) > 180) {
-            throw new HttpException(422, '档案标题不能为空且不能超过 180 字');
+        $out = [];
+
+        if ($creating || array_key_exists('title', $data)) {
+            $title = trim((string) ($data['title'] ?? ''));
+            if ($title === '' || mb_strlen($title) > 180) {
+                throw new HttpException(422, '档案标题不能为空且不能超过 180 字');
+            }
+            $out['title'] = $title;
         }
-        $privacy = (string) ($data['privacy'] ?? 'private');
-        if (!in_array($privacy, self::PRIVACY, true)) {
-            throw new HttpException(422, '无效的隐私设置');
+
+        if ($creating || array_key_exists('privacy', $data)) {
+            $privacy = (string) ($data['privacy'] ?? ($creating ? 'private' : ($existing['privacy'] ?? 'private')));
+            if (!in_array($privacy, self::PRIVACY, true)) {
+                throw new HttpException(422, '无效的隐私设置');
+            }
+            $out['privacy'] = $privacy;
         }
-        $type = (string) ($data['archive_type'] ?? 'document');
-        if (!in_array($type, self::TYPES, true)) {
-            throw new HttpException(422, '无效的档案类型');
+
+        if ($creating || array_key_exists('archive_type', $data)) {
+            $type = (string) ($data['archive_type'] ?? ($creating ? 'document' : ($existing['archive_type'] ?? 'document')));
+            if (!in_array($type, self::TYPES, true)) {
+                throw new HttpException(422, '无效的档案类型');
+            }
+            $out['archive_type'] = $type;
         }
-        $date = trim((string) ($data['event_date'] ?? ''));
-        if ($date !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
-            throw new HttpException(422, '日期格式不正确');
+
+        if ($creating || array_key_exists('event_date', $data)) {
+            $date = trim((string) ($data['event_date'] ?? ''));
+            if ($date !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+                throw new HttpException(422, '日期格式不正确');
+            }
+            $out['event_date'] = $date !== '' ? $date : null;
         }
-        $source = (string) ($data['source_type'] ?? 'user_input');
-        if (!in_array($source, ['user_input', 'imported', 'archive_ocr', 'oral_history', 'ai_extraction'], true)) {
-            throw new HttpException(422, '无效的来源类型');
+
+        if ($creating || array_key_exists('source_type', $data)) {
+            $source = (string) ($data['source_type'] ?? ($creating ? 'user_input' : ($existing['source_type'] ?? 'user_input')));
+            if (!in_array($source, ['user_input', 'imported', 'archive_ocr', 'oral_history', 'ai_extraction'], true)) {
+                throw new HttpException(422, '无效的来源类型');
+            }
+            $out['source_type'] = $source;
         }
-        $out = [
-            'title' => $title,
-            'description' => trim((string) ($data['description'] ?? '')) ?: null,
-            'archive_type' => $type,
-            'event_date' => $date !== '' ? $date : null,
-            'location' => trim((string) ($data['location'] ?? '')) ?: null,
-            'source_type' => $source,
-            'source_description' => trim((string) ($data['source_description'] ?? '')) ?: null,
-            'privacy' => $privacy,
-        ];
-        if (!$creating) {
-            $status = (string) ($data['status'] ?? 'active');
+
+        foreach (['description', 'location', 'source_description'] as $field) {
+            if ($creating || array_key_exists($field, $data)) {
+                $out[$field] = trim((string) ($data[$field] ?? '')) ?: null;
+            }
+        }
+
+        if (!$creating && array_key_exists('status', $data)) {
+            $status = (string) $data['status'];
             if (!in_array($status, ['active', 'archived'], true)) {
                 throw new HttpException(422, '无效的档案状态');
             }
             $out['status'] = $status;
         }
+
         return $out;
     }
 
@@ -114,8 +140,14 @@ final class ArchiveService
             $privacy = ['public'];
         }
         $placeholders = implode(',', array_fill(0, count($privacy), '?'));
-        $params = [$familyId, ...$privacy];
-        $sql = "SELECT * FROM archives WHERE family_id = ? AND status IN ('active','archived') AND privacy IN ({$placeholders})";
+        $statuses = ['active', 'archived'];
+        if ($role !== null) {
+            // 待删除审核中的档案仍需对家族成员可见，否则删除申请提交后入口立即消失。
+            $statuses[] = 'delete_requested';
+        }
+        $statusPlaceholders = implode(',', array_fill(0, count($statuses), '?'));
+        $params = [$familyId, ...$statuses, ...$privacy];
+        $sql = "SELECT * FROM archives WHERE family_id = ? AND status IN ({$statusPlaceholders}) AND privacy IN ({$placeholders})";
         if ($search !== '') {
             $sql .= ' AND (title LIKE ? OR description LIKE ?)';
             $like = '%' . $search . '%';
@@ -129,7 +161,7 @@ final class ArchiveService
     public static function getVisible(?array $user, int $archiveId): ?array
     {
         $archive = Db::fetch(
-            "SELECT * FROM archives WHERE id = ? AND status IN ('active','archived') AND deleted_at IS NULL LIMIT 1",
+            "SELECT * FROM archives WHERE id = ? AND status IN ('active','archived','delete_requested') AND deleted_at IS NULL LIMIT 1",
             [$archiveId]
         );
         if ($archive === null) {
@@ -138,6 +170,11 @@ final class ArchiveService
         $familyId = (int) $archive['family_id'];
         $family = FamilyService::find($familyId);
         if ($family === null) {
+            return null;
+        }
+        if ((string) $archive['status'] === 'delete_requested'
+            && Policy::familyRole($familyId, $user === null ? null : (int) $user['id']) === null) {
+            // 删除申请只向家族内部暴露状态，非成员/访客仍按不存在处理。
             return null;
         }
         if (!Policy::can(
@@ -150,7 +187,8 @@ final class ArchiveService
         return $archive;
     }
 
-    public static function update(?array $user, int $archiveId, array $data): void
+    /** @return int|null 开启双人共审时返回归档待审批提案 ID，否则 null */
+    public static function update(?array $user, int $archiveId, array $data): ?int
     {
         $archive = self::getVisible($user, $archiveId);
         if ($archive === null) {
@@ -160,7 +198,23 @@ final class ArchiveService
         if (in_array((string) $archive['status'], ['deleted', 'delete_requested'], true)) {
             throw new HttpException(422, '当前状态不可编辑');
         }
-        $fields = self::normalize($data, false);
+        $fields = self::normalize($data, false, $archive);
+        $archiveProposal = null;
+        if (isset($fields['status']) && (string) $fields['status'] === 'archived'
+            && (string) $archive['status'] !== 'archived') {
+            $archiveProposal = DualApprovalService::submitIfRequired(
+                $user ?? [],
+                (int) $archive['family_id'],
+                'archive.archive',
+                'archive',
+                $archiveId,
+                [],
+                '通过档案编辑表单提交归档变更'
+            );
+            if ($archiveProposal !== null) {
+                unset($fields['status']);
+            }
+        }
         Db::transaction(function () use ($user, $archive, $archiveId, $data, $fields): void {
             Db::fetchAll('SELECT id FROM archives WHERE id = ? FOR UPDATE', [$archiveId]);
             $nextVersion = (int) Db::value(
@@ -180,6 +234,7 @@ final class ArchiveService
             Db::update('archives', $fields, 'id = ?', [$archiveId]);
             Audit::log('archive.update', 'archive', $archiveId, ['family_id' => (int) $archive['family_id'], 'version' => $nextVersion]);
         });
+        return $archiveProposal;
     }
 
     /** @return array{disk_path:string, original_name:string, mime:string, size_bytes:int, sha256:string, kind:string} */

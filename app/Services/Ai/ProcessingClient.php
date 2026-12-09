@@ -90,6 +90,7 @@ final class ProcessingClient
         // v2.1.5：响应体上限与请求文件大小上限分离，全链路统一为 8 MiB。
         $responseMaxBytes = 8388608;
         $tooLarge = [0, false];
+        $body = '';
         $size = (int) (@filesize($absolutePath) ?: 0);
         if ($size <= 0 || $size > $maxBytes) {
             throw new ProcessingException('file_too_large', '待处理文件超过大小限制或为空');
@@ -138,25 +139,29 @@ final class ProcessingClient
             CURLOPT_MAXREDIRS => 0,
             CURLOPT_RESOLVE => [$target['host'] . ':' . $target['port'] . ':' . $target['ip']],
             CURLOPT_NOSIGNAL => true,
-            // v2.1.5：累计字节数由本次请求持有，超限设置专用标记并中止传输。
-            CURLOPT_WRITEFUNCTION => static function ($ch, string $chunk) use ($responseMaxBytes, &$tooLarge): int {
+            // v2.5.0：WRITEFUNCTION 会接管响应体，必须自行缓存，否则 curl_exec 只返回 true。
+            CURLOPT_WRITEFUNCTION => static function ($ch, string $chunk) use ($responseMaxBytes, &$tooLarge, &$body): int {
                 $len = strlen($chunk);
                 $tooLarge[0] += $len;
                 if ($tooLarge[0] > $responseMaxBytes) {
                     $tooLarge[1] = true;
                     return 0;
                 }
+                $body .= $chunk;
                 return $len;
             },
         ];
         if (defined('CURLOPT_PROTOCOLS')) {
-            $options[CURLOPT_PROTOCOLS] = CURLPROTO_HTTPS;
+            // 仅隔离测试允许 loopback HTTP（由 validateEndpoint 统一裁决）；生产仍只允许 HTTPS。
+            $options[CURLOPT_PROTOCOLS] = $target['scheme'] === 'http'
+                ? CURLPROTO_HTTP
+                : CURLPROTO_HTTPS;
         }
         if (defined('CURLOPT_REDIR_PROTOCOLS')) {
             $options[CURLOPT_REDIR_PROTOCOLS] = 0;
         }
         curl_setopt_array($ch, $options);
-        $raw = curl_exec($ch);
+        $executed = curl_exec($ch);
         $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
         $error = curl_error($ch);
         $errno = curl_errno($ch);
@@ -166,7 +171,7 @@ final class ProcessingClient
             // 超限是确定性失败，不重试；错误摘要不含响应正文或凭证。
             throw new ProcessingException('response_too_large', 'Provider 响应体超过最大限制');
         }
-        if ($raw === false || $errno !== 0) {
+        if ($executed === false || $errno !== 0) {
             // libcurl 28 = 操作超时：区分连接阶段与读取阶段；错误原文不含凭证，仅截断记录。
             if ($errno === 28) {
                 $category = str_contains(strtolower($error), 'connect') ? 'connect_timeout' : 'read_timeout';
@@ -194,7 +199,7 @@ final class ProcessingClient
             // 5xx 一律登记为 RECONCILIATION_REQUIRED，绝不盲目重发。
             throw new ProcessingException('server_error', 'Provider 返回异常状态（' . $status . '）', $status >= 500);
         }
-        $decoded = json_decode((string) $raw, true);
+        $decoded = json_decode($body, true);
         if (!is_array($decoded)) {
             throw new ProcessingException('invalid_response', 'Provider 返回内容不是合法 JSON');
         }
@@ -251,9 +256,12 @@ final class ProcessingClient
             throw new ProcessingException('unsupported_file', '待处理文件不存在或不可读');
         }
         $real = realpath($absolutePath);
-        $root = dirname(__DIR__, 2) . '/storage';
-        $tmp = sys_get_temp_dir();
-        if ($real === false || !(str_starts_with($real, $root) || str_starts_with($real, $tmp))) {
+        // v2.5.0：原 dirname(__DIR__, 2) 从 app/Services/Ai 得到 app/storage，真实目录在项目根 storage。
+        $root = rtrim((string) config('storage.path', (defined('BASE_PATH') ? BASE_PATH : dirname(__DIR__, 3)) . '/storage'), '/');
+        $tmp = rtrim((string) sys_get_temp_dir(), '/');
+        $inRoot = $real !== false && ($real === $root || str_starts_with($real, $root . DIRECTORY_SEPARATOR));
+        $inTmp = $real !== false && ($real === $tmp || str_starts_with($real, $tmp . DIRECTORY_SEPARATOR));
+        if ($real === false || !($inRoot || $inTmp)) {
             throw new ProcessingException('unsupported_file', '待处理文件不在允许的存储目录');
         }
         $detected = function_exists('finfo_file')

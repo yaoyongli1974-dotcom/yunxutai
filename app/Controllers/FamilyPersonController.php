@@ -78,19 +78,53 @@ final class FamilyPersonController
             throw new HttpException(404, '人物不存在');
         }
         $family = $this->family($request, (int) $id, 'family.view');
+        $user = Auth::user();
+        $canEdit = Policy::can('person.edit', ['family_id' => (int) $id, 'family' => $family], $user);
+
+        $links = Db::fetchAll(
+            'SELECT l.*, m.title AS memorial_title, m.slug AS memorial_slug,
+                    m.status AS memorial_status, m.visibility AS memorial_visibility,
+                    m.verification_status AS memorial_verification
+             FROM person_memorial_links l JOIN memorials m ON m.id = l.memorial_id
+             WHERE l.person_id = ? AND l.status = ? ORDER BY l.id',
+            [(int) $personId, 'active']
+        );
+        $links = array_values(array_filter($links, static fn (array $link): bool => Policy::canView([
+            'id' => (int) $link['memorial_id'],
+            'status' => (string) $link['memorial_status'],
+            'visibility' => (string) $link['memorial_visibility'],
+            'verification_status' => (string) $link['memorial_verification'],
+        ], $user)));
+
+        $memorials = [];
+        if ($canEdit) {
+            if (($user['role'] ?? '') === 'admin') {
+                $memorials = Db::fetchAll(
+                    "SELECT * FROM memorials WHERE status = 'active' ORDER BY id LIMIT 200"
+                );
+            } else {
+                $memorials = Db::fetchAll(
+                    "SELECT m.* FROM memorials m
+                     JOIN memorial_members mm ON mm.memorial_id = m.id
+                     WHERE m.status = 'active' AND mm.user_id = ? AND mm.status = 'active'
+                     ORDER BY m.id LIMIT 200",
+                    [(int) $user['id']]
+                );
+            }
+            $memorials = array_values(array_filter(
+                $memorials,
+                static fn (array $memorial): bool => Policy::canEdit($memorial, $user)
+            ));
+        }
+
         return View::render('family/persons/show', [
             'title' => (string) $person['name'],
             'family' => $family,
             'person' => $person,
-            'canEdit' => Policy::can('person.edit', ['family_id' => (int) $id, 'family' => $family], Auth::user()),
-            'links' => Db::fetchAll(
-                'SELECT l.*, m.title AS memorial_title, m.slug AS memorial_slug
-                 FROM person_memorial_links l JOIN memorials m ON m.id = l.memorial_id
-                 WHERE l.person_id = ? AND l.status = ? ORDER BY l.id',
-                [(int) $personId, 'active']
-            ),
-            'memorials' => Db::fetchAll('SELECT id, title FROM memorials WHERE status = ? ORDER BY id LIMIT 200', ['active']),
-            'branches' => GenealogyService::branches(Auth::user(), (int) $id),
+            'canEdit' => $canEdit,
+            'links' => $links,
+            'memorials' => $memorials,
+            'branches' => GenealogyService::branches($user, (int) $id),
             'assigned' => array_column(
                 Db::fetchAll('SELECT branch_id FROM person_branch_members WHERE person_id = ?', [(int) $personId]),
                 'branch_id'

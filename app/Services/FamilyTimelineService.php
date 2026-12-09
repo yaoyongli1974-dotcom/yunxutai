@@ -58,6 +58,27 @@ final class FamilyTimelineService
         return $id;
     }
 
+    /**
+     * 当前用户在家族内可见的事件隐私级别。
+     * 访客仅公开；普通成员含家族内可见；馆主/管理员可见全部。
+     *
+     * @param array<string,mixed>|null $user
+     * @param array<string,mixed> $family
+     * @return list<string>
+     */
+    public static function allowedPrivacies(?array $user, array $family): array
+    {
+        $familyId = (int) ($family['id'] ?? 0);
+        $role = Policy::familyRole($familyId, (int) ($user['id'] ?? 0));
+        if (in_array($role, ['owner', 'admin'], true)) {
+            return ['private', 'family', 'public'];
+        }
+        if ($role !== null) {
+            return ['family', 'public'];
+        }
+        return ($family['privacy'] ?? '') === 'public' ? ['public'] : [];
+    }
+
     /** 访客只能看到公开家族中的公开事件；成员按角色可见。 */
     public static function events(?array $user, int $familyId, string $type = '', int $limit = 200): array
     {
@@ -65,15 +86,14 @@ final class FamilyTimelineService
         if ($family === null) {
             return [];
         }
-        $member = Policy::familyRole($familyId, (int) ($user['id'] ?? 0)) !== null;
-        $sql = 'SELECT e.* FROM family_events e WHERE e.family_id = ? AND e.status = ?';
-        $params = [$familyId, 'active'];
-        if (!$member) {
-            if (($family['privacy'] ?? '') !== 'public') {
-                return [];
-            }
-            $sql .= " AND e.privacy = 'public'";
+        $allowed = self::allowedPrivacies($user, $family);
+        if ($allowed === []) {
+            return [];
         }
+        $placeholders = implode(',', array_fill(0, count($allowed), '?'));
+        $sql = "SELECT e.* FROM family_events e
+                WHERE e.family_id = ? AND e.status = ? AND e.privacy IN ({$placeholders})";
+        $params = array_merge([$familyId, 'active'], $allowed);
         if ($type !== '') {
             $sql .= ' AND e.event_type = ?';
             $params[] = mb_substr($type, 0, 40);

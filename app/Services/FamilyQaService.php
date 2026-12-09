@@ -98,7 +98,15 @@ final class FamilyQaService
 
         $mode = 'local_rag';
         $answer = '';
-        $client = AiClientFactory::makeFor('text');
+        $aiEnabled = AiClientFactory::enabled();
+        $client = null;
+        if ($aiEnabled) {
+            try {
+                $client = AiClientFactory::makeFor('text');
+            } catch (\Throwable) {
+                $client = null;
+            }
+        }
         if ($client !== null) {
             try {
                 $system = '你是严谨的家族史档案助理。你只能依据下方给出的已审核[来源N]资料回答问题，'
@@ -134,6 +142,7 @@ final class FamilyQaService
             'answer' => $answer,
             'citations' => $citations,
             'mode' => $mode,
+            'ai_enabled' => $aiEnabled,
         ];
     }
 

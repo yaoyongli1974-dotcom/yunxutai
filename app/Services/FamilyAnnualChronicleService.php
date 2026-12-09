@@ -36,34 +36,50 @@ final class FamilyAnnualChronicleService
         $dateStart = sprintf('%04d-01-01', $year);
         $dateEnd = sprintf('%04d-12-31', $year);
 
+        $role = Policy::familyRole($familyId, (int) ($user['id'] ?? 0));
+        $isAdmin = in_array($role, ['owner', 'admin'], true);
+        $archivePrivacies = $isAdmin ? [] : ($role !== null ? ['family', 'public'] : ['public']);
+        $eventPrivacies = FamilyTimelineService::allowedPrivacies($user, $family);
+
+        $archiveWhere = "family_id = ? AND status IN ('active','archived') AND created_at BETWEEN ? AND ?";
+        $archiveParams = [$familyId, $start, $end];
+        if ($archivePrivacies !== []) {
+            $archiveWhere .= ' AND privacy IN (' . implode(',', array_fill(0, count($archivePrivacies), '?')) . ')';
+            $archiveParams = array_merge($archiveParams, $archivePrivacies);
+        }
         $newArchivesCount = (int) Db::value(
-            "SELECT COUNT(*) FROM archives WHERE family_id = ? AND status <> 'deleted' AND created_at BETWEEN ? AND ?",
-            [$familyId, $start, $end]
+            "SELECT COUNT(*) FROM archives WHERE {$archiveWhere}",
+            $archiveParams
         );
         $archives = Db::fetchAll(
             "SELECT id, title, archive_type, event_date, created_at FROM archives
-             WHERE family_id = ? AND status <> 'deleted' AND created_at BETWEEN ? AND ?
+             WHERE {$archiveWhere}
              ORDER BY created_at DESC LIMIT 12",
-            [$familyId, $start, $end]
+            $archiveParams
         );
 
+        $fileWhere = "a.family_id = ? AND a.status IN ('active','archived') AND af.created_at BETWEEN ? AND ?";
+        $fileParams = [$familyId, $start, $end];
+        if ($archivePrivacies !== []) {
+            $fileWhere .= ' AND a.privacy IN (' . implode(',', array_fill(0, count($archivePrivacies), '?')) . ')';
+            $fileParams = array_merge($fileParams, $archivePrivacies);
+        }
         $newFilesCount = (int) Db::value(
             "SELECT COUNT(*) FROM archive_files af
              JOIN archives a ON a.id = af.archive_id
-             WHERE a.family_id = ? AND a.status <> 'deleted' AND af.created_at BETWEEN ? AND ?",
-            [$familyId, $start, $end]
+             WHERE {$fileWhere}",
+            $fileParams
         );
 
-        $newPersonsCount = (int) Db::value(
-            'SELECT COUNT(*) FROM family_persons WHERE family_id = ? AND deleted_at IS NULL AND created_at BETWEEN ? AND ?',
-            [$familyId, $start, $end]
-        );
-        $persons = Db::fetchAll(
-            'SELECT id, name, birth_date, death_date, created_at FROM family_persons
+        $personRows = Db::fetchAll(
+            'SELECT * FROM family_persons
              WHERE family_id = ? AND deleted_at IS NULL AND created_at BETWEEN ? AND ?
-             ORDER BY created_at DESC LIMIT 12',
+             ORDER BY created_at DESC',
             [$familyId, $start, $end]
         );
+        $personRows = FamilyPersonService::visibleRows($user, $personRows);
+        $newPersonsCount = count($personRows);
+        $persons = array_slice($personRows, 0, 12);
 
         $confirmedRelationsCount = (int) Db::value(
             "SELECT COUNT(*) FROM person_relationships
@@ -71,14 +87,22 @@ final class FamilyAnnualChronicleService
             [$familyId, $start, $end]
         );
 
-        $events = Db::fetchAll(
-            "SELECT id, title, description, event_date, location FROM family_events
-             WHERE family_id = ? AND status = 'active'
-               AND ((created_at BETWEEN ? AND ?) OR (event_date BETWEEN ? AND ?))
-             ORDER BY event_date ASC, id ASC LIMIT 20",
-            [$familyId, $start, $end, $dateStart, $dateEnd]
-        );
-        $newEventsCount = count($events);
+        if ($eventPrivacies === []) {
+            $events = [];
+            $newEventsCount = 0;
+        } else {
+            $eventPlaceholders = implode(',', array_fill(0, count($eventPrivacies), '?'));
+            $eventWhere = "family_id = ? AND status = 'active' AND privacy IN ({$eventPlaceholders})
+               AND ((created_at BETWEEN ? AND ?) OR (event_date BETWEEN ? AND ?))";
+            $eventParams = array_merge([$familyId], $eventPrivacies, [$start, $end, $dateStart, $dateEnd]);
+            $newEventsCount = (int) Db::value("SELECT COUNT(*) FROM family_events WHERE {$eventWhere}", $eventParams);
+            $events = Db::fetchAll(
+                "SELECT id, title, description, event_date, location FROM family_events
+                 WHERE {$eventWhere}
+                 ORDER BY event_date ASC, id ASC LIMIT 20",
+                $eventParams
+            );
+        }
 
         $oralSegmentsCount = (int) Db::value(
             "SELECT COUNT(*) FROM oral_history_segments s
@@ -101,7 +125,7 @@ final class FamilyAnnualChronicleService
                 array_merge($linkedMemorialIds, [$start, $end])
             );
             $memorialMessages = (int) Db::value(
-                "SELECT COUNT(*) FROM messages WHERE memorial_id IN ({$placeholders}) AND status = 'visible' AND created_at BETWEEN ? AND ?",
+                "SELECT COUNT(*) FROM messages WHERE memorial_id IN ({$placeholders}) AND status = 'visible' AND visibility = 'public' AND created_at BETWEEN ? AND ?",
                 array_merge($linkedMemorialIds, [$start, $end])
             );
         }

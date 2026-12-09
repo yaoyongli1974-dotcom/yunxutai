@@ -94,7 +94,7 @@ final class CalendarSubscriptionService
 
         $userId = (int) $sub['user_id'];
         $familyId = $sub['family_id'] !== null ? (int) $sub['family_id'] : null;
-        $events = AnniversaryReminderService::upcomingForUser($userId, 365);
+        $events = AnniversaryReminderService::upcomingForUser($userId, 365, null, null);
         if ($familyId !== null) {
             $prefix = '/families/' . $familyId . '/';
             $events = array_values(array_filter(
@@ -102,6 +102,8 @@ final class CalendarSubscriptionService
                 static fn (array $ev): bool => $ev['kind'] === 'festival' || str_starts_with((string) $ev['link'], $prefix)
             ));
         }
+        // 先过滤再限量，避免其它家族事件占满固定 12 条导致家庭日历为空；同时控制响应体积。
+        $events = array_slice($events, 0, 500);
 
         $calName = self::escapeText((string) $sub['label']);
         $lines = [

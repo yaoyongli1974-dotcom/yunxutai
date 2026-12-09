@@ -1,3 +1,10 @@
+<?php
+/** @var array<string,mixed> $memorial */
+/** @var list<array<string,mixed>> $media */
+/** @var bool $isMember */
+$photos = array_values(array_filter($media, static fn (array $item): bool => ($item['kind'] ?? '') === 'photo'));
+$others = array_values(array_filter($media, static fn (array $item): bool => ($item['kind'] ?? '') !== 'photo'));
+?>
 <article>
     <div class="shell">
         <div class="page-head">
@@ -6,12 +13,12 @@
                 <span class="crumbs__sep" aria-hidden="true">·</span>
                 <a href="<?= e(url('/m/' . $memorial['slug'])) ?>"><?= e($memorial['title']) ?></a>
                 <span class="crumbs__sep" aria-hidden="true">·</span>
-                <span>影像</span>
+                <span>影音与文献</span>
             </nav>
-            <p class="eyebrow"><?= e((string) $memorial['full_name']) ?> 的影像</p>
-            <h1>相册</h1>
-            <p class="page-head__meta"><?= $photos !== [] ? '点击任意一张查看大图，共 ' . count($photos) . ' 张。' : '' ?>
-                <?php if (!$isMember): ?>部分照片仅家人与受邀成员可见，这里的每一张都已获家属授权。<?php endif; ?>
+            <p class="eyebrow"><?= e((string) $memorial['full_name']) ?> 的影音与文献</p>
+            <h1>相册与文献</h1>
+            <p class="page-head__meta"><?= $media !== [] ? '共 ' . count($media) . ' 份影音与文献。' : '' ?>
+                <?php if (!$isMember): ?>部分内容仅家人与受邀成员可见，这里展示的每一份都已获家属授权。<?php endif; ?>
             </p>
         </div>
 
@@ -43,14 +50,52 @@
                     </div>
                 <?php endforeach; ?>
             </div>
-        <?php else: ?>
+        <?php endif; ?>
+
+        <?php if ($others !== []): ?>
+            <section class="section--tight">
+                <div class="section-heading">
+                    <h2>视频、音频与文献</h2>
+                    <p class="muted small">视频与音频可直接播放，文档可下载原件；仅家人可见的内容不会向访客展示。</p>
+                </div>
+                <div class="grid grid--2" style="gap:1rem;">
+                    <?php foreach ($others as $item): ?>
+                        <?php
+                        $memberOnly = ($item['visibility'] ?? 'visitors') === 'members';
+                        $kind = (string) ($item['kind'] ?? 'document');
+                        $label = (string) ($item['caption'] ?: $item['original_name']);
+                        $mediaUrl = url('/media/' . (int) $item['id']);
+                        ?>
+                        <div class="card" style="padding:1rem;">
+                            <div style="display:flex;gap:0.6rem;align-items:center;justify-content:space-between;margin-bottom:0.6rem;">
+                                <strong><?= e($label) ?></strong>
+                                <?php if ($memberOnly): ?><span class="gallery__flag">家人可见</span><?php endif; ?>
+                            </div>
+                            <?php if ($kind === 'video'): ?>
+                                <video controls preload="metadata" style="width:100%;max-height:22rem;background:#000;" src="<?= e($mediaUrl) ?>"></video>
+                            <?php elseif ($kind === 'audio'): ?>
+                                <audio controls preload="metadata" style="width:100%;" src="<?= e($mediaUrl) ?>"></audio>
+                            <?php else: ?>
+                                <p class="muted small" style="margin:0.25rem 0 0.75rem;">
+                                    <?= e((string) $item['original_name']) ?>
+                                    · <?= e(number_format(((int) $item['size_bytes']) / 1024 / 1024, 1)) ?> MB
+                                </p>
+                                <a class="button button--small button--ghost" href="<?= e($mediaUrl) ?>">下载文献</a>
+                            <?php endif; ?>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+            </section>
+        <?php endif; ?>
+
+        <?php if ($media === []): ?>
             <div class="section--tight" id="gallery-top">
                 <?php App\Core\View::partial('partials/empty-state', [
-                    'title' => '相册还是空的',
-                    'text' => '老照片是纪念馆里最容易被惦记的部分。家人登录后可在管理后台的「影像」里上传与整理。',
+                    'title' => '影音与文献还是空的',
+                    'text' => '老照片、录音和旧文献是纪念馆里最容易被惦记的部分。家人登录后可在管理后台的「影像」里上传与整理。',
                     'glyph' => '影',
                     'action' => $isMember
-                        ? ['href' => url('/manage/memorials/' . (int) $memorial['id'] . '/media'), 'label' => '去上传照片']
+                        ? ['href' => url('/manage/memorials/' . (int) $memorial['id'] . '/media'), 'label' => '去上传文件']
                         : ['href' => url('/m/' . $memorial['slug']), 'label' => '返回纪念馆'],
                 ]); ?>
             </div>

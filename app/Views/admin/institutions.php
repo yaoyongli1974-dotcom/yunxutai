@@ -57,7 +57,7 @@
                             <div>
                                 <h2 style="margin-bottom:0.25rem;"><?= e((string) $inst['name']) ?> <code class="small"><?= e((string) $inst['slug']) ?></code></h2>
                                 <p class="small muted">
-                                    状态：<strong><?= e((string) $inst['status']) ?></strong> ·
+                                    状态：<strong><?= e(['active' => '正常启用', 'suspended' => '暂停服务', 'disabled' => '已停用'][(string) $inst['status']] ?? (string) $inst['status']) ?></strong> ·
                                     成员 <?= (int) $inst['member_count'] ?> 人 ·
                                     关联家族 <?= (int) $inst['family_count'] ?> 个
                                     <?php if (is_array($cfg) && !empty($cfg['contact'])): ?> · 联系：<?= e((string) $cfg['contact']) ?><?php endif; ?>

@@ -4321,6 +4321,24 @@ require __DIR__ . '/integration/admin_auth_settings_test.php';
 echo "\n[v2.4.3 后台微信小程序与公众号设置集成测试]\n";
 require __DIR__ . '/integration/admin_wechat_settings_test.php';
 
+echo "\n[v2.5.0 闭环修复 Batch 1 回归测试]\n";
+require __DIR__ . '/integration/v250_closure_batch1_test.php';
+
+echo "\n[v2.5.0 闭环修复 Batch 2 回归测试]\n";
+require __DIR__ . '/integration/v250_closure_batch2_test.php';
+
+echo "\n[v2.5.0 闭环修复 Batch 3 回归测试]\n";
+require __DIR__ . '/integration/v250_closure_batch3_test.php';
+
+echo "\n[v2.5.0 闭环修复 Batch 4a 回归测试]\n";
+require __DIR__ . '/integration/v250_closure_batch4a_test.php';
+
+echo "\n[v2.5.0 闭环修复 Batch 4b 回归测试]\n";
+require __DIR__ . '/integration/v250_closure_batch4b_test.php';
+
+echo "\n[v2.5.0 闭环修复 Batch 5 回归测试]\n";
+require __DIR__ . '/integration/v250_closure_batch5_test.php';
+
 echo "\n========== 结果 ==========\n";
 echo "通过：{$passed}，失败：{$failed}\n";
 if ($failed > 0) {

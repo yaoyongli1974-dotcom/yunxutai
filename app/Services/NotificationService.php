@@ -137,7 +137,7 @@ final class NotificationService
 
     public static function forUser(int $userId, bool $unreadOnly = false, int $limit = 100): array
     {
-        $sql = 'SELECT * FROM notifications WHERE user_id = ?';
+        $sql = "SELECT * FROM notifications WHERE user_id = ? AND channel = 'in_app' AND status = 'sent'";
         if ($unreadOnly) {
             $sql .= ' AND read_at IS NULL';
         }
@@ -147,7 +147,28 @@ final class NotificationService
 
     public static function unreadCount(int $userId): int
     {
-        return (int) Db::value('SELECT COUNT(*) FROM notifications WHERE user_id = ? AND read_at IS NULL', [$userId]);
+        return (int) Db::value(
+            "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND read_at IS NULL AND channel = 'in_app' AND status = 'sent'",
+            [$userId]
+        );
+    }
+
+    /**
+     * 仅允许站内相对路径用于通知链接，阻断 javascript:、协议相对 // 与反斜杠绕过。
+     */
+    public static function safeInAppLink(?string $link): ?string
+    {
+        if ($link === null) {
+            return null;
+        }
+        $link = trim($link);
+        if ($link === '' || $link[0] !== '/' || str_starts_with($link, '//')) {
+            return null;
+        }
+        if (preg_match('/[\x00-\x20\x7F\\\\]/', $link) === 1) {
+            return null;
+        }
+        return $link;
     }
 
     public static function markRead(int $userId, int $id): void

@@ -142,6 +142,25 @@
                 <div class="field"><label for="title">标题</label><input id="title" name="title" value="<?= e($archive['title']) ?>" required></div>
                 <div class="field"><label for="description">说明</label><textarea id="description" name="description" rows="4"><?= e($archive['description'] ?? '') ?></textarea></div>
                 <div class="field">
+                    <label for="archive_type">档案类型</label>
+                    <select id="archive_type" name="archive_type">
+                        <?php foreach (['photo' => '照片', 'document' => '文档', 'audio' => '录音', 'video' => '影像', 'letter' => '书信', 'certificate' => '证件', 'other' => '其他'] as $key => $label): ?>
+                            <option value="<?= e($key) ?>" <?= $archive['archive_type'] === $key ? 'selected' : '' ?>><?= e($label) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="field"><label for="event_date">事件日期</label><input id="event_date" name="event_date" type="date" value="<?= e($archive['event_date'] ?? '') ?>"></div>
+                <div class="field"><label for="location">地点</label><input id="location" name="location" value="<?= e($archive['location'] ?? '') ?>"></div>
+                <div class="field">
+                    <label for="source_type">资料来源</label>
+                    <select id="source_type" name="source_type">
+                        <?php foreach (['user_input' => '家人录入', 'imported' => '导入资料', 'archive_ocr' => '档案 OCR', 'oral_history' => '口述历史', 'ai_extraction' => 'AI 提取'] as $key => $label): ?>
+                            <option value="<?= e($key) ?>" <?= $archive['source_type'] === $key ? 'selected' : '' ?>><?= e($label) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="field"><label for="source_description">来源说明</label><textarea id="source_description" name="source_description" rows="2"><?= e($archive['source_description'] ?? '') ?></textarea></div>
+                <div class="field">
                     <label for="privacy">可见范围</label>
                     <select id="privacy" name="privacy">
                         <?php foreach (['private' => '仅家族管理者', 'family' => '家族成员', 'public' => '公开家族可见'] as $key => $label): ?>
@@ -149,6 +168,16 @@
                         <?php endforeach; ?>
                     </select>
                 </div>
+                <?php if ($canApprove): ?>
+                    <div class="field">
+                        <label for="status">档案状态</label>
+                        <select id="status" name="status">
+                            <?php foreach (['active' => '正常', 'archived' => '已归档'] as $key => $label): ?>
+                                <option value="<?= e($key) ?>" <?= $archive['status'] === $key ? 'selected' : '' ?>><?= e($label) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                <?php endif; ?>
                 <div class="field"><label for="change_note">本次修改说明</label><input id="change_note" name="change_note" maxlength="255"></div>
                 <button class="button button--small" type="submit">保存为新版本</button>
             </form>

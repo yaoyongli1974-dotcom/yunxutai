@@ -167,7 +167,10 @@ final class MemoryCollectionService
         $now = date('Y-m-d H:i:s');
         return Db::fetch(
             "SELECT l.*, m.title AS memorial_title, m.slug AS memorial_slug, m.status AS memorial_status,
-                    m.created_by AS memorial_owner_id, d.full_name AS deceased_name
+                    COALESCE((SELECT mm.user_id FROM memorial_members mm
+                              WHERE mm.memorial_id = m.id AND mm.role = 'owner' AND mm.status = 'active'
+                              ORDER BY mm.id LIMIT 1), m.created_by) AS memorial_owner_id,
+                    d.full_name AS deceased_name
              FROM memory_collect_links l
              JOIN memorials m ON m.id = l.memorial_id
              JOIN deceased d ON d.id = m.deceased_id
@@ -451,8 +454,9 @@ final class MemoryCollectionService
                         'author_name' => mb_substr($authorLine, 0, 80),
                         'content' => $questionNote . $content,
                         'status' => 'visible',
-                        'moderated_by' => $reviewerId,
-                        'moderated_at' => $now,
+                        'visibility' => 'public',
+                        'audited_by' => $reviewerId,
+                        'audited_at' => $now,
                     ]);
                     $publishedType = 'message';
                     $publishedId = $msgId;

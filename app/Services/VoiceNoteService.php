@@ -123,22 +123,7 @@ final class VoiceNoteService
             throw new HttpException(422, '请先录制/上传一段语音，或填写语音附注文字');
         }
 
-        $workflowId = null;
-        if (!empty($input['trigger_transcribe'])
-            && Policy::can('ai.workflow.create', ['family_id' => $familyId, 'resource' => null], $user)) {
-            try {
-                $wfType = $audioPath !== null ? 'transcribe_audio' : 'extract_facts';
-                $workflowId = AiWorkflowService::create($user, $familyId, $wfType, [
-                    'archive_id' => $archiveId,
-                    'speaker_name' => $speaker,
-                    'audio_path' => $audioPath,
-                    'text' => $transcript !== '' ? $transcript : ('讲述人 ' . $speaker . ' 的照片语音附注'),
-                ]);
-            } catch (\Throwable) {
-                $workflowId = null;
-            }
-        }
-
+        // v2.5.0：先落库语音附注，工作流才能携带 voice_note_id，转写结果可确定回写。
         $id = Db::insert('archive_voice_notes', [
             'family_id' => $familyId,
             'archive_id' => $archiveId,
@@ -149,9 +134,27 @@ final class VoiceNoteService
             'audio_size_bytes' => $audioSize,
             'duration_sec' => $durationSec,
             'transcript' => $transcript !== '' ? $transcript : null,
-            'workflow_id' => $workflowId,
+            'workflow_id' => null,
             'created_by' => (int) $user['id'],
         ]);
+
+        $workflowId = null;
+        if (!empty($input['trigger_transcribe'])
+            && Policy::can('ai.workflow.create', ['family_id' => $familyId, 'resource' => null], $user)) {
+            try {
+                $wfType = $audioPath !== null ? 'transcribe_audio' : 'extract_facts';
+                $workflowId = AiWorkflowService::create($user, $familyId, $wfType, [
+                    'archive_id' => $archiveId,
+                    'voice_note_id' => $id,
+                    'speaker_name' => $speaker,
+                    'audio_path' => $audioPath,
+                    'text' => $transcript !== '' ? $transcript : ('讲述人 ' . $speaker . ' 的照片语音附注'),
+                ]);
+                Db::update('archive_voice_notes', ['workflow_id' => $workflowId], 'id = ?', [$id]);
+            } catch (\Throwable) {
+                $workflowId = null;
+            }
+        }
 
         Audit::log('archive.voice_note.create', 'archive', $archiveId, [
             'voice_note_id' => $id,

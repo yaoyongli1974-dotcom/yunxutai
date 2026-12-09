@@ -71,7 +71,7 @@
             <ul style="list-style:none;padding:0;margin:0;">
                 <?php foreach ($lifeEvents as $ev): ?>
                     <li style="padding:0.6rem 0;border-bottom:1px dashed var(--line);">
-                        <strong><?= e((string) ($ev['event_date'] ?: $ev['event_year'] ?: '')) ?> · <?= e((string) $ev['title']) ?></strong>
+                        <strong><?= e((string) ($ev['event_date'] ?: ($ev['year_label'] ?? ''))) ?> · <?= e((string) $ev['title']) ?></strong>
                         <?php if (!empty($ev['description'])): ?>
                             <p class="small" style="margin:0.3rem 0 0;"><?= nl2br(e((string) $ev['description'])) ?></p>
                         <?php endif; ?>

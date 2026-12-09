@@ -129,7 +129,10 @@ final class ArchiveController
         Csrf::verify($request);
         $archive = $this->archive((int) $id);
         try {
-            ArchiveService::update(Auth::user(), (int) $archive['id'], $request->post);
+            $proposalId = ArchiveService::update(Auth::user(), (int) $archive['id'], $request->post);
+            if ($proposalId !== null) {
+                Flash::success('档案内容已保存；归档隐藏已提交双人共审，需另一位家族管理员批准。');
+            }
         } catch (HttpException $e) {
             Flash::error($e->getMessage());
         }

@@ -25,7 +25,7 @@ $inviteRole = (string) ($old['role'] ?? 'viewer');
         <section class="manage-section">
             <h2>邀请新成员</h2>
             <p class="manage-note" style="margin-top:-0.4rem;">
-                邀请链接 7 天内有效。生成后请直接复制给受邀的家人，平台暂不代为发送邮件。
+                邀请链接 7 天内有效。生成后请直接复制给受邀的家人，平台暂不代为发送邮件；留空邮箱则任何登录用户都可凭链接加入。
             </p>
             <form class="form manage-form manage-form--grid" method="post" action="<?= e(url($base . '/members/invite')) ?>">
                 <?= csrf_field() ?>

@@ -240,7 +240,14 @@ final class Policy
             return false;
         }
         $sql = 'SELECT * FROM ' . $table . ' WHERE id = ?';
-        $sql .= $type === 'person' ? ' AND deleted_at IS NULL' : " AND status = 'active'";
+        if ($type === 'archive') {
+            // 待删除审核中的档案仍需让有权成员进入详情完成审批。
+            $sql .= " AND status IN ('active', 'delete_requested')";
+        } elseif ($type === 'person') {
+            $sql .= ' AND deleted_at IS NULL';
+        } else {
+            $sql .= " AND status = 'active'";
+        }
         $resource = Db::fetch($sql . ' LIMIT 1', [$id]);
         if ($resource === null) {
             return false;
@@ -263,6 +270,10 @@ final class Policy
             return true;
         }
         if ($type === 'archive') {
+            // 删除申请只向家族内部暴露；公开家族访客也不能通过已知 ID 查看。
+            if (($resource['status'] ?? '') === 'delete_requested' && $role === null) {
+                return false;
+            }
             $privacy = (string) ($resource['privacy'] ?? 'private');
             if ($privacy === 'private') {
                 return in_array($role, ['owner', 'admin', 'archive_editor'], true);

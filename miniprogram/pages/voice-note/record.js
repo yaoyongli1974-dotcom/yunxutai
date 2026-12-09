@@ -55,7 +55,7 @@ Page({
     var self = this;
     var token = auth.getToken ? auth.getToken() : '';
     wx.uploadFile({
-      url: config.apiBaseUrl + '/api/v1/archives/' + self.data.archiveId + '/voice-notes',
+      url: config.BASE_URL + config.API_PREFIX + '/archives/' + self.data.archiveId + '/voice-notes',
       filePath: filePath,
       name: 'audio',
       header: token ? { Authorization: 'Bearer ' + token } : {},

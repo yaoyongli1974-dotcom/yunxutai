@@ -34,6 +34,15 @@ $familyId = (int) $family['id'];
                 </select>
             </div>
             <div class="field">
+                <label for="archive_id">关联档案（可选；OCR/语音转写将读取该档案的首个已上传文件）</label>
+                <select id="archive_id" name="archive_id">
+                    <option value="0">不关联档案，仅使用下方文字</option>
+                    <?php foreach ($archives as $arch): ?>
+                        <option value="<?= (int) $arch['id'] ?>"><?= e($arch['title']) ?> · <?= e($arch['archive_type'] ?? '') ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+            <div class="field">
                 <label for="text">文字资料（仅使用你有权访问的内容）</label>
                 <textarea id="text" name="text" rows="6" placeholder="粘贴档案文字、已校正的转写稿或家属提供的资料"></textarea>
             </div>

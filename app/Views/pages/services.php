@@ -147,6 +147,14 @@
                                 <?php endif; ?>
                             </td>
                             <td>
+                                <?php if ((int) ($req['quoted_price_cents'] ?? 0) > 0 && (string) $req['status'] === 'new'): ?>
+                                    <form method="post" action="<?= e(url('/billing/checkout')) ?>" style="margin-bottom:0.4rem;">
+                                        <?= csrf_field() ?>
+                                        <input type="hidden" name="biz_type" value="service_request">
+                                        <input type="hidden" name="request_id" value="<?= (int) $req['id'] ?>">
+                                        <button type="submit" class="button button--small">支付书面报价 <?= e(format_price((int) $req['quoted_price_cents'])) ?></button>
+                                    </form>
+                                <?php endif; ?>
                                 <?php if (in_array($stage, ['quoted', 'sample_ready'], true)): ?>
                                     <form method="post" action="<?= e(url('/services/requests/' . (int) $req['id'] . '/confirm')) ?>">
                                         <?= csrf_field() ?>

@@ -114,7 +114,7 @@ final class FamilyController
         Csrf::verify($request);
         $family = $this->family($request, $id, 'family.manage');
         try {
-            FamilyService::update(Auth::user(), (int) $family['id'], [
+            $proposalId = FamilyService::update(Auth::user(), (int) $family['id'], [
                 'name' => $request->input('name', ''),
                 'surname' => $request->input('surname', ''),
                 'description' => $request->input('description', ''),
@@ -127,7 +127,9 @@ final class FamilyController
                 'errors' => [$e->getMessage()], 'noindex' => true,
             ], 'layout', $e->getStatusCode());
         }
-        Flash::success('家族资料已保存。');
+        Flash::success($proposalId !== null
+            ? '家族资料已保存；可见范围变更已提交双人共审，需另一位管理员批准。'
+            : '家族资料已保存。');
         return Response::redirect('/families/' . (int) $family['id']);
     }
 
@@ -171,7 +173,14 @@ final class FamilyController
     {
         Csrf::verify($request);
         $family = $this->family($request, $id, 'family.members.manage');
-        FamilyService::updateRole(Auth::user(), (int) $family['id'], (int) $userId, (string) $request->input('role', ''));
+        try {
+            $proposalId = FamilyService::updateRole(Auth::user(), (int) $family['id'], (int) $userId, (string) $request->input('role', ''));
+            Flash::success($proposalId !== null
+                ? '负责人提升提案已提交，需另一位家族管理员复核。'
+                : '成员角色已更新。');
+        } catch (HttpException $e) {
+            Flash::error($e->getMessage());
+        }
         return Response::redirect('/families/' . (int) $family['id'] . '/members');
     }
 

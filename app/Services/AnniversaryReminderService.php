@@ -16,9 +16,10 @@ final class AnniversaryReminderService
     /**
      * 查询某用户未来 $daysAhead 天内的纪念日与传统祭扫节气（用于仪表盘展示）。
      *
+     * @param int|null $limit 最多返回条数；null 表示不截断（供日历订阅先过滤后限量）
      * @return list<array{kind:string,calendar:string,title:string,date:string,days_left:int,subtitle:string,link:string}>
      */
-    public static function upcomingForUser(int $userId, int $daysAhead = 30, ?string $today = null): array
+    public static function upcomingForUser(int $userId, int $daysAhead = 30, ?string $today = null, ?int $limit = 12): array
     {
         $todayDate = self::normalizeDate($today);
         $todayObj = new DateTimeImmutable($todayDate);
@@ -64,7 +65,10 @@ final class AnniversaryReminderService
         }
 
         usort($events, static fn (array $a, array $b): int => [$a['days_left'], $a['title']] <=> [$b['days_left'], $b['title']]);
-        return array_slice($events, 0, 12);
+        if ($limit === null) {
+            return $events;
+        }
+        return array_slice($events, 0, max(0, $limit));
     }
 
     /**

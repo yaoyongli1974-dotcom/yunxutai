@@ -43,7 +43,8 @@ final class InvitationController
                 'title' => '家族邀请',
                 'invitation' => $familyInvite,
                 'token' => $token,
-                'emailMatches' => strtolower((string) ($user['email'] ?? '')) === strtolower((string) $familyInvite['email']),
+                'emailMatches' => trim((string) ($familyInvite['email'] ?? '')) === ''
+                    || strtolower((string) ($user['email'] ?? '')) === strtolower((string) $familyInvite['email']),
                 'noindex' => true,
             ]);
         }
@@ -86,7 +87,7 @@ final class InvitationController
         $user = Auth::user();
         // 纪念馆邀请同样必须是受邀邮箱本人：与家族邀请保持一致，防止令牌被转手使用。
         $inviteEmail = strtolower(trim((string) ($invitation['email'] ?? '')));
-        if ($inviteEmail === '' || strtolower(trim((string) ($user['email'] ?? ''))) !== $inviteEmail) {
+        if ($inviteEmail !== '' && strtolower(trim((string) ($user['email'] ?? ''))) !== $inviteEmail) {
             throw new HttpException(404, '邀请不存在或已失效');
         }
 

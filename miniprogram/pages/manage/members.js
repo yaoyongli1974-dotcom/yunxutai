@@ -143,7 +143,7 @@ Page({
     }
     this.setData({ loading: true, error: '', denied: false });
 
-    return api.listMembers(this.data.memorialId)
+    return api.listMemorialMembers(this.data.memorialId)
       .then(function (res) {
         const payload = res || {};
         const rows = payload.members || payload.items || [];

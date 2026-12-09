@@ -944,7 +944,7 @@ final class AiWorkflowService
         int $familyId,
         string $type
     ): void {
-        Db::transaction(static function () use ($id, $workerId, $lockVersion, $output, $workflow, $input, $familyId): void {
+        Db::transaction(static function () use ($id, $workerId, $lockVersion, $output, $workflow, $input, $familyId, $type): void {
             $wf = Db::fetch('SELECT status, locked_by, lock_version FROM ai_workflows WHERE id = ? FOR UPDATE', [$id]);
             if ($wf === null || (string) $wf['status'] !== 'processing'
                 || (string) $wf['locked_by'] !== $workerId || (int) $wf['lock_version'] !== $lockVersion) {
@@ -976,6 +976,7 @@ final class AiWorkflowService
             self::recordWorkflowStatusTransition($id, 'processing', 'completed', [
                 'worker_id' => $workerId,
             ]);
+            self::persistWorkflowArtifacts($id, $type, $output, $input, $workflow, $familyId);
             Db::insert('ai_generation_logs', [
                 'workflow_id' => $id,
                 'family_id' => $familyId,
@@ -986,6 +987,108 @@ final class AiWorkflowService
                 'created_by' => (int) $workflow['created_by'],
             ]);
         });
+    }
+
+    /**
+     * v2.5.0：工作流完成时把可审核结果落库，而不是只写 output_json。
+     * - 语音转写回写 archive_voice_notes.transcript / oral_history_segments；
+     * - 候选事实写入 memory_facts（pending，等待人工审核）。
+     */
+    private static function persistWorkflowArtifacts(
+        int $id,
+        string $type,
+        array $output,
+        array $input,
+        array $workflow,
+        int $familyId
+    ): void {
+        $content = trim((string) ($output['content'] ?? ''));
+        if ($type === 'transcribe_audio' && $content !== '') {
+            if (!empty($input['voice_note_id'])) {
+                Db::update(
+                    'archive_voice_notes',
+                    ['transcript' => mb_substr($content, 0, 20000)],
+                    "id = ? AND family_id = ? AND (transcript IS NULL OR transcript = '')",
+                    [(int) $input['voice_note_id'], $familyId]
+                );
+            }
+            if (!empty($input['session_id'])) {
+                $exists = (int) Db::value(
+                    'SELECT COUNT(*) FROM oral_history_segments WHERE session_id = ?',
+                    [(int) $input['session_id']]
+                );
+                if ($exists === 0) {
+                    Db::insert('oral_history_segments', [
+                        'session_id' => (int) $input['session_id'],
+                        'speaker' => mb_substr((string) ($input['speaker_name'] ?? '受访者'), 0, 120),
+                        'start_time' => 0,
+                        'end_time' => 0,
+                        'transcript' => mb_substr($content, 0, 20000),
+                        'review_status' => 'pending',
+                    ]);
+                }
+            }
+        }
+
+        $facts = $output['facts'] ?? [];
+        if (!is_array($facts) || $facts === []) {
+            return;
+        }
+        $submittedBy = (int) ($workflow['created_by'] ?? 0);
+        if ($submittedBy <= 0) {
+            return;
+        }
+        $archiveId = (int) ($input['archive_id'] ?? 0);
+        if ($archiveId <= 0 && !empty($input['file_id'])) {
+            $archiveId = (int) (Db::value('SELECT archive_id FROM archive_files WHERE id = ?', [(int) $input['file_id']]) ?? 0);
+        }
+        $personId = (int) ($input['person_id'] ?? 0);
+        $personId = $personId > 0 ? $personId : null;
+        $subjectType = $personId !== null ? 'person' : 'family';
+        $subjectId = $personId ?? $familyId;
+
+        foreach (array_slice($facts, 0, 30) as $fact) {
+            if (!is_array($fact)) {
+                continue;
+            }
+            $factType = trim((string) ($fact['fact_type'] ?? ''));
+            $factContent = trim((string) ($fact['fact_content'] ?? ''));
+            if ($factType === '' || $factContent === '') {
+                continue;
+            }
+            $factType = mb_substr($factType, 0, 40);
+            $factContent = mb_substr($factContent, 0, 2000);
+            $duplicate = (int) Db::value(
+                'SELECT COUNT(*) FROM memory_facts WHERE workflow_id = ? AND fact_type = ? AND fact_content = ?',
+                [$id, $factType, $factContent]
+            );
+            if ($duplicate > 0) {
+                continue;
+            }
+            $sourceType = (string) ($fact['source_type'] ?? 'ai_extraction');
+            if (!in_array($sourceType, ['user_input', 'oral_history', 'archive_ocr', 'ai_extraction', 'family_confirmation', 'imported'], true)) {
+                $sourceType = 'ai_extraction';
+            }
+            $kind = $sourceType === 'archive_ocr' ? 'archive_verified' : 'ai_inferred';
+            Db::insert('memory_facts', [
+                'family_id' => $familyId,
+                'person_id' => $personId,
+                'fact_type' => $factType,
+                'fact_content' => $factContent,
+                'source_type' => $sourceType,
+                'fact_kind' => $kind,
+                'source_id' => $archiveId > 0 ? $archiveId : null,
+                'source_archive_id' => $archiveId > 0 ? $archiveId : null,
+                'source_excerpt' => $factContent,
+                'subject_type' => $subjectType,
+                'subject_id' => $subjectId,
+                'workflow_id' => $id,
+                'confidence' => max(0.0, min(0.999, (float) ($fact['confidence'] ?? 0.5))),
+                'verification_status' => 'pending',
+                'review_status' => 'pending',
+                'submitted_by' => $submittedBy,
+            ]);
+        }
     }
 
     /** 异常分类：区分输入/授权、用户取消、工作流/步骤超时、Provider 类别、数据库与内部冲突。 */
@@ -1094,6 +1197,74 @@ final class AiWorkflowService
             'class' => $class, 'retry' => $retry, 'error_hash' => hash('sha256', $message),
             'workflow_id' => $id, 'error_code' => $class,
         ]);
+    }
+
+    /**
+     * 人工重新执行已失败（且自动重试已耗尽）的工作流。
+     * 重置工作流重试计数，并把失败步骤退回 queued，保证 process() 能继续执行。
+     */
+    public static function retry(?array $user, int $id): void
+    {
+        $workflow = self::find($id);
+        if ($workflow === null) {
+            throw new HttpException(404, '任务不存在');
+        }
+        $familyId = (int) $workflow['family_id'];
+        Policy::require('ai.workflow.create', ['family_id' => $familyId, 'resource' => null], $user);
+        $role = Policy::familyRole($familyId, (int) ($user['id'] ?? 0));
+        if (!in_array($role, ['owner', 'admin'], true) && (int) $workflow['created_by'] !== (int) ($user['id'] ?? 0)) {
+            throw new HttpException(404, '任务不存在');
+        }
+        if ((string) $workflow['status'] !== 'failed') {
+            throw new HttpException(409, '仅失败任务可以重新执行');
+        }
+
+        Db::transaction(static function () use ($id, $familyId, $user): void {
+            $current = Db::fetch('SELECT status, lock_version FROM ai_workflows WHERE id = ? FOR UPDATE', [$id]);
+            if ($current === null) {
+                throw new HttpException(404, '任务不存在');
+            }
+            if ((string) $current['status'] !== 'failed') {
+                throw new HttpException(409, '任务状态已变更，无法重新执行');
+            }
+            $steps = Db::fetchAll(
+                "SELECT id, name FROM ai_workflow_steps WHERE workflow_id = ? AND status = 'failed' ORDER BY step_no",
+                [$id]
+            );
+            foreach ($steps as $step) {
+                $queued = self::applyStepTransition($id, (int) $step['id'], 'queued', [
+                    'actor_type' => 'user',
+                    'actor_id' => (int) ($user['id'] ?? 0),
+                    'error_code' => 'manual_retry',
+                ]);
+                if (!$queued) {
+                    throw new RuntimeException('重新执行步骤状态写入冲突：' . (string) $step['name']);
+                }
+            }
+            $updated = Db::update('ai_workflows', [
+                'status' => 'queued',
+                'retry_count' => 0,
+                'failure_class' => null,
+                'error_message' => null,
+                'locked_by' => null,
+                'lease_until' => null,
+                'run_after' => date('Y-m-d H:i:s'),
+                'current_step' => 'validate_input',
+                'finished_at' => null,
+                'lock_version' => (int) $current['lock_version'] + 1,
+            ], "id = ? AND status = 'failed'", [$id]);
+            if ($updated !== 1) {
+                throw new HttpException(409, '任务状态已变更，无法重新执行');
+            }
+            self::recordWorkflowStatusTransition($id, 'failed', 'queued', [
+                'actor_type' => 'user',
+                'actor_id' => (int) ($user['id'] ?? 0),
+                'note' => 'manual_retry;family=' . $familyId,
+            ]);
+        });
+        Audit::log('ai.workflow.manual_retry', 'ai_workflow', $id, [
+            'family_id' => $familyId,
+        ], (int) ($user['id'] ?? 0));
     }
 
     public static function cancel(?array $user, int $id): void
@@ -1870,8 +2041,29 @@ final class AiWorkflowService
                 throw new HttpException(422, '未获得受访者授权，不能处理采访内容');
             }
         }
+        // v2.5.0：语音附注/audio_path 输入必须绑定本家族的真实附注，禁止跨家族路径猜测。
+        if (!empty($input['voice_note_id'])) {
+            $note = Db::fetch('SELECT id, family_id, archive_id, audio_disk_path FROM archive_voice_notes WHERE id = ? LIMIT 1', [(int) $input['voice_note_id']]);
+            if ($note === null || (int) $note['family_id'] !== $familyId) {
+                throw new HttpException(404, '语音附注不存在或不属于该家族');
+            }
+            if (!empty($input['archive_id']) && (int) $input['archive_id'] !== (int) $note['archive_id']) {
+                throw new HttpException(422, '语音附注与档案不匹配');
+            }
+            if (empty($note['audio_disk_path'])) {
+                throw new HttpException(422, '语音附注没有可转写的音频');
+            }
+        } elseif (!empty($input['audio_path'])) {
+            $note = Db::fetch(
+                'SELECT id FROM archive_voice_notes WHERE family_id = ? AND audio_disk_path = ? LIMIT 1',
+                [$familyId, (string) $input['audio_path']]
+            );
+            if ($note === null) {
+                throw new HttpException(422, '未找到对应的语音附注');
+            }
+        }
         if ($type === 'transcribe_audio' && empty($input['file_id']) && empty($input['session_id'])
-            && (empty($input['archive_id']) || empty($input['audio_path']))) {
+            && empty($input['voice_note_id']) && (empty($input['archive_id']) || empty($input['audio_path']))) {
             throw new HttpException(422, '转写任务必须提供档案文件、语音附注或采访记录');
         }
     }
@@ -1947,28 +2139,64 @@ final class AiWorkflowService
         $executionId = isset($context['execution_id']) ? (string) $context['execution_id'] : null;
         $text = trim((string) ($input['text'] ?? ''));
         $processingProvider = null;
-        if (($type === 'ocr_document' || $type === 'transcribe_audio') && !empty($input['file_id'])) {
-            // 输入资料在创建任务时已通过 assertInputAuthorized 校验；worker 侧不再做用户级授权。
+        $file = null;
+        $audioNote = null;
+        if ($type === 'ocr_document' && !empty($input['file_id'])) {
             $file = \App\Core\Db::fetch('SELECT * FROM archive_files WHERE id = ? LIMIT 1', [(int) $input['file_id']]);
             if ($file === null) {
                 throw new HttpException(404, '待处理文件不存在');
             }
+        }
+        if ($type === 'transcribe_audio') {
+            if (!empty($input['voice_note_id'])) {
+                $audioNote = Db::fetch('SELECT * FROM archive_voice_notes WHERE id = ? LIMIT 1', [(int) $input['voice_note_id']]);
+                if ($audioNote === null || empty($audioNote['audio_disk_path'])) {
+                    throw new HttpException(404, '语音附注不存在或没有音频');
+                }
+            } elseif (!empty($input['audio_path'])) {
+                $audioNote = Db::fetch('SELECT * FROM archive_voice_notes WHERE audio_disk_path = ? ORDER BY id DESC LIMIT 1', [(string) $input['audio_path']]);
+                if ($audioNote === null || empty($audioNote['audio_disk_path'])) {
+                    throw new HttpException(404, '语音附注不存在或没有音频');
+                }
+            } elseif (!empty($input['file_id'])) {
+                $file = \App\Core\Db::fetch('SELECT * FROM archive_files WHERE id = ? LIMIT 1', [(int) $input['file_id']]);
+                if ($file === null) {
+                    throw new HttpException(404, '待处理文件不存在');
+                }
+            }
+        }
+        if ($type === 'ocr_document' || $type === 'transcribe_audio') {
             $kind = $type === 'ocr_document' ? 'ocr' : 'asr';
             if (ProcessingClient::enabled($kind)) {
-                $path = ArchiveService::absolutePath($file);
+                $path = null;
+                $mime = '';
+                if ($file !== null) {
+                    $path = ArchiveService::absolutePath($file);
+                    $mime = (string) $file['mime_type'];
+                } elseif ($audioNote !== null) {
+                    $path = \App\Core\FilePathPolicy::resolveExisting(
+                        \App\Core\Storage::uploadsPath(),
+                        (string) $audioNote['audio_disk_path'],
+                        15 * 1024 * 1024
+                    );
+                    $mime = (string) ($audioNote['audio_mime'] ?? '');
+                }
                 if ($path === null) {
                     throw new HttpException(422, '待处理文件不可访问');
+                }
+                if ($mime === '') {
+                    $mime = (string) (@mime_content_type($path) ?: '');
                 }
                 $text = $workflowId > 0
                     ? (string) self::guardedProviderCall(
                         'processing_' . $kind,
                         'processing_' . $kind,
                         static fn (): string => ProcessingClient::recognize(
-                            $kind, $path, (string) $file['mime_type'], (string) ($input['prompt'] ?? '')
+                            $kind, $path, $mime, (string) ($input['prompt'] ?? '')
                         ),
                         $workflowId, $stepId, $executionId, $type, $input
                     )
-                    : ProcessingClient::recognize($kind, $path, (string) $file['mime_type'], (string) ($input['prompt'] ?? ''));
+                    : ProcessingClient::recognize($kind, $path, $mime, (string) ($input['prompt'] ?? ''));
                 $processingProvider = ProcessingClient::describe($kind);
             }
         }

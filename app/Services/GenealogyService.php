@@ -314,6 +314,47 @@ final class GenealogyService
                 [$primaryId, $duplicateId, $familyId]
             );
             Db::query('DELETE FROM person_branch_members WHERE person_id = ? AND family_id = ?', [$duplicateId, $familyId]);
+            // 档案人物关联（archive_person_links 无 family_id，经 archives 限定本家族）
+            Db::query(
+                'UPDATE IGNORE archive_person_links apl
+                 INNER JOIN archives a ON a.id = apl.archive_id
+                 SET apl.person_id = ?
+                 WHERE apl.person_id = ? AND a.family_id = ?',
+                [$primaryId, $duplicateId, $familyId]
+            );
+            Db::query(
+                'DELETE apl FROM archive_person_links apl
+                 INNER JOIN archives a ON a.id = apl.archive_id
+                 WHERE apl.person_id = ? AND a.family_id = ?',
+                [$duplicateId, $familyId]
+            );
+            // 照片标注与记忆事实、口述采访人物：直接改指主人物
+            Db::query(
+                'UPDATE archive_photo_tags SET person_id = ? WHERE person_id = ? AND family_id = ?',
+                [$primaryId, $duplicateId, $familyId]
+            );
+            Db::query(
+                'UPDATE memory_facts SET person_id = ? WHERE person_id = ? AND family_id = ?',
+                [$primaryId, $duplicateId, $familyId]
+            );
+            Db::query(
+                'UPDATE oral_history_sessions SET interviewee_person_id = ? WHERE interviewee_person_id = ? AND family_id = ?',
+                [$primaryId, $duplicateId, $familyId]
+            );
+            // 家族事件人物（唯一键 event_id + person_id，无 family_id，经 family_events 限定）
+            Db::query(
+                'UPDATE IGNORE family_event_persons fep
+                 INNER JOIN family_events e ON e.id = fep.event_id
+                 SET fep.person_id = ?
+                 WHERE fep.person_id = ? AND e.family_id = ?',
+                [$primaryId, $duplicateId, $familyId]
+            );
+            Db::query(
+                'DELETE fep FROM family_event_persons fep
+                 INNER JOIN family_events e ON e.id = fep.event_id
+                 WHERE fep.person_id = ? AND e.family_id = ?',
+                [$duplicateId, $familyId]
+            );
             Db::query(
                 'UPDATE person_relationships SET person_a_id = ? WHERE person_a_id = ? AND family_id = ?',
                 [$primaryId, $duplicateId, $familyId]

@@ -38,11 +38,7 @@ final class AiWorkshopController
     {
         $familyId = (int) $id;
         $family = $this->family($familyId, 'family.view');
-        $archives = Db::fetchAll(
-            "SELECT id, title, archive_type, created_at FROM archives
-             WHERE family_id = ? AND status <> 'deleted' ORDER BY id DESC LIMIT 30",
-            [$familyId]
-        );
+        $archives = \App\Services\ArchiveService::listForFamily(Auth::user(), $familyId, '', 30);
         return View::render('ai/index', [
             'title' => 'AI 家族记忆工坊 · 云叙台',
             'noindex' => true,
@@ -62,11 +58,32 @@ final class AiWorkshopController
         Csrf::verify($request);
         $familyId = (int) $id;
         $this->family($familyId, 'ai.workflow.create');
+        $type = (string) $request->input('type', '');
+        $input = ['text' => (string) $request->input('text', '')];
+        $fileId = (int) $request->input('file_id', 0);
+        if ($fileId > 0) {
+            $input['file_id'] = $fileId;
+        }
+        $archiveId = (int) $request->input('archive_id', 0);
+        if ($archiveId > 0) {
+            $input['archive_id'] = $archiveId;
+        }
+        if ($archiveId > 0 && $fileId <= 0 && in_array($type, ['ocr_document', 'transcribe_audio'], true)) {
+            $firstFile = Db::fetch(
+                'SELECT id FROM archive_files WHERE archive_id = ? ORDER BY id ASC LIMIT 1',
+                [$archiveId]
+            );
+            if ($firstFile === null) {
+                Flash::error('所选档案尚无可处理的已上传文件，请先上传文件或改用文字资料。');
+                return Response::redirect(url('/families/' . $familyId . '/ai'));
+            }
+            $input['file_id'] = (int) $firstFile['id'];
+        }
         $id = AiWorkflowService::create(
             Auth::user(),
             $familyId,
-            (string) $request->input('type', ''),
-            ['text' => (string) $request->input('text', '')],
+            $type,
+            $input,
             $request->input('idempotency_key') !== null ? (string) $request->input('idempotency_key') : null
         );
         Flash::success('AI 任务已创建，输出将作为草稿等待人工审核。');
@@ -207,6 +224,24 @@ final class AiWorkshopController
             Flash::error('任务执行失败，请稍后重试；若持续失败请联系管理员。');
         }
         return Response::redirect(url('/families/' . $familyId . '/ai/workflows/' . $id));
+    }
+
+    public function retryWorkflow(Request $request, string $id, string $jobId): Response
+    {
+        Csrf::verify($request);
+        $familyId = (int) $id;
+        $this->family($familyId, 'ai.workflow.create');
+        $workflow = AiWorkflowService::find((int) $jobId);
+        if ($workflow === null || (int) $workflow['family_id'] !== $familyId) {
+            throw new HttpException(404, '任务不存在');
+        }
+        try {
+            AiWorkflowService::retry(Auth::user(), (int) $jobId);
+            Flash::success('任务已重新排队，可再次执行。');
+        } catch (HttpException $e) {
+            Flash::error($e->getMessage());
+        }
+        return Response::redirect(url('/families/' . $familyId . '/ai/workflows/' . (int) $jobId));
     }
 
     public function cancelWorkflow(Request $request, string $id, string $jobId): Response

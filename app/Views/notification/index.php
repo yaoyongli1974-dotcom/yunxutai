@@ -16,6 +16,10 @@
             <p><strong><?= e($notification['title']) ?></strong> <span class="chip"><?= e($notification['type']) ?></span></p>
             <p class="small muted"><?= e($notification['created_at']) ?> · <?= $notification['read_at'] ? '已读' : '未读' ?></p>
             <?php if (!empty($notification['body'])): ?><p><?= e($notification['body']) ?></p><?php endif; ?>
+            <?php $safeLink = \App\Services\NotificationService::safeInAppLink(isset($notification['link']) ? (string) $notification['link'] : null); ?>
+            <?php if ($safeLink !== null): ?>
+                <p><a class="text-link" href="<?= e(url($safeLink)) ?>">查看详情</a></p>
+            <?php endif; ?>
             <?php if ($notification['read_at'] === null): ?>
             <form method="post" action="<?= e(url('/notifications/'.(int)$notification['id'].'/read')) ?>">
                 <?= csrf_field() ?><button class="button button--small" type="submit">标为已读</button>

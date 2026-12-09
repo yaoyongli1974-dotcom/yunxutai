@@ -169,7 +169,17 @@ final class PaymentGatewayService
                     }
                 }
             } elseif ($row['biz_type'] === 'service_request' && (int) $row['biz_id'] > 0) {
-                Db::update('service_requests', ['status' => 'confirmed'], 'id = ?', [(int) $row['biz_id']]);
+                $serviceRequest = Db::fetch(
+                    'SELECT id FROM service_requests WHERE id = ? LIMIT 1 FOR UPDATE',
+                    [(int) $row['biz_id']]
+                );
+                if ($serviceRequest === null) {
+                    throw new HttpException(404, '服务申请不存在，无法完成支付核销');
+                }
+                Db::update('service_requests', [
+                    'status' => 'closed',
+                    'handled_at' => $now,
+                ], 'id = ?', [(int) $row['biz_id']]);
             }
 
             Audit::log('payment.paid', 'payment_transaction', (int) $row['id'], [

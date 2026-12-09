@@ -198,12 +198,15 @@ final class FamilyV2Controller extends BaseController
         return Api::ok(['person' => $person]);
     }
 
-    /** @return array<string,string> */
+    /** @return array<string,int|string> */
     private function personData(Request $request): array
     {
         $data = [];
         foreach (['name', 'gender', 'birth_date', 'death_date', 'birth_place', 'death_place', 'biography', 'privacy'] as $key) {
             $data[$key] = Input::string($request, $key);
+        }
+        if (Input::get($request, 'is_deceased', null) !== null) {
+            $data['is_deceased'] = Input::bool($request, 'is_deceased') ? 1 : 0;
         }
         return $data;
     }

@@ -15,7 +15,16 @@ $output = json_decode((string) ($workflow['output_json'] ?? ''), true) ?: [];
     </div>
     <div class="notice-card"><p>状态：<?= e($statusLabels[$workflow['status']] ?? $workflow['status']) ?> · 当前步骤：<?= e($workflow['current_step'] ?? '—') ?> · 重试：<?= (int) $workflow['retry_count'] ?> / <?= (int) $workflow['max_retries'] ?><?php if (!empty($workflow['error_message'])): ?> · 错误：<?= e($workflow['error_message']) ?><?php endif; ?></p></div>
 
-    <?php if (Policy::can('ai.workflow.create', ['family_id' => $familyId, 'family' => $family], Auth::user()) && in_array($workflow['status'], ['queued', 'failed'], true)): ?>
+    <?php
+    $isRetryable = (string) $workflow['status'] === 'failed'
+        && (int) $workflow['retry_count'] >= (int) $workflow['max_retries'];
+    $canOperate = Policy::can('ai.workflow.create', ['family_id' => $familyId, 'family' => $family], Auth::user());
+    ?>
+    <?php if ($canOperate && $isRetryable): ?>
+        <form method="post" action="<?= e(url('/families/' . $familyId . '/ai/workflows/' . (int) $workflow['id'] . '/retry')) ?>">
+            <?= csrf_field() ?><button class="button button--small" type="submit">重新执行</button>
+        </form>
+    <?php elseif ($canOperate && in_array($workflow['status'], ['queued', 'failed'], true)): ?>
         <form method="post" action="<?= e(url('/families/' . $familyId . '/ai/workflows/' . (int) $workflow['id'] . '/run')) ?>">
             <?= csrf_field() ?><button class="button button--small" type="submit">执行任务</button>
         </form>

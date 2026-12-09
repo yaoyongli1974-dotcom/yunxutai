@@ -78,6 +78,35 @@ final class Message
     }
 
     /**
+     * 成员留言簿分页：馆主/管理员可看全部私密内容，普通成员仅能看自己的私密留言。
+     * 成员仍可看到 pending/hidden 等状态，便于管理端展示。
+     *
+     * @return list<array<string,mixed>>
+     */
+    public static function paginateForViewer(int $memorialId, int $userId, bool $canManage, int $limit, int $offset): array
+    {
+        $sql = 'SELECT * FROM messages WHERE memorial_id = ?';
+        $params = [$memorialId];
+        if (!$canManage) {
+            $sql .= " AND (visibility = 'public' OR user_id = ?)";
+            $params[] = $userId;
+        }
+        $sql .= " ORDER BY created_at DESC, id DESC LIMIT {$limit} OFFSET {$offset}";
+        return Db::fetchAll($sql, $params);
+    }
+
+    public static function countForViewer(int $memorialId, int $userId, bool $canManage): int
+    {
+        $sql = 'SELECT COUNT(*) FROM messages WHERE memorial_id = ?';
+        $params = [$memorialId];
+        if (!$canManage) {
+            $sql .= " AND (visibility = 'public' OR user_id = ?)";
+            $params[] = $userId;
+        }
+        return (int) Db::value($sql, $params);
+    }
+
+    /**
      * 获取当前登录用户可见的私密寄语（馆主/管理员可见本馆全部私密信，普通用户仅可见自己写的）。
      *
      * @return list<array<string,mixed>>

@@ -7,7 +7,6 @@ use App\Api\Api;
 use App\Api\ApiException;
 use App\Api\Input;
 use App\Core\Audit;
-use App\Core\Db;
 use App\Core\Policy;
 use App\Core\RateLimiter;
 use App\Core\Request;
@@ -86,11 +85,14 @@ final class TributeController extends BaseController
         $offset = ($page - 1) * $perPage;
 
         if ($isMember) {
-            $total = (int) Db::value('SELECT COUNT(*) FROM messages WHERE memorial_id = ?', [$memorialId]);
-            $rows = Db::fetchAll(
-                "SELECT * FROM messages WHERE memorial_id = ?
-                 ORDER BY created_at DESC, id DESC LIMIT {$perPage} OFFSET {$offset}",
-                [$memorialId]
+            $canManage = Policy::canManage($memorial, $user);
+            $total = Message::countForViewer($memorialId, (int) $user['id'], $canManage);
+            $rows = Message::paginateForViewer(
+                $memorialId,
+                (int) $user['id'],
+                $canManage,
+                $perPage,
+                $offset
             );
         } else {
             $total = Message::visibleCount($memorialId);

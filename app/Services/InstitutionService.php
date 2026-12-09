@@ -152,15 +152,18 @@ final class InstitutionService
     public static function updateStatus(array $user, int $institutionId, string $status): void
     {
         self::requirePlatformAdmin($user);
-        if (!in_array($status, ['active', 'suspended'], true)) {
+        if (!in_array($status, ['active', 'disabled', 'suspended'], true)) {
             throw new HttpException(422, '无效的机构状态');
         }
-        $exists = (int) Db::value('SELECT COUNT(*) FROM institutions WHERE id = ?', [$institutionId]);
-        if ($exists === 0) {
+        $existing = Db::fetch('SELECT status FROM institutions WHERE id = ? LIMIT 1', [$institutionId]);
+        if ($existing === null) {
             throw new HttpException(404, '机构不存在');
         }
         Db::update('institutions', ['status' => $status], 'id = ?', [$institutionId]);
-        Audit::log('institution.status_changed', 'institution', $institutionId, ['status' => $status], (int) $user['id']);
+        Audit::log('institution.status_changed', 'institution', $institutionId, [
+            'from' => (string) $existing['status'],
+            'to' => $status,
+        ], (int) $user['id']);
     }
 
     public static function addMember(array $user, int $institutionId, int $targetUserId, string $role = 'member'): void

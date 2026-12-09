@@ -35,6 +35,38 @@ final class DualApprovalService
         Audit::log('family.dual_approval_toggle', 'family', $familyId, ['enabled' => $enabled], (int) $user['id']);
     }
 
+    /** 家族是否已开启双人共审，且该动作受护栏保护。 */
+    public static function requiresApproval(int $familyId, string $actionType): bool
+    {
+        if (!isset(self::ACTIONS[$actionType])) {
+            return false;
+        }
+        $family = FamilyService::find($familyId);
+        return $family !== null && !empty($family['dual_approval_enabled']);
+    }
+
+    /**
+     * 写路径统一入口：开启共审时创建提案并返回提案 ID，未开启返回 null。
+     * 调用方应在未开启时继续执行原写入逻辑。
+     *
+     * @param array<string,mixed> $user
+     * @param array<string,mixed> $payload
+     */
+    public static function submitIfRequired(
+        array $user,
+        int $familyId,
+        string $actionType,
+        string $targetType,
+        int $targetId,
+        array $payload,
+        string $reason
+    ): ?int {
+        if (!self::requiresApproval($familyId, $actionType)) {
+            return null;
+        }
+        return self::propose($user, $familyId, $actionType, $targetType, $targetId, $payload, $reason);
+    }
+
     /**
      * 发起一条需要第二位管理员复核的高敏操作提案（7 天有效）。
      * @param array<string,mixed> $user
@@ -172,7 +204,7 @@ final class DualApprovalService
     {
         if ($actionType === 'family.privacy_change') {
             $privacy = (string) ($payload['privacy'] ?? 'private');
-            if (!in_array($privacy, ['private', 'public'], true)) {
+            if (!in_array($privacy, ['private', 'unlisted', 'public'], true)) {
                 throw new HttpException(422, '目标隐私值不合法');
             }
             Db::update('families', ['privacy' => $privacy], 'id = ?', [$familyId]);
@@ -192,15 +224,64 @@ final class DualApprovalService
             if ($targetId <= 0) {
                 throw new HttpException(422, '缺少目标成员 ID');
             }
-            $updated = Db::update(
+            $family = Db::fetch('SELECT id, owner_user_id FROM families WHERE id = ? FOR UPDATE', [$familyId]);
+            if ($family === null) {
+                throw new HttpException(404, '家族不存在');
+            }
+            $target = Db::fetch(
+                "SELECT id, user_id, role FROM family_members
+                 WHERE family_id = ? AND user_id = ? AND status = 'active' LIMIT 1 FOR UPDATE",
+                [$familyId, $targetId]
+            );
+            if ($target === null) {
+                throw new HttpException(404, '目标家族成员不存在');
+            }
+            if ((string) $target['role'] === 'owner') {
+                throw new HttpException(409, '目标成员已是家族负责人');
+            }
+
+            $currentOwnerId = (int) ($family['owner_user_id'] ?? 0);
+            if ($currentOwnerId <= 0 || $currentOwnerId === $targetId) {
+                $currentOwnerId = (int) Db::value(
+                    "SELECT user_id FROM family_members
+                     WHERE family_id = ? AND role = 'owner' AND status = 'active'
+                     ORDER BY id LIMIT 1",
+                    [$familyId]
+                );
+            }
+            if ($currentOwnerId > 0 && $currentOwnerId !== $targetId) {
+                Db::update(
+                    'family_members',
+                    ['role' => 'admin'],
+                    "family_id = ? AND user_id = ? AND status = 'active' AND role = 'owner'",
+                    [$familyId, $currentOwnerId]
+                );
+            }
+            // 兜底：清理历史遗留的多 owner，保证家族最终只有一个 active owner。
+            Db::update(
+                'family_members',
+                ['role' => 'admin'],
+                "family_id = ? AND status = 'active' AND role = 'owner' AND user_id <> ?",
+                [$familyId, $targetId]
+            );
+            Db::update(
                 'family_members',
                 ['role' => 'owner'],
                 "family_id = ? AND user_id = ? AND status = 'active'",
                 [$familyId, $targetId]
             );
-            if ($updated === 0) {
-                throw new HttpException(404, '目标家族成员不存在');
+            Db::update('families', ['owner_user_id' => $targetId], 'id = ?', [$familyId]);
+            $ownerCount = (int) Db::value(
+                "SELECT COUNT(*) FROM family_members WHERE family_id = ? AND role = 'owner' AND status = 'active'",
+                [$familyId]
+            );
+            if ($ownerCount !== 1) {
+                throw new HttpException(409, '负责人状态异常，已回滚本次变更');
             }
+            Audit::log('family.owner.promoted', 'family', $familyId, [
+                'from_user_id' => $currentOwnerId,
+                'to_user_id' => $targetId,
+            ]);
         }
     }
 }

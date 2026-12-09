@@ -21,11 +21,13 @@
                                 <?= csrf_field() ?>
                                 <select name="role">
                                     <?php foreach (\App\Core\Policy::FAMILY_ROLES as $role): ?>
+                                        <?php if ($role === 'owner') { continue; } ?>
                                         <option value="<?= e($role) ?>" <?= $member['role'] === $role ? 'selected' : '' ?>><?= e($role) ?></option>
                                     <?php endforeach; ?>
                                 </select>
                                 <button class="button button--small button--ghost" type="submit">调整</button>
                             </form>
+                            <p class="small muted" style="margin:.35rem 0 0;">负责人提升需在<a href="<?= e(url('/families/' . (int) $family['id'] . '/approvals')) ?>">双人共审</a>页发起。</p>
                             <form method="post" action="<?= e(url('/families/' . (int) $family['id'] . '/members/' . (int) $member['user_id'] . '/remove')) ?>" style="display:inline;">
                                 <?= csrf_field() ?><button class="button button--small button--ghost" type="submit">移除</button>
                             </form>
@@ -40,7 +42,10 @@
                 <h2>邀请成员</h2>
                 <form class="form form--quiet" method="post" action="<?= e(url('/families/' . (int) $family['id'] . '/members/invite')) ?>">
                     <?= csrf_field() ?>
-                    <label class="field">邮箱 <input type="email" name="email" required></label>
+                    <label class="field">邮箱（可选）
+                        <input type="email" name="email" placeholder="留空则任何登录用户可凭链接加入">
+                        <small class="field__hint">填写后仅该邮箱账号可接受；留空则生成公开链接邀请。</small>
+                    </label>
                     <label class="field">角色
                         <select name="role">
                             <?php foreach (\App\Services\FamilyService::INVITABLE_ROLES as $role): ?>
@@ -55,7 +60,7 @@
                 <h2>待接受邀请</h2>
                 <?php if ($invitations === []): ?><p class="muted">暂无待接受邀请。</p><?php endif; ?>
                 <?php foreach ($invitations as $invite): ?>
-                    <p class="small"><?= e($invite['email']) ?> · <?= e($invite['role']) ?> · 至 <?= e($invite['expires_at']) ?></p>
+                    <p class="small"><?= trim((string) ($invite['email'] ?? '')) !== '' ? e((string) $invite['email']) : '公开链接邀请（任何登录用户可接受）' ?> · <?= e($invite['role']) ?> · 至 <?= e($invite['expires_at']) ?></p>
                     <form method="post" action="<?= e(url('/families/' . (int) $family['id'] . '/invitations/' . (int) $invite['id'] . '/revoke')) ?>">
                         <?= csrf_field() ?><button class="button button--small button--ghost" type="submit">撤销</button>
                     </form>

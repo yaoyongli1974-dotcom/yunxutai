@@ -97,9 +97,26 @@ final class Storage
         if ($tmp === '' || !is_uploaded_file($tmp)) {
             throw new HttpException(422, '无效的上传文件');
         }
-        $size = (int) ($file['size'] ?? 0);
+        if ((int) ($file['size'] ?? 0) <= 0) {
+            throw new HttpException(422, '不支持的文件类型');
+        }
+        return self::storeArchiveFile($tmp, (string) ($file['name'] ?? 'file'), true);
+    }
+
+    /**
+     * 将已存在的本地文件（如分片合并结果）按档案上传规则落盘并归一化。
+     * 与普通上传共用 MIME 白名单、JPEG 原始副本与完整性校验逻辑。
+     *
+     * @return array{disk_path:string, original_name:string, mime:string, size_bytes:int, sha256:string, kind:string, original_sha256:string, original_size_bytes:int, original_storage_key:string|null, original_kept:bool, processed_sha256:string, processing_method:string, processing_library:string|null, processing_params:string|null}
+     */
+    public static function storeArchiveFile(string $sourcePath, string $originalName, bool $uploaded = false): array
+    {
+        if ($sourcePath === '' || !is_file($sourcePath)) {
+            throw new HttpException(422, '无效的上传文件');
+        }
+        $size = (int) filesize($sourcePath);
         $finfo = new \finfo(FILEINFO_MIME_TYPE);
-        $mime = (string) $finfo->file($tmp);
+        $mime = (string) $finfo->file($sourcePath);
         $allowed = (array) config('uploads.allowed', []);
         if (!isset($allowed[$mime]) || $size <= 0) {
             throw new HttpException(422, '不支持的文件类型');
@@ -117,7 +134,8 @@ final class Storage
             throw new \RuntimeException('无法创建上传目录');
         }
         $target = $directory . '/' . bin2hex(random_bytes(16)) . '.' . $allowed[$mime];
-        if (!move_uploaded_file($tmp, $target)) {
+        $moved = $uploaded ? move_uploaded_file($sourcePath, $target) : rename($sourcePath, $target);
+        if (!$moved) {
             throw new \RuntimeException('保存上传文件失败');
         }
         @chmod($target, 0640);
@@ -193,7 +211,7 @@ final class Storage
 
         return [
             'disk_path' => $subdir . '/' . basename($target),
-            'original_name' => mb_substr(basename((string) ($file['name'] ?? 'file')), 0, 200),
+            'original_name' => mb_substr(basename($originalName), 0, 200),
             'mime' => $mime,
             'size_bytes' => (int) filesize($target),
             // 兼容字段：表示当前可下载（处理后）文件的哈希。

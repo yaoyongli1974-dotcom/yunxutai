@@ -43,7 +43,7 @@ return static function (Router $router): void {
 
     // 互动
     $router->post('/api/v1/memorials/{slug}/tribute', Api::route([TributeController::class, 'tribute']), ['api-auth']);
-    $router->get('/api/v1/memorials/{slug}/messages', Api::route([TributeController::class, 'messages']));
+    $router->get('/api/v1/memorials/{slug}/messages', Api::route([TributeController::class, 'messages']), ['api-optional-auth']);
     $router->post('/api/v1/memorials/{slug}/message', Api::route([TributeController::class, 'message']), ['api-auth']);
 
     // 投诉与举报（活人被祭拜等紧急场景；无需验证码，按 IP 限流）

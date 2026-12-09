@@ -130,22 +130,54 @@ final class StorageQuotaService
             ? (int) ($plan['family_quota_bytes'] ?? $plan['quota_bytes'])
             : (int) $plan['quota_bytes'];
         $days = (int) ($plan['duration_days'] ?? 365);
-        $expiresAt = $days > 0 ? date('Y-m-d H:i:s', time() + $days * 86400) : null;
         $used = self::computeActualUsedBytes($ownerType, $ownerId);
 
-        Db::query(
-            'INSERT INTO storage_quotas (owner_type, owner_id, plan_slug, quota_bytes, used_bytes, expires_at)
-             VALUES (?, ?, ?, ?, ?, ?)
-             ON DUPLICATE KEY UPDATE
-               plan_slug = VALUES(plan_slug),
-               quota_bytes = GREATEST(quota_bytes, VALUES(quota_bytes)),
-               used_bytes = VALUES(used_bytes),
-               expires_at = VALUES(expires_at)',
-            [$ownerType, $ownerId, $planSlug, $newQuota, $used, $expiresAt]
-        );
+        $expiresAt = null;
+        $pdo = Db::pdo();
+        $apply = static function () use ($ownerType, $ownerId, $planSlug, $newQuota, $used, $days): ?string {
+            $row = Db::fetch(
+                'SELECT id, expires_at FROM storage_quotas WHERE owner_type = ? AND owner_id = ? LIMIT 1 FOR UPDATE',
+                [$ownerType, $ownerId]
+            );
+            $expiresAt = null;
+            if ($days > 0) {
+                // 续费从现有到期日顺延；已过期或首次购买从当前时间起算。
+                $base = time();
+                if ($row !== null && !empty($row['expires_at'])) {
+                    $existing = strtotime((string) $row['expires_at']);
+                    if ($existing !== false && $existing > $base) {
+                        $base = $existing;
+                    }
+                }
+                $expiresAt = date('Y-m-d H:i:s', $base + $days * 86400);
+            }
+            if ($row === null) {
+                Db::insert('storage_quotas', [
+                    'owner_type' => $ownerType,
+                    'owner_id' => $ownerId,
+                    'plan_slug' => $planSlug,
+                    'quota_bytes' => $newQuota,
+                    'used_bytes' => $used,
+                    'expires_at' => $expiresAt,
+                ]);
+            } else {
+                // 套餐切换必须精确覆盖额度，降级不能被历史更高额度锁死。
+                Db::update('storage_quotas', [
+                    'plan_slug' => $planSlug,
+                    'quota_bytes' => $newQuota,
+                    'used_bytes' => $used,
+                    'expires_at' => $expiresAt,
+                ], 'id = ?', [(int) $row['id']]);
+            }
+            return $expiresAt;
+        };
+        // 支付核销已在外层事务中时复用该事务，避免嵌套 beginTransaction。
+        $expiresAt = $pdo->inTransaction() ? $apply() : Db::transaction($apply);
+
         Audit::log('quota.plan_applied', $ownerType, $ownerId, [
             'plan' => $planSlug,
             'quota_bytes' => $newQuota,
+            'expires_at' => $expiresAt,
         ]);
     }
 

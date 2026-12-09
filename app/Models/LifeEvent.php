@@ -25,11 +25,11 @@ final class LifeEvent
     {
         return Db::insert('life_events', [
             'memorial_id' => $memorialId,
-            'event_date' => $data['event_date'] ?: null,
-            'year_label' => $data['year_label'] ?: null,
-            'title' => $data['title'],
-            'description' => $data['description'] ?: null,
-            'location' => $data['location'] ?: null,
+            'event_date' => ($data['event_date'] ?? null) ?: null,
+            'year_label' => ($data['year_label'] ?? null) ?: null,
+            'title' => $data['title'] ?? '',
+            'description' => ($data['description'] ?? null) ?: null,
+            'location' => ($data['location'] ?? null) ?: null,
             'sort_order' => (int) ($data['sort_order'] ?? 0),
             'created_by' => $userId,
         ]);
@@ -38,11 +38,11 @@ final class LifeEvent
     public static function update(int $id, array $data): void
     {
         Db::update('life_events', [
-            'event_date' => $data['event_date'] ?: null,
-            'year_label' => $data['year_label'] ?: null,
-            'title' => $data['title'],
-            'description' => $data['description'] ?: null,
-            'location' => $data['location'] ?: null,
+            'event_date' => ($data['event_date'] ?? null) ?: null,
+            'year_label' => ($data['year_label'] ?? null) ?: null,
+            'title' => $data['title'] ?? '',
+            'description' => ($data['description'] ?? null) ?: null,
+            'location' => ($data['location'] ?? null) ?: null,
             'sort_order' => (int) ($data['sort_order'] ?? 0),
         ], 'id = ?', [$id]);
     }

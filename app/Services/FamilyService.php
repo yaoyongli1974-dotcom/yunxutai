@@ -79,12 +79,14 @@ final class FamilyService
     }
 
     /** @param array<string,mixed> $user */
-    public static function update(array $user, int $id, array $data): void
+    /** @return int|null 开启双人共审时返回待审批提案 ID，否则 null */
+    public static function update(array $user, int $id, array $data): ?int
     {
         $family = self::requireFamily($id);
         Policy::require('family.manage', ['family_id' => $id, 'family' => $family], $user);
 
         $changes = [];
+        $privacyProposal = null;
         foreach (['name', 'surname', 'description', 'origin_place'] as $field) {
             if (array_key_exists($field, $data)) {
                 $changes[$field] = self::nullable($data[$field], $field === 'name' ? 190 : 190);
@@ -97,7 +99,20 @@ final class FamilyService
             if (!in_array($data['privacy'], ['private', 'unlisted', 'public'], true)) {
                 throw new HttpException(422, '家族隐私设置不合法');
             }
-            $changes['privacy'] = $data['privacy'];
+            if ((string) $data['privacy'] !== (string) $family['privacy']) {
+                $privacyProposal = DualApprovalService::submitIfRequired(
+                    $user,
+                    $id,
+                    'family.privacy_change',
+                    'family',
+                    $id,
+                    ['privacy' => (string) $data['privacy']],
+                    '通过家族资料表单提交可见范围变更'
+                );
+                if ($privacyProposal === null) {
+                    $changes['privacy'] = $data['privacy'];
+                }
+            }
         }
         if (array_key_exists('status', $data)) {
             if (!in_array($data['status'], ['active', 'suspended', 'archived'], true)) {
@@ -117,11 +132,15 @@ final class FamilyService
             $changes['slug'] = $slug;
         }
         if ($changes === []) {
-            return;
+            return $privacyProposal;
         }
         Db::update('families', $changes, 'id = ?', [$id]);
-        Audit::log('family.update', 'family', $id, ['fields' => array_keys($changes)], (int) $user['id']);
+        Audit::log('family.update', 'family', $id, [
+            'fields' => array_keys($changes),
+            'privacy_proposal' => $privacyProposal,
+        ], (int) $user['id']);
         Policy::clearCache();
+        return $privacyProposal;
     }
 
     /**
@@ -134,32 +153,36 @@ final class FamilyService
         $family = self::requireFamily($familyId);
         Policy::require('family.members.manage', ['family_id' => $familyId, 'family' => $family], $user);
         $email = strtolower(trim($email));
-        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
             throw new HttpException(422, '邮箱地址不合法');
         }
         if (!in_array($role, self::INVITABLE_ROLES, true)) {
             throw new HttpException(422, '邀请角色不合法');
         }
-        $existing = (int) Db::value(
-            'SELECT COUNT(*) FROM family_members WHERE family_id = ? AND status = ? AND user_id IN
-             (SELECT id FROM users WHERE LOWER(email) = ?)',
-            [$familyId, 'active', $email]
-        );
-        if ($existing > 0) {
-            throw new HttpException(409, '该用户已是家族成员');
+        if ($email !== '') {
+            $existing = (int) Db::value(
+                'SELECT COUNT(*) FROM family_members WHERE family_id = ? AND status = ? AND user_id IN
+                 (SELECT id FROM users WHERE LOWER(email) = ?)',
+                [$familyId, 'active', $email]
+            );
+            if ($existing > 0) {
+                throw new HttpException(409, '该用户已是家族成员');
+            }
         }
         $token = Str::random(32);
         $expiresAt = date('Y-m-d H:i:s', time() + self::INVITE_DAYS * 86400);
         Db::transaction(static function () use ($familyId, $email, $role, $token, $expiresAt, $user): void {
-            Db::update(
-                'family_invitations',
-                ['status' => 'revoked', 'revoked_at' => date('Y-m-d H:i:s')],
-                'family_id = ? AND LOWER(email) = ? AND status = ?',
-                [$familyId, $email, 'pending']
-            );
+            if ($email !== '') {
+                Db::update(
+                    'family_invitations',
+                    ['status' => 'revoked', 'revoked_at' => date('Y-m-d H:i:s')],
+                    'family_id = ? AND LOWER(email) = ? AND status = ?',
+                    [$familyId, $email, 'pending']
+                );
+            }
             Db::insert('family_invitations', [
                 'family_id' => $familyId,
-                'email' => $email,
+                'email' => $email !== '' ? $email : null,
                 'role' => $role,
                 'token_hash' => hash('sha256', $token),
                 'status' => 'pending',
@@ -184,10 +207,16 @@ final class FamilyService
              WHERE i.token_hash = ? LIMIT 1',
             [hash('sha256', $token)]
         );
-        if ($invitation === null || ($invitation['status'] ?? '') !== 'pending'
+        if ($invitation === null) {
+            throw new HttpException(404, '邀请不存在或已失效');
+        }
+        $inviteEmail = strtolower(trim((string) ($invitation['email'] ?? '')));
+        $emailMatches = $inviteEmail === ''
+            || strtolower(trim((string) ($user['email'] ?? ''))) === $inviteEmail;
+        if (($invitation['status'] ?? '') !== 'pending'
             || ($invitation['family_status'] ?? '') !== 'active'
             || strtotime((string) $invitation['expires_at']) < time()
-            || strtolower((string) $user['email']) !== strtolower((string) $invitation['email'])) {
+            || !$emailMatches) {
             throw new HttpException(404, '邀请不存在或已失效');
         }
 
@@ -197,26 +226,20 @@ final class FamilyService
                 'SELECT id, status FROM family_members WHERE family_id = ? AND user_id = ? LIMIT 1',
                 [$familyId, $userId]
             );
-            if ($member !== null && in_array($member['status'], ['left', 'banned'], true)) {
-                throw new HttpException(404, '邀请不存在或已失效');
+            if ($member !== null) {
+                if (in_array($member['status'], ['left', 'banned'], true)) {
+                    throw new HttpException(404, '邀请不存在或已失效');
+                }
+                throw new HttpException(409, '您已是该家族成员');
             }
-            if ($member === null) {
-                Db::insert('family_members', [
-                    'family_id' => $familyId,
-                    'user_id' => $userId,
-                    'role' => $invitation['role'],
-                    'status' => 'active',
-                    'joined_at' => date('Y-m-d H:i:s'),
-                    'invited_by' => $invitation['invited_by'],
-                ]);
-            } else {
-                Db::update(
-                    'family_members',
-                    ['status' => 'active', 'role' => $invitation['role'], 'joined_at' => date('Y-m-d H:i:s')],
-                    'id = ?',
-                    [(int) $member['id']]
-                );
-            }
+            Db::insert('family_members', [
+                'family_id' => $familyId,
+                'user_id' => $userId,
+                'role' => $invitation['role'],
+                'status' => 'active',
+                'joined_at' => date('Y-m-d H:i:s'),
+                'invited_by' => $invitation['invited_by'],
+            ]);
             Db::update(
                 'family_invitations',
                 ['status' => 'accepted', 'accepted_by' => $userId, 'accepted_at' => date('Y-m-d H:i:s')],
@@ -266,7 +289,7 @@ final class FamilyService
     }
 
     /** 角色调整：owner 不可被降级，禁止修改自己，禁止前端决定角色。 */
-    public static function updateRole(array $user, int $familyId, int $targetUserId, string $role): void
+    public static function updateRole(array $user, int $familyId, int $targetUserId, string $role): ?int
     {
         $family = self::requireFamily($familyId);
         Policy::require('family.members.manage', ['family_id' => $familyId, 'family' => $family], $user);
@@ -283,11 +306,27 @@ final class FamilyService
         if ($member['role'] === 'owner' || (int) $user['id'] === $targetUserId) {
             throw new HttpException(403, '不允许调整该成员角色');
         }
+        if ($role === 'owner') {
+            $proposalId = DualApprovalService::submitIfRequired(
+                $user,
+                $familyId,
+                'member.promote_owner',
+                'family_member',
+                $targetUserId,
+                ['role' => 'owner'],
+                '通过成员管理提交负责人提升'
+            );
+            if ($proposalId === null) {
+                throw new HttpException(422, '提升家族负责人须通过双人共审提案流程');
+            }
+            return $proposalId;
+        }
         Db::update('family_members', ['role' => $role], 'id = ?', [(int) $member['id']]);
         Audit::log('family.member.role', 'family', $familyId, [
             'user_id' => $targetUserId, 'from' => $member['role'], 'to' => $role,
         ], (int) $user['id']);
         Policy::clearCache();
+        return null;
     }
 
     /** @param array<string,mixed> $user */

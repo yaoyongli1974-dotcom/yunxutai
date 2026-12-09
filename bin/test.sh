@@ -22,6 +22,9 @@ export AI_ENABLED=true
 export AI_PROVIDER=demo
 export AI_SYNC=true
 export FFMPEG_BIN=/usr/bin/ffmpeg
+# 本地测试固定微信凭据，避免因开发者 .env 为空导致“已配置/未配置”用例漂移；CI 亦使用同名 dummy 值。
+export WX_APPID=ci-test-appid
+export WX_SECRET=ci-test-secret
 
 echo "== 准备测试数据库 ${DB_NAME} =="
 php bin/install.php --fresh --demo

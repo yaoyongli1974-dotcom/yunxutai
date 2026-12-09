@@ -277,6 +277,7 @@ $router->post('/families/{id}/ai/workflows', [AiWorkshopController::class, 'crea
 $router->post('/families/{id}/ai/batch-workflows', [AiWorkshopController::class, 'batchCreateWorkflows'], ['auth']);
 $router->get('/families/{id}/ai/workflows/{jobId}', [AiWorkshopController::class, 'showWorkflow'], ['auth']);
 $router->post('/families/{id}/ai/workflows/{jobId}/run', [AiWorkshopController::class, 'runWorkflow'], ['auth']);
+$router->post('/families/{id}/ai/workflows/{jobId}/retry', [AiWorkshopController::class, 'retryWorkflow'], ['auth']);
 $router->post('/families/{id}/ai/workflows/{jobId}/cancel', [AiWorkshopController::class, 'cancelWorkflow'], ['auth']);
 $router->post('/ai/facts/{id}/review', [AiWorkshopController::class, 'reviewFact'], ['auth']);
 $router->post('/ai/facts/{id}/promote-timeline', [AiWorkshopController::class, 'promoteFact'], ['auth']);

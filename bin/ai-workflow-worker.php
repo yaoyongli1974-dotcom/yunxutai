@@ -22,6 +22,9 @@ if (PHP_SAPI !== 'cli') {
     exit(1);
 }
 
+// v2.5.0：CLI 下 config() 不会自动加载后台设置，Worker 必须显式载入 AI 配置。
+\App\Core\Settings::load();
+
 $options = getopt('', ['limit::', 'max-runtime::', 'once::']);
 // v2.1.3：默认只领取一条。领取即占用租约，而本 Worker 串行执行；
 // 批量领取会让尚未开始执行的任务提前过期。多 Worker 并发由各自进程承担。
@@ -64,7 +67,12 @@ if (function_exists('pcntl_async_signals')) {
     });
 }
 
-$log('started', ['limit' => $limit, 'max_runtime' => $maxRuntime, 'heartbeat' => $heartbeatSeconds, 'once' => $once]);
+$log('started', [
+    'limit' => $limit, 'max_runtime' => $maxRuntime, 'heartbeat' => $heartbeatSeconds, 'once' => $once,
+    'ai_enabled' => (bool) config('ai.enabled', false),
+    'ai_provider' => (string) config('ai.provider', ''),
+    'ai_text_model' => (string) config('ai.text_model', ''),
+]);
 
 while (!$stop && time() < $deadline) {
     try {

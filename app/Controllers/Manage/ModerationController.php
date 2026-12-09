@@ -110,8 +110,8 @@ final class ModerationController
         if ($memorial === null) {
             throw new HttpException(404, '纪念馆不存在');
         }
-        if (!Policy::canModerate($memorial, Auth::user())) {
-            throw new HttpException(403, '没有审核该纪念馆内容的权限');
+        if (!Policy::canManage($memorial, Auth::user())) {
+            throw new HttpException(403, '仅馆主或管理员可审核留言与祭奠');
         }
         return $memorial;
     }

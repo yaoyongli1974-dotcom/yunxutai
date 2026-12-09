@@ -289,11 +289,32 @@ final class StewardshipService
                 [(int) $row['id']]
             );
 
+            // 机构代管纪念馆：受让人确认后结束“移交中”，机构后台不再重复发起。
+            $handover = Db::fetch(
+                "SELECT id, institution_id FROM institution_memorials
+                 WHERE memorial_id = ? AND handover_status = 'transfer_pending'
+                 LIMIT 1 FOR UPDATE",
+                [$memorialId]
+            );
+            $institutionId = null;
+            if ($handover !== null) {
+                Db::update(
+                    'institution_memorials',
+                    ['handover_status' => 'handed_over'],
+                    'id = ? AND handover_status = ?',
+                    [(int) $handover['id'], 'transfer_pending']
+                );
+                $institutionId = (int) $handover['institution_id'];
+            }
+
+            // memorials.created_by 保留历史创建人语义；当前负责人始终以 memorial_members.owner 为准。
+
             return [
                 'memorial_id' => $memorialId,
                 'memorial_title' => (string) $row['memorial_title'],
                 'from_user_id' => $fromUserId,
                 'transfer_id' => (int) $row['id'],
+                'institution_id' => $institutionId,
             ];
         });
 
@@ -303,7 +324,43 @@ final class StewardshipService
             'transfer_id' => $result['transfer_id'],
             'from_user_id' => $result['from_user_id'],
             'new_owner_id' => $userId,
+            'institution_id' => $result['institution_id'],
         ], $userId);
+
+        try {
+            NotificationService::emit(
+                null,
+                $userId,
+                'ownership_transfer',
+                '您已接任「' . $result['memorial_title'] . '」馆主',
+                '馆主移交已确认完成，您现在可以管理纪念馆成员、内容与设置。',
+                '/manage/memorials/' . (int) $result['memorial_id'],
+                true,
+                'ownership_transfer_new:' . (int) $result['transfer_id']
+            );
+            $institutionId = (int) ($result['institution_id'] ?? 0);
+            if ($institutionId > 0) {
+                $institutionAdmins = Db::fetchAll(
+                    "SELECT user_id FROM institution_members
+                     WHERE institution_id = ? AND status = 'active' AND role IN ('owner','admin')",
+                    [$institutionId]
+                );
+                foreach ($institutionAdmins as $admin) {
+                    NotificationService::emit(
+                        null,
+                        (int) $admin['user_id'],
+                        'ownership_transfer',
+                        '机构代管纪念馆已完成家属接任',
+                        '「' . $result['memorial_title'] . '」已由家属确认接任馆主，机构后台移交状态已更新为已完成。',
+                        '/institution/' . $institutionId,
+                        false,
+                        'ownership_transfer_institution:' . $institutionId . ':' . (int) $result['transfer_id']
+                    );
+                }
+            }
+        } catch (\Throwable) {
+            // 通知旁路失败不影响主流程
+        }
 
         try {
             NotificationService::emit(

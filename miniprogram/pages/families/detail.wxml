@@ -14,7 +14,7 @@
   <view class="empty" wx:if="{{!persons.length}}">还没有人物档案。</view>
   <view class="card" wx:for="{{persons}}" wx:key="id">
     <text class="card-title">{{item.name}}</text>
-    <text class="card-meta">{{item.birth_date || '?'} — {{item.death_date || '?'}}</text>
+    <text class="card-meta">{{item.birth_date || '?'}} — {{item.death_date || '?'}}</text>
   </view>
   <view class="section-title">家族事件（{{events.length}}）</view>
   <view class="card" wx:for="{{events}}" wx:key="id">

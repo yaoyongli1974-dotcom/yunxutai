@@ -230,7 +230,6 @@ final class ChunkUploadService
             }
         }
 
-        $ext = (string) $allowed[$mime];
         $targetType = (string) $row['target_type'];
         $targetId = (int) $row['target_id'];
         $meta = json_decode((string) ($row['meta_json'] ?? '{}'), true);
@@ -238,23 +237,31 @@ final class ChunkUploadService
             $meta = [];
         }
 
-        $subdir = ($targetType === 'archive_file' ? 'archives/' : '') . date('Y/m');
-        $finalDir = Storage::uploadsPath($subdir);
-        if (!is_dir($finalDir) && !mkdir($finalDir, 0775, true) && !is_dir($finalDir)) {
-            @unlink($mergedTmp);
-            throw new RuntimeException('无法创建目标目录');
-        }
-        $finalName = bin2hex(random_bytes(16)) . '.' . $ext;
-        $finalAbs = $finalDir . '/' . $finalName;
-        if (!rename($mergedTmp, $finalAbs)) {
-            @unlink($mergedTmp);
-            throw new RuntimeException('移动合并文件失败');
-        }
-        @chmod($finalAbs, 0640);
-        $diskPath = $subdir . '/' . $finalName;
-
         $resultId = 0;
         if ($targetType === 'memorial_media') {
+            // 合并耗时可能跨越配额变化，落库前按真实合并大小再复核一次。
+            try {
+                StorageQuotaService::assertCanUpload('user', (int) $user['id'], $actualSize);
+            } catch (\Throwable $e) {
+                @unlink($mergedTmp);
+                throw $e;
+            }
+            $ext = (string) $allowed[$mime];
+            $subdir = date('Y/m');
+            $finalDir = Storage::uploadsPath($subdir);
+            if (!is_dir($finalDir) && !mkdir($finalDir, 0775, true) && !is_dir($finalDir)) {
+                @unlink($mergedTmp);
+                throw new RuntimeException('无法创建目标目录');
+            }
+            $finalName = bin2hex(random_bytes(16)) . '.' . $ext;
+            $finalAbs = $finalDir . '/' . $finalName;
+            if (!rename($mergedTmp, $finalAbs)) {
+                @unlink($mergedTmp);
+                throw new RuntimeException('移动合并文件失败');
+            }
+            @chmod($finalAbs, 0640);
+            $diskPath = $subdir . '/' . $finalName;
+
             $kind = self::kindFromMime($mime);
             $expectedKind = (string) ($meta['kind'] ?? $kind);
             if ($kind !== $expectedKind) {
@@ -284,29 +291,71 @@ final class ChunkUploadService
         } else {
             $archive = ArchiveService::getVisible($user, $targetId);
             if ($archive === null) {
-                @unlink($finalAbs);
+                @unlink($mergedTmp);
                 throw new HttpException(404, '档案不存在');
             }
-            $sha = hash_file('sha256', $finalAbs) ?: '';
-            $driver = Storage::syncMediaToObjectStorage($diskPath, $mime);
-            $resultId = Db::insert('archive_files', [
-                'archive_id' => $targetId,
-                'storage_key' => $diskPath,
-                'storage_driver' => $driver,
-                'original_filename' => (string) $row['original_name'],
-                'mime_type' => $mime,
-                'file_size' => $actualSize,
-                'sha256' => $sha,
-                'file_role' => 'original',
-                'processing_status' => 'ready',
-                'original_sha256' => $sha,
-                'original_size' => $actualSize,
-                'processed_sha256' => $sha,
-                'processing_method' => 'chunk_merge',
-                'processed_at' => date('Y-m-d H:i:s'),
-                'original_kept' => 1,
-                'verified' => 1,
-            ]);
+            try {
+                StorageQuotaService::assertCanUpload('family', (int) $archive['family_id'], $actualSize);
+            } catch (\Throwable $e) {
+                @unlink($mergedTmp);
+                throw $e;
+            }
+
+            // 与普通档案上传共用同一套落盘、EXIF 清理、原始副本与签名校验流程。
+            $stored = Storage::storeArchiveFile($mergedTmp, (string) $row['original_name'], false);
+            try {
+                $driver = Storage::syncMediaToObjectStorage($stored['disk_path'], $stored['mime']);
+                $resultId = Db::transaction(static function () use ($stored, $targetId, $driver, $user, $uid): int {
+                    $id = Db::insert('archive_files', [
+                        'archive_id' => $targetId,
+                        'storage_key' => $stored['disk_path'],
+                        'storage_driver' => $driver,
+                        'original_filename' => $stored['original_name'],
+                        'mime_type' => $stored['mime'],
+                        'file_size' => $stored['size_bytes'],
+                        'sha256' => $stored['sha256'],
+                        'file_role' => 'original',
+                        'processing_status' => 'ready',
+                        'original_sha256' => $stored['original_sha256'],
+                        'original_size' => $stored['original_size_bytes'],
+                        'original_storage_key' => $stored['original_storage_key'],
+                        'processed_sha256' => $stored['processed_sha256'],
+                        'processing_method' => $stored['processing_method'],
+                        'processing_library' => $stored['processing_library'],
+                        'processing_params' => $stored['processing_params'],
+                        'processed_at' => date('Y-m-d H:i:s'),
+                        'original_kept' => $stored['original_kept'] ? 1 : 0,
+                        'verified' => 1,
+                    ]);
+                    Db::insert('archive_file_processing', [
+                        'archive_file_id' => $id,
+                        'original_sha256' => $stored['original_sha256'],
+                        'processed_sha256' => $stored['processed_sha256'],
+                        'original_size' => $stored['original_size_bytes'],
+                        'processed_size' => $stored['size_bytes'],
+                        'processing_method' => $stored['processing_method'],
+                        'processing_library' => $stored['processing_library'],
+                        'processing_params' => $stored['processing_params'],
+                        'worker_id' => PHP_SAPI === 'cli' ? 'cli' : 'web',
+                        'verified' => 1,
+                    ]);
+                    Audit::log('archive.file.upload', 'archive_file', $id, [
+                        'archive_id' => $targetId,
+                        'sha256' => $stored['sha256'],
+                        'original_sha256' => $stored['original_sha256'],
+                        'processed_sha256' => $stored['processed_sha256'],
+                        'processing_method' => $stored['processing_method'],
+                        'upload_uid' => $uid,
+                    ], (int) $user['id']);
+                    return $id;
+                });
+            } catch (\Throwable $e) {
+                Storage::delete((string) $stored['disk_path']);
+                if (!empty($stored['original_storage_key'])) {
+                    Storage::delete((string) $stored['original_storage_key']);
+                }
+                throw $e;
+            }
             StorageQuotaService::refreshUsage('family', (int) $archive['family_id']);
         }
 

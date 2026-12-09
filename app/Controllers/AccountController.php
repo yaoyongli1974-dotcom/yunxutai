@@ -32,23 +32,7 @@ final class AccountController
             $tab = 'profile';
         }
 
-        $userId = (int) $user['id'];
-        $data = [
-            'title' => '账号设置',
-            'user' => $user,
-            'requests' => DataRequest::forUser($userId),
-            'wxIdentities' => $this->wxIdentities($userId),
-            'calendarSubscriptions' => CalendarSubscriptionService::listForUser($userId),
-            'families' => FamilyService::forUser($user),
-            'userQuota' => StorageQuotaService::getQuota('user', $userId),
-            'errors' => [],
-            'tab' => $tab,
-        ];
-        if ($tab === '2fa') {
-            $data += $this->twofactorViewData($user);
-        }
-
-        return View::render('account/settings', $data);
+        return View::render('account/settings', $this->settingsViewData($user, $tab));
     }
 
     public function updateProfile(Request $request): Response
@@ -70,13 +54,7 @@ final class AccountController
             $errors['phone'] = '手机号格式不正确';
         }
         if ($errors !== []) {
-            return View::render('account/settings', [
-                'title' => '账号设置',
-                'user' => $user,
-                'requests' => DataRequest::forUser((int) $user['id']),
-                'errors' => $errors,
-                'tab' => 'profile',
-            ], 'layout', 422);
+            return View::render('account/settings', $this->settingsViewData($user, 'profile', $errors), 'layout', 422);
         }
 
         User::update((int) $user['id'], [
@@ -109,14 +87,7 @@ final class AccountController
         }
 
         if ($errors !== []) {
-            return View::render('account/settings', [
-                'title' => '账号设置',
-                'user' => $user,
-                'requests' => DataRequest::forUser((int) $user['id']),
-                'wxIdentities' => $this->wxIdentities((int) $user['id']),
-                'errors' => $errors,
-                'tab' => 'security',
-            ], 'layout', 422);
+            return View::render('account/settings', $this->settingsViewData($user, 'security', $errors), 'layout', 422);
         }
 
         User::update((int) $user['id'], ['password_hash' => password_hash($password, PASSWORD_DEFAULT)]);
@@ -228,13 +199,7 @@ final class AccountController
         }
 
         if ($errors !== []) {
-            return View::render('account/settings', [
-                'title' => '账号设置',
-                'user' => $user,
-                'requests' => DataRequest::forUser((int) $user['id']),
-                'errors' => $errors,
-                'tab' => 'privacy',
-            ], 'layout', 422);
+            return View::render('account/settings', $this->settingsViewData($user, 'privacy', $errors), 'layout', 422);
         }
 
         $id = DataRequest::create((int) $user['id'], $memorialId, $type, $note);
@@ -330,13 +295,27 @@ final class AccountController
 
     private function renderTwofactor(array $user, array $errors, int $status): Response
     {
-        return View::render('account/settings', [
+        return View::render('account/settings', $this->settingsViewData($user, '2fa', $errors), 'layout', $status);
+    }
+
+    /** 账号设置页统一数据：错误重渲染与正常展示必须使用同一套变量，避免区块消失。 */
+    private function settingsViewData(array $user, string $tab, array $errors = []): array
+    {
+        $userId = (int) $user['id'];
+        $data = [
             'title' => '账号设置',
             'user' => $user,
-            'requests' => DataRequest::forUser((int) $user['id']),
+            'requests' => DataRequest::forUser($userId),
+            'wxIdentities' => $this->wxIdentities($userId),
+            'calendarSubscriptions' => CalendarSubscriptionService::listForUser($userId),
+            'families' => FamilyService::forUser($user),
+            'userQuota' => StorageQuotaService::getQuota('user', $userId),
             'errors' => $errors,
-            'tab' => '2fa',
-            ...$this->twofactorViewData($user),
-        ], 'layout', $status);
+            'tab' => $tab,
+        ];
+        if ($tab === '2fa') {
+            $data += $this->twofactorViewData($user);
+        }
+        return $data;
     }
 }

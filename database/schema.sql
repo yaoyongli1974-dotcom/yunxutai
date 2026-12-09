@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash VARCHAR(255) NOT NULL,
     display_name VARCHAR(80) NOT NULL,
     role ENUM('user','admin') NOT NULL DEFAULT 'user',
-    status ENUM('active','disabled') NOT NULL DEFAULT 'active',
+    status ENUM('active','disabled','suspended') NOT NULL DEFAULT 'active',
     totp_secret VARCHAR(64) DEFAULT NULL,
     totp_enabled TINYINT(1) NOT NULL DEFAULT 0,
     email_verified_at DATETIME DEFAULT NULL,
@@ -488,7 +488,7 @@ CREATE TABLE IF NOT EXISTS family_members (
 CREATE TABLE IF NOT EXISTS family_invitations (
             id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
             family_id BIGINT UNSIGNED NOT NULL,
-            email VARCHAR(190) NOT NULL,
+            email VARCHAR(190) DEFAULT NULL,
             role ENUM('admin','genealogy_editor','archive_editor','member','guest') NOT NULL DEFAULT 'member',
             token_hash CHAR(64) NOT NULL,
             status ENUM('pending','accepted','revoked','expired') NOT NULL DEFAULT 'pending',

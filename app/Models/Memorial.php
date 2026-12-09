@@ -218,15 +218,23 @@ final class Memorial
             "SELECT
                 (SELECT COUNT(*) FROM tributes WHERE memorial_id = ? AND status = 'visible') AS tributes,
                 (SELECT COUNT(*) FROM messages WHERE memorial_id = ? AND status = 'visible') AS messages,
-                (SELECT COUNT(*) FROM media WHERE memorial_id = ? AND kind = 'photo' AND status = 'visible') AS photos,
-                (SELECT COUNT(*) FROM articles WHERE memorial_id = ? AND status = 'visible') AS articles,
+                (SELECT COUNT(*) FROM media WHERE memorial_id = ? AND kind = 'photo' AND status = 'active') AS photos,
+                (SELECT COUNT(*) FROM media WHERE memorial_id = ? AND kind = 'video' AND status = 'active') AS videos,
+                (SELECT COUNT(*) FROM media WHERE memorial_id = ? AND kind = 'audio' AND status = 'active') AS audios,
+                (SELECT COUNT(*) FROM media WHERE memorial_id = ? AND kind = 'document' AND status = 'active') AS documents,
+                (SELECT COUNT(*) FROM media WHERE memorial_id = ? AND status = 'active') AS media,
+                (SELECT COUNT(*) FROM articles WHERE memorial_id = ? AND status = 'published') AS articles,
                 (SELECT COUNT(*) FROM memorial_members WHERE memorial_id = ? AND status = 'active') AS members",
-            [$memorialId, $memorialId, $memorialId, $memorialId, $memorialId]
+            [$memorialId, $memorialId, $memorialId, $memorialId, $memorialId, $memorialId, $memorialId, $memorialId, $memorialId]
         );
         return [
             'tributes' => (int) ($row['tributes'] ?? 0),
             'messages' => (int) ($row['messages'] ?? 0),
-            'media' => (int) ($row['photos'] ?? 0),
+            'photos' => (int) ($row['photos'] ?? 0),
+            'videos' => (int) ($row['videos'] ?? 0),
+            'audios' => (int) ($row['audios'] ?? 0),
+            'documents' => (int) ($row['documents'] ?? 0),
+            'media' => (int) ($row['media'] ?? 0),
             'articles' => (int) ($row['articles'] ?? 0),
             'members' => (int) ($row['members'] ?? 0),
         ];

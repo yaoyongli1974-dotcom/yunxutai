@@ -81,16 +81,13 @@ final class MemorialController
     {
         [$memorial, $user] = $this->loadViewable($slug);
         $isMember = Policy::role($memorial, $user) !== null;
-        $photos = array_values(array_filter(
-            Media::visible((int) $memorial['id'], $isMember),
-            static fn (array $media): bool => $media['kind'] === 'photo'
-        ));
+        $media = Media::visible((int) $memorial['id'], $isMember);
 
         return View::render('memorial/gallery', [
-            'title' => '影像 · ' . $memorial['title'],
+            'title' => '影音与文献 · ' . $memorial['title'],
             'bodyClass' => Theme::bodyClass($memorial['theme'] ?? null),
             'memorial' => $memorial,
-            'photos' => $photos,
+            'media' => $media,
             'isMember' => $isMember,
             'noindex' => !Policy::isIndexable($memorial),
         ]);
@@ -197,13 +194,15 @@ final class MemorialController
     {
         [$memorial, $user] = $this->loadViewable($slug);
         $paginator = Paginator::fromRequest($request, Tribute::visibleCount((int) $memorial['id']), 20);
+        $counts = Tribute::countsByType((int) $memorial['id']);
 
         return View::render('memorial/tributes', [
             'title' => '祭奠记录 · ' . $memorial['title'],
             'bodyClass' => Theme::bodyClass($memorial['theme'] ?? null),
             'memorial' => $memorial,
             'tributes' => Tribute::visiblePaginate((int) $memorial['id'], $paginator->perPage, $paginator->offset),
-            'counts' => Tribute::countsByType((int) $memorial['id']),
+            'counts' => $counts,
+            'totals' => array_sum($counts),
             'paginator' => $paginator,
             'isMember' => Policy::role($memorial, $user) !== null,
             'noindex' => !Policy::isIndexable($memorial),

@@ -327,7 +327,7 @@ final class OfflineExportService
         if ($data['life_events'] !== []) {
             $html .= '<section><h2>生平年表</h2><ul>';
             foreach ($data['life_events'] as $ev) {
-                $html .= '<li><strong>' . $esc($ev['event_date'] ?: $ev['event_year'] ?: '') . ' ' . $esc($ev['title']) . '</strong>'
+                $html .= '<li><strong>' . $esc($ev['event_date'] ?: ($ev['year_label'] ?? '')) . ' ' . $esc($ev['title']) . '</strong>'
                     . (!empty($ev['description']) ? ' — ' . $esc($ev['description']) : '') . '</li>';
             }
             $html .= '</ul></section>';

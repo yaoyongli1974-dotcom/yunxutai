@@ -5,6 +5,7 @@ namespace App\Controllers;
 
 use App\Core\Auth;
 use App\Core\Csrf;
+use App\Core\Db;
 use App\Core\Flash;
 use App\Core\HttpException;
 use App\Core\Policy;
@@ -62,6 +63,49 @@ final class BillingController
                 $provider,
                 null,
                 (int) $order['memorial_id']
+            );
+            return Response::redirect('/billing/pay/' . (string) $tx['trade_no']);
+        }
+
+        // 人工服务书面报价支付：金额只能取后台报价，禁止客户端传入金额。
+        if ($bizType === 'service_request') {
+            $requestId = $request->int('request_id');
+            $serviceRequest = $requestId > 0
+                ? Db::fetch('SELECT * FROM service_requests WHERE id = ? LIMIT 1', [$requestId])
+                : null;
+            if ($serviceRequest === null || (int) ($serviceRequest['user_id'] ?? 0) !== $userId) {
+                throw new HttpException(404, '服务申请不存在');
+            }
+            if ((string) $serviceRequest['status'] !== 'new') {
+                throw new HttpException(409, '该服务申请已关闭或不可支付');
+            }
+            $amountCents = (int) ($serviceRequest['quoted_price_cents'] ?? 0);
+            if ($amountCents <= 0) {
+                throw new HttpException(422, '该服务申请尚未生成书面报价');
+            }
+
+            $existing = Db::fetch(
+                "SELECT trade_no, status FROM payment_transactions
+                 WHERE biz_type = 'service_request' AND biz_id = ? AND user_id = ? AND status IN ('pending','paid')
+                 ORDER BY id DESC LIMIT 1",
+                [$requestId, $userId]
+            );
+            if ($existing !== null && (string) $existing['status'] === 'paid') {
+                throw new HttpException(409, '该服务申请已完成支付');
+            }
+            if ($existing !== null && (string) $existing['status'] === 'pending') {
+                return Response::redirect('/billing/pay/' . (string) $existing['trade_no']);
+            }
+
+            $tx = PaymentGatewayService::createTransaction(
+                $user,
+                'service_request',
+                $requestId,
+                $amountCents,
+                $provider,
+                null,
+                isset($serviceRequest['memorial_id']) ? (int) $serviceRequest['memorial_id'] : null,
+                ['service_type' => (string) $serviceRequest['service_type']]
             );
             return Response::redirect('/billing/pay/' . (string) $tx['trade_no']);
         }
