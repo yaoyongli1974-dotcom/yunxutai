@@ -31,24 +31,6 @@ parameters:
 			path: app/Core/Kv/RedisSessionHandler.php
 
 		-
-			message: '#^Result of && is always false\.$#'
-			identifier: booleanAnd.alwaysFalse
-			count: 1
-			path: app/Core/Notify.php
-
-		-
-			message: '#^Strict comparison using \!\=\= between '''' and '''' will always evaluate to false\.$#'
-			identifier: notIdentical.alwaysFalse
-			count: 1
-			path: app/Core/Notify.php
-
-		-
-			message: '#^Variable \$username on left side of \?\? is never defined\.$#'
-			identifier: nullCoalesce.variable
-			count: 1
-			path: app/Core/Notify.php
-
-		-
 			message: '#^PHPDoc tag @var for constant App\\Core\\Settings\:\:AI_DOMAIN_FIELDS with type array\<string, string\> is incompatible with value array\{''enabled'', ''provider'', ''base_url'', ''api_key'', ''model''\}\.$#'
 			identifier: classConstant.phpDocType
 			count: 1

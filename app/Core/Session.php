@@ -53,7 +53,7 @@ final class Session
     public static function hasCookie(): bool
     {
         $name = session_name();
-        if (!is_string($name) || $name === '') {
+        if (!is_string($name)) {
             return false;
         }
         $raw = $_COOKIE[$name] ?? null;
