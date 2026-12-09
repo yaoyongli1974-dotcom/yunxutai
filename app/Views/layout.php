@@ -43,6 +43,8 @@ $canonicalUrl = $canonical ?? ($isNoindex ? null : canonical_url());
     <meta name="twitter:title" content="<?= e($shareTitle) ?>">
     <meta name="twitter:description" content="<?= e($shareDescription) ?>">
     <meta name="twitter:image" content="<?= e($shareImage) ?>">
+    <link rel="icon" type="image/svg+xml" href="<?= e(asset('favicon.svg')) ?>">
+    <link rel="icon" href="<?= e(url('/favicon.ico')) ?>" sizes="32x32">
     <link rel="stylesheet" href="<?= e(asset('css/app.css')) ?>">
 </head>
 <body class="<?= e($bodyClass ?? '') ?>">
@@ -51,7 +53,7 @@ $canonicalUrl = $canonical ?? ($isNoindex ? null : canonical_url());
 <header class="site-header">
     <div class="shell site-header__inner">
         <a class="brand" href="<?= e(url('/')) ?>">
-            <span class="seal seal--small" aria-hidden="true">思</span>
+            <span class="seal seal--small" aria-hidden="true">叙</span>
             <span>
                 <span class="brand__name"><?= e((string) config('app.name')) ?></span>
                 <span class="brand__tagline"><?= e((string) config('app.tagline')) ?></span>
@@ -62,8 +64,18 @@ $canonicalUrl = $canonical ?? ($isNoindex ? null : canonical_url());
             <a href="<?= e(url('/services')) ?>"<?= $navCurrent('/services') ?>>纪念服务</a>
             <a href="<?= e(url('/about')) ?>"<?= $navCurrent('/about') ?>>关于</a>
             <?php if ($user !== null): ?>
+                <?php
+                $unreadNotifications = 0;
+                try {
+                    $unreadNotifications = \App\Services\NotificationService::unreadCount((int) ($user['id'] ?? 0));
+                } catch (\Throwable) {
+                    $unreadNotifications = 0;
+                }
+                ?>
                 <span class="site-nav__user"><?= e($user['display_name']) ?></span>
                 <a href="<?= e(url('/dashboard')) ?>"<?= $navCurrent('/dashboard') ?>>我的纪念馆</a>
+                <a href="<?= e(url('/families')) ?>"<?= $navCurrent('/families') ?>>家族空间</a>
+                <a href="<?= e(url('/notifications')) ?>"<?= $navCurrent('/notifications') ?>>通知<?php if ($unreadNotifications > 0): ?><span class="nav-badge" aria-label="<?= $unreadNotifications ?> 条未读"><?= $unreadNotifications > 99 ? '99+' : $unreadNotifications ?></span><?php endif; ?></a>
                 <?php if (($user['role'] ?? '') === 'admin'): ?>
                     <a href="<?= e(url('/admin')) ?>"<?= $navCurrent('/admin') ?>>管理后台</a>
                 <?php endif; ?>
@@ -95,9 +107,10 @@ $canonicalUrl = $canonical ?? ($isNoindex ? null : canonical_url());
 <footer class="site-footer">
     <div class="shell site-footer__inner">
         <div>
-            <p class="site-footer__brand"><span class="seal seal--small" aria-hidden="true">思</span><?= e((string) config('app.name')) ?></p>
+            <p class="site-footer__brand"><span class="seal seal--small" aria-hidden="true">叙</span><?= e((string) config('app.name')) ?></p>
             <p class="muted small"><?= e((string) config('app.tagline')) ?></p>
-         <span class="site-footer__version">v<?= e(ltrim((string) config('app.version'), 'v')) ?></span></div>
+            <span class="site-footer__version">v<?= e(ltrim((string) config('app.version'), 'v')) ?></span>
+        </div>
         <nav aria-label="页脚导航">
             <a href="<?= e(url('/about')) ?>">关于</a>
             <a href="<?= e(url('/privacy')) ?>">隐私与数据保护</a>
@@ -107,6 +120,25 @@ $canonicalUrl = $canonical ?? ($isNoindex ? null : canonical_url());
     </div>
     <div class="shell site-footer__note">
         <p>平台尊重逝者与亲属的隐私。纪念馆内容由创建者与协作者维护，公开范围由馆主选择；对不实或违规内容，各纪念馆页面均设有投诉举报入口。平台不设香火排行榜，不销售虚拟祭品。</p>
+        <?php
+        $icpNumber = trim((string) config('app.icp_number', ''));
+        $psbNumber = trim((string) config('app.psb_number', ''));
+        $psbCode = trim((string) config('app.psb_code', ''));
+        ?>
+        <?php if ($icpNumber !== '' || $psbNumber !== ''): ?>
+            <p class="site-footer__beian">
+                <?php if ($icpNumber !== ''): ?>
+                    <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer"><?= e($icpNumber) ?></a>
+                <?php endif; ?>
+                <?php if ($psbNumber !== ''): ?>
+                    <?php if ($psbCode !== ''): ?>
+                        <a href="https://beian.mps.gov.cn/#/query/webSearch?code=<?= e(rawurlencode($psbCode)) ?>" target="_blank" rel="noopener noreferrer"><?= e($psbNumber) ?></a>
+                    <?php else: ?>
+                        <span><?= e($psbNumber) ?></span>
+                    <?php endif; ?>
+                <?php endif; ?>
+            </p>
+        <?php endif; ?>
     </div>
 </footer>
 

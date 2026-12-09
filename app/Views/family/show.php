@@ -3,8 +3,13 @@
 /** @var array<string,int> $counts */
 ?>
 <div class="shell" style="padding:2.5rem 0;">
-    <p class="eyebrow">家族空间</p>
-    <h1><?= e($family['name']) ?></h1>
+    <div class="section-heading section-heading--row">
+        <div>
+            <p class="eyebrow">家族空间</p>
+            <h1><?= e($family['name']) ?></h1>
+        </div>
+        <a class="button button--ghost button--small" href="<?= e(url('/families')) ?>">返回全部家族</a>
+    </div>
     <p class="muted"><?= e($family['description'] ?? '') ?></p>
     <p class="chip">角色：<?= e($role ?? '访客') ?></p>
     <div class="grid grid--4" style="margin:1.5rem 0;">
@@ -14,8 +19,12 @@
         <div class="card card--num"><div class="card__num"><?= (int) $counts['events'] ?></div><p class="muted small">家族事件</p></div>
     </div>
     <div class="grid grid--3">
-        <a class="card" href="<?= e(url('/families/' . (int) $family['id'] . '/persons')) ?>"><h2>人物档案</h2><p class="small">建立人物、补充生平与照片。</p></a>
-        <a class="card" href="<?= e(url('/families/' . (int) $family['id'] . '/genealogy')) ?>"><h2>家族谱系</h2><p class="small">提交亲属关系，审核后进入谱系。</p></a>
+        <a class="card" href="<?= e(url('/families/' . (int) $family['id'] . '/persons')) ?>"><h2>人物档案</h2><p class="small">建立人物、补充生平与照片，可关联纪念馆。</p></a>
+        <a class="card" href="<?= e(url('/families/' . (int) $family['id'] . '/genealogy')) ?>"><h2>家族谱系</h2><p class="small">提交亲属关系、维护支系，审核后进入谱系图。</p></a>
+        <a class="card" href="<?= e(url('/families/' . (int) $family['id'] . '/archives')) ?>"><h2>数字档案馆</h2><p class="small">上传老照片、音视频与文献，支持标签、版本与人物标注。</p></a>
+        <a class="card" href="<?= e(url('/families/' . (int) $family['id'] . '/ai')) ?>"><h2>AI 记忆工坊</h2><p class="small">OCR、语音转写、口述史与传记草稿，均经人工审核入库。</p></a>
+        <a class="card" href="<?= e(url('/families/' . (int) $family['id'] . '/timeline')) ?>"><h2>家族时间轴</h2><p class="small">记录家族大事、迁徙历程与纪念日，保留来源追踪。</p></a>
+        <a class="card" href="<?= e(url('/families/' . (int) $family['id'] . '/exhibitions')) ?>"><h2>数字展馆</h2><p class="small">按专题策展家族档案与人物，发布前复核展品权限。</p></a>
         <?php if ($canManage): ?>
             <a class="card" href="<?= e(url('/families/' . (int) $family['id'] . '/members')) ?>"><h2>成员管理</h2><p class="small">邀请亲属，分配与管理角色。</p></a>
             <a class="card" href="<?= e(url('/families/' . (int) $family['id'] . '/edit')) ?>"><h2>家族资料</h2><p class="small">修改名称、简介与可见范围。</p></a>

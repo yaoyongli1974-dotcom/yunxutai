@@ -47,7 +47,7 @@
             <div class="page-head" style="padding:0 0 1.4rem;">
                 <p class="eyebrow">AI 自助工作室 · 内测</p>
                 <h2>馆主可以自己动手整理</h2>
-                <p class="muted">在纪念馆管理后台使用。AI 只做辅助：生成结果先给家人核对，默认仅成员可见；当前价格为运营占位价，内测期不实际扣费。</p>
+                <p class="muted">在纪念馆管理后台使用。AI 只做辅助：生成结果先给家人核对，默认仅成员可见；各项参考价与说明见下方卡片，所有服务均不自动扣费。</p>
             </div>
             <div class="grid grid--4">
                 <?php foreach (($aiServices ?? []) as $service): ?>

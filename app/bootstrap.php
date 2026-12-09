@@ -43,15 +43,15 @@ date_default_timezone_set(config('app.timezone', 'Asia/Shanghai'));
 mb_internal_encoding('UTF-8');
 
 if (PHP_SAPI !== 'cli') {
+    // 尽早移除 PHP 版本暴露头（须在 www 301 重定向提前 exit 之前执行）。
+    header_remove('X-Powered-By');
+
     // 双域名收敛：www 前缀 301 到 APP_URL 主域名（在开启会话前完成，避免 301 响应写 Cookie）。
     $wwwLocation = www_redirect_location();
     if ($wwwLocation !== null) {
         header('Location: ' . $wwwLocation, true, 301);
         exit;
     }
-
-    // 不暴露 PHP 版本（等价 php.ini expose_php=Off，且无需重启 FPM）。
-    header_remove('X-Powered-By');
 
     // 仅可信反向代理的 X-Forwarded-Proto 才参与 secure 判定，避免客户端伪造头绕过 HTTPS cookie 保护。
     $secure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')

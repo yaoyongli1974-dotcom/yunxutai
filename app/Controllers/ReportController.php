@@ -27,7 +27,15 @@ final class ReportController
 
     public function create(Request $request): Response
     {
-        $type = (string) ($request->query['type'] ?? '');
+        $type = trim((string) ($request->query['type'] ?? ''));
+        $hasId = array_key_exists('id', $request->query) && trim((string) $request->query['id']) !== '';
+        if ($type === '' && !$hasId) {
+            return View::render('report/guide', [
+                'title' => '投诉与举报',
+                'noindex' => true,
+            ]);
+        }
+
         $id = (int) ($request->query['id'] ?? 0);
         $target = $this->resolveTarget($type, $id);
 

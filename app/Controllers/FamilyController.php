@@ -88,8 +88,8 @@ final class FamilyController
             'counts' => [
                 'members' => (int) Db::value("SELECT COUNT(*) FROM family_members WHERE family_id = ? AND status = 'active'", [$familyId]),
                 'persons' => (int) Db::value('SELECT COUNT(*) FROM family_persons WHERE family_id = ? AND deleted_at IS NULL', [$familyId]),
-                'archives' => 0,
-                'events' => 0,
+                'archives' => (int) Db::value("SELECT COUNT(*) FROM archives WHERE family_id = ? AND status <> 'deleted'", [$familyId]),
+                'events' => (int) Db::value("SELECT COUNT(*) FROM family_events WHERE family_id = ? AND status = 'active'", [$familyId]),
             ],
             'pending' => (int) Db::value("SELECT COUNT(*) FROM person_relationships WHERE family_id = ? AND status = 'pending'", [$familyId]),
             'noindex' => true,

@@ -1460,6 +1460,29 @@ fieldset.field { border: 0; margin: 0; }
     padding-top: 1.1rem;
 }
 .site-footer__note p { margin: 0; }
+.site-footer__beian {
+    margin-top: 0.65rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.2rem;
+    align-items: center;
+}
+.site-footer__beian a { color: var(--muted); }
+.nav-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.15rem;
+    height: 1.15rem;
+    padding: 0 0.3rem;
+    margin-left: 0.25rem;
+    border-radius: 999px;
+    background: var(--seal);
+    color: var(--paper-card);
+    font-size: 0.7rem;
+    line-height: 1;
+    vertical-align: middle;
+}
 
 /* --------------------------------------------------------------------------
    服务页卡片

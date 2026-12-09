@@ -8,7 +8,10 @@
 <div class="shell" style="padding:2.5rem 0;">
     <div class="section-heading section-heading--row">
         <div><p class="eyebrow">数字档案馆</p><h1><?= e($family['name']) ?> · 档案</h1></div>
-        <?php if ($canUpload): ?><a class="button button--small" href="<?= e(url('/families/' . (int) $family['id'] . '/archives/new')) ?>">新建档案</a><?php endif; ?>
+        <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+            <a class="button button--ghost button--small" href="<?= e(url('/families/' . (int) $family['id'])) ?>">返回家族</a>
+            <?php if ($canUpload): ?><a class="button button--small" href="<?= e(url('/families/' . (int) $family['id'] . '/archives/new')) ?>">新建档案</a><?php endif; ?>
+        </div>
     </div>
 
     <form class="form" method="get" action="<?= e(url('/families/' . (int) $family['id'] . '/archives')) ?>" style="margin-bottom:1.5rem;">

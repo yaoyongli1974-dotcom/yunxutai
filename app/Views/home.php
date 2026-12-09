@@ -53,6 +53,41 @@
     </div>
 </section>
 
+<section class="section section--tint">
+    <div class="shell">
+        <div class="section-heading section-heading--row">
+            <div>
+                <p class="eyebrow">家族记忆 · 数字文化传承</p>
+                <h2>不止于单座纪念馆，更是一部家族数字志</h2>
+                <p class="muted" style="max-width:44em;">以家族空间为容器，把散落在不同亲人手里的老照片、口述录音、家谱脉络与人生大事收拢到一起。</p>
+            </div>
+            <?php if (auth_user() !== null): ?>
+                <a class="button button--ghost" href="<?= e(url('/families')) ?>">进入家族空间</a>
+            <?php else: ?>
+                <a class="button button--ghost" href="<?= e(url('/register')) ?>">注册并创建家族</a>
+            <?php endif; ?>
+        </div>
+        <div class="grid grid--4">
+            <article class="card">
+                <h3>家族空间与谱系</h3>
+                <p>建立家族人物档案（可无平台账号），维护支系与亲属关系；关系变更须经审核，支持重复人物合并与按需谱系图。</p>
+            </article>
+            <article class="card">
+                <h3>数字档案馆</h3>
+                <p>归档照片、视频、音频与文献，支持标签、版本留痕、照片人物区域标注、授权下载导出与删除审批。</p>
+            </article>
+            <article class="card">
+                <h3>AI 家族记忆工坊</h3>
+                <p>辅助完成文档 OCR、口述历史转写、事实候选提取与传记/家族史草稿；所有 AI 产出均为草稿，必须人工审核后方可入库。</p>
+            </article>
+            <article class="card">
+                <h3>时间轴与数字展馆</h3>
+                <p>沿时间轴记录家族迁徙与纪念日，并按专题策划数字展馆；展品发布前逐项复核权限，守护在世亲友隐私。</p>
+            </article>
+        </div>
+    </div>
+</section>
+
 <?php $summaryData = array_filter($summary ?? [], static fn ($value): bool => (int) $value > 0); ?>
 <?php if ($summaryData !== []): ?>
 <section class="section section--tight" style="border-top:1px solid var(--line);">
@@ -114,7 +149,7 @@
         <div class="notice-card">
             <h3>关于隐私与合规</h3>
             <p>私密纪念馆仅受邀成员可见，成员照片与附件同样经过服务端鉴权，别人拿不到链接也无济于事。</p>
-            <p>要不要被搜索引擎收录，由馆主自己决定；未允许的不提供服务入口，也不再有别的。</p>
+            <p>要不要被搜索引擎收录，由馆主自己决定；未勾选允许的不会向搜索引擎开放，也不会出现在公开推荐中。</p>
             <p>如发现纪念馆信息不实、被祭奠者仍在世或内容侵犯权益，每个纪念馆页面都有举报入口，平台会认真核查。</p>
             <p style="margin-top:0.9rem;"><a class="text-link" href="<?= e(url('/privacy')) ?>">阅读完整的隐私说明</a></p>
         </div>

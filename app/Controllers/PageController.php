@@ -18,23 +18,33 @@ final class PageController
 {
     public function about(Request $request): Response
     {
-        return View::render('pages/about', ['title' => '关于我们']);
+        return View::render('pages/about', [
+            'title' => '关于我们',
+            'metaDescription' => '了解云叙台的克制原则、逝者身份核验流程、免费基础纪念与投诉举报处理机制。',
+        ]);
     }
 
     public function privacy(Request $request): Response
     {
-        return View::render('pages/privacy', ['title' => '隐私与数据保护']);
+        return View::render('pages/privacy', [
+            'title' => '隐私与数据保护',
+            'metaDescription' => '云叙台隐私与数据保护说明：信息收集边界、私密馆服务端鉴权、逝者与在世亲友权益及数据导出删除机制。',
+        ]);
     }
 
     public function terms(Request $request): Response
     {
-        return View::render('pages/terms', ['title' => '服务条款']);
+        return View::render('pages/terms', [
+            'title' => '服务条款',
+            'metaDescription' => '云叙台服务条款：账号规范、逝者身份声明、禁止为在世者建馆祭奠、收费透明原则及停止运营时的数据导出承诺。',
+        ]);
     }
 
     public function services(Request $request): Response
     {
         return View::render('pages/services', [
             'title' => '长期纪念服务',
+            'metaDescription' => '云叙台长期纪念与数字整理服务：老照片修复、纪念视频、生平文章整理、家族数字档案与 AI 自助工作室，明码标价、不卖虚拟祭品。',
             'old' => [],
             'errors' => [],
             'aiServices' => AiService::all(true),

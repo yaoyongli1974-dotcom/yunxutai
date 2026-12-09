@@ -80,6 +80,51 @@
             <?php endif; ?>
 
             <hr class="divider">
+            <section style="margin-bottom:2rem;" aria-label="我的家族空间">
+                <div class="section-heading section-heading--row" style="margin-bottom:1.1rem;">
+                    <div>
+                        <p class="eyebrow">家族空间 · 2.0</p>
+                        <h2 style="font-size:1.35rem;margin-bottom:0.2rem;">家族谱系、数字档案馆与 AI 记忆工坊</h2>
+                        <p class="small muted" style="margin:0;">与家人协作整理人物档案、亲属关系、老照片文献、时间轴与数字展馆。</p>
+                    </div>
+                    <div style="display:flex;gap:0.6rem;flex-wrap:wrap;">
+                        <a class="button button--small button--ghost" href="<?= e(url('/notifications')) ?>">通知中心<?= ((int) ($unreadNotifications ?? 0)) > 0 ? '（' . (int) $unreadNotifications . '）' : '' ?></a>
+                        <a class="button button--small" href="<?= e(url('/families/new')) ?>">创建家族</a>
+                    </div>
+                </div>
+                <?php if (($families ?? []) !== []): ?>
+                    <div class="grid grid--3">
+                        <?php foreach ($families as $family): ?>
+                            <?php $fid = (int) $family['id']; ?>
+                            <article class="card">
+                                <h3 style="margin-top:0;">
+                                    <a href="<?= e(url('/families/' . $fid)) ?>" style="text-decoration:none;color:inherit;"><?= e((string) $family['name']) ?></a>
+                                </h3>
+                                <p class="muted small">角色：<?= e((string) ($family['member_role'] ?? 'member')) ?> · <?= e((string) ($family['privacy'] ?? 'private')) ?></p>
+                                <?php if (!empty($family['description'])): ?>
+                                    <p class="small"><?= e(mb_substr((string) $family['description'], 0, 72)) ?></p>
+                                <?php endif; ?>
+                                <p class="small" style="margin-bottom:0;display:flex;gap:0.75rem;flex-wrap:wrap;">
+                                    <a class="text-link" href="<?= e(url('/families/' . $fid)) ?>">进入空间</a>
+                                    <a class="text-link" href="<?= e(url('/families/' . $fid . '/genealogy')) ?>">谱系</a>
+                                    <a class="text-link" href="<?= e(url('/families/' . $fid . '/archives')) ?>">档案馆</a>
+                                    <a class="text-link" href="<?= e(url('/families/' . $fid . '/ai')) ?>">AI 工坊</a>
+                                </p>
+                            </article>
+                        <?php endforeach; ?>
+                    </div>
+                <?php else: ?>
+                    <div class="notice-card">
+                        <p style="margin-top:0;">你还没有加入任何家族空间。创建后可以建立人物档案、整理数字档案、使用 AI 辅助整理口述史，并邀请亲属共同维护。</p>
+                        <p style="margin-bottom:0;">
+                            <a class="button button--small" href="<?= e(url('/families/new')) ?>">创建第一个家族</a>
+                            <a class="button button--small button--ghost" href="<?= e(url('/families')) ?>">查看家族列表</a>
+                        </p>
+                    </div>
+                <?php endif; ?>
+            </section>
+
+            <hr class="divider">
             <div class="split" style="align-items:flex-start;">
                 <div>
                     <p class="eyebrow">家人邀请</p>

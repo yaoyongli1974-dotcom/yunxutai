@@ -60,6 +60,9 @@ return [
         'trusted_proxy' => filter_var(getenv('APP_TRUSTED_PROXY') ?: 'false', FILTER_VALIDATE_BOOL),
         'admin_email' => getenv('ADMIN_EMAIL') ?: 'admin@example.com',
         'support_email' => getenv('SUPPORT_EMAIL') ?: 'support@example.com',
+        'icp_number'  => trim((string) (getenv('ICP_NUMBER') ?: '')),
+        'psb_number'  => trim((string) (getenv('PSB_NUMBER') ?: '')),
+        'psb_code'    => trim((string) (getenv('PSB_CODE') ?: '')),
     ],
     'mail' => [
         // log=追加邮件文本到日志（默认，开发/兜底）；smtp=真实发信；none=停用。

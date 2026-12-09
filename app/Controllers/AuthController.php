@@ -7,6 +7,7 @@ use App\Core\Auth;
 use App\Core\Captcha;
 use App\Core\Csrf;
 use App\Core\Flash;
+use App\Core\Notify;
 use App\Core\RateLimiter;
 use App\Core\Request;
 use App\Core\Response;
@@ -14,6 +15,7 @@ use App\Core\Totp;
 use App\Core\Validator;
 use App\Core\View;
 use App\Models\User;
+use App\Services\PasswordResetService;
 
 final class AuthController
 {
@@ -253,6 +255,161 @@ final class AuthController
         Auth::logout();
         Flash::info('已安全退出。');
         return Response::redirect('/');
+    }
+
+    public function showForgot(Request $request): Response
+    {
+        return View::render('auth/forgot', [
+            'title' => '找回密码',
+            'errors' => [],
+            'old' => [],
+            'captcha' => Captcha::question(),
+            'noindex' => true,
+        ]);
+    }
+
+    public function sendReset(Request $request): Response
+    {
+        Csrf::verify($request);
+
+        $email = mb_strtolower(trim((string) $request->input('email', '')));
+        $errors = [];
+
+        if (!RateLimiter::hit(\App\Core\RateLimitKeys::make('password_reset_ip', $request->ip()), 5, 3600)) {
+            return View::render('auth/forgot', [
+                'title' => '找回密码',
+                'errors' => ['form' => '请求过于频繁，请稍后再试'],
+                'old' => ['email' => $email],
+                'captcha' => Captcha::question(),
+                'noindex' => true,
+            ], 'layout', 429);
+        }
+
+        if ($email === '' || mb_strlen($email) > 190 || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+            $errors['email'] = '请填写有效的邮箱地址';
+        }
+        if (!RateLimiter::hit(\App\Core\RateLimitKeys::make('captcha', $request->ip()), 10, 300)) {
+            $errors['captcha'] = '验证码尝试次数过多，请稍后再试';
+        } elseif (!Captcha::verify($request->input('captcha'))) {
+            $errors['captcha'] = '验证码不正确或已过期';
+        }
+
+        if ($errors !== []) {
+            return View::render('auth/forgot', [
+                'title' => '找回密码',
+                'errors' => $errors,
+                'old' => ['email' => $email],
+                'captcha' => Captcha::question(),
+                'noindex' => true,
+            ], 'layout', 422);
+        }
+
+        $user = User::findByEmail($email);
+        if ($user !== null && (string) ($user['status'] ?? '') === 'active') {
+            $emailKey = \App\Core\RateLimitKeys::make('password_reset_email', $email);
+            if (RateLimiter::hit($emailKey, 3, 3600)) {
+                $issued = PasswordResetService::issue($user, $request->ip());
+                $resetUrl = url('/reset-password/' . $issued['token']);
+                $body = "你好，" . (string) $user['display_name'] . "：\n\n"
+                    . "我们收到了你的云叙台账号密码重置请求。请在 30 分钟内打开以下链接设置新密码：\n"
+                    . $resetUrl . "\n\n"
+                    . "该链接仅可使用一次；若并非本人操作，请忽略本邮件，你的原密码不会被修改。\n";
+                Notify::send($email, '云叙台 · 密码重置链接', $body);
+            }
+        }
+
+        // 防邮箱枚举：无论账号是否存在均返回一致提示。
+        Flash::success('如果该邮箱已注册且状态正常，我们已发送密码重置链接（30 分钟内有效），请注意查收邮件。');
+        return Response::redirect('/forgot-password');
+    }
+
+    public function showReset(Request $request, string $token): Response
+    {
+        $valid = PasswordResetService::findValid($token) !== null;
+        return View::render('auth/reset', [
+            'title' => $valid ? '设置新密码' : '重置链接已失效',
+            'valid' => $valid,
+            'token' => $token,
+            'errors' => [],
+            'noindex' => true,
+        ], 'layout', $valid ? 200 : 410)
+            ->withHeader('Referrer-Policy', 'no-referrer')
+            ->withHeader('Cache-Control', 'no-store');
+    }
+
+    public function resetPassword(Request $request, string $token): Response
+    {
+        Csrf::verify($request);
+
+        if (!RateLimiter::hit(\App\Core\RateLimitKeys::make('password_reset_submit', $request->ip()), 10, 900)) {
+            return View::render('auth/reset', [
+                'title' => '设置新密码',
+                'valid' => PasswordResetService::findValid($token) !== null,
+                'token' => $token,
+                'errors' => ['form' => '操作过于频繁，请稍后再试'],
+                'noindex' => true,
+            ], 'layout', 429)
+                ->withHeader('Referrer-Policy', 'no-referrer')
+                ->withHeader('Cache-Control', 'no-store');
+        }
+
+        $record = PasswordResetService::findValid($token);
+        if ($record === null) {
+            return View::render('auth/reset', [
+                'title' => '重置链接已失效',
+                'valid' => false,
+                'token' => $token,
+                'errors' => [],
+                'noindex' => true,
+            ], 'layout', 410)
+                ->withHeader('Referrer-Policy', 'no-referrer')
+                ->withHeader('Cache-Control', 'no-store');
+        }
+
+        $password = (string) $request->raw('password', '');
+        $confirm = (string) $request->raw('password_confirmation', '');
+        $errors = [];
+
+        if (mb_strlen($password) < 10 || mb_strlen($password) > 72) {
+            $errors['password'] = '密码长度需在 10–72 位之间';
+        } elseif (($problem = Validator::passwordProblem($password)) !== null) {
+            $errors['password'] = $problem;
+        }
+        if ($password !== $confirm) {
+            $errors['password_confirmation'] = '两次输入的密码不一致';
+        }
+
+        if ($errors !== []) {
+            return View::render('auth/reset', [
+                'title' => '设置新密码',
+                'valid' => true,
+                'token' => $token,
+                'errors' => $errors,
+                'noindex' => true,
+            ], 'layout', 422)
+                ->withHeader('Referrer-Policy', 'no-referrer')
+                ->withHeader('Cache-Control', 'no-store');
+        }
+
+        $user = PasswordResetService::consumeAndReset($token, $password);
+        if ($user === null) {
+            return View::render('auth/reset', [
+                'title' => '重置链接已失效',
+                'valid' => false,
+                'token' => $token,
+                'errors' => [],
+                'noindex' => true,
+            ], 'layout', 410)
+                ->withHeader('Referrer-Policy', 'no-referrer')
+                ->withHeader('Cache-Control', 'no-store');
+        }
+
+        // 清理该邮箱和当前 IP 的历史登录限流，方便用户立即用新密码正常登录（2FA 仍须按原流程校验）。
+        RateLimiter::clear(\App\Core\RateLimitKeys::make('login_email', (string) $user['email']));
+
+        Flash::success('密码已重置，请使用新密码登录。');
+        return Response::redirect('/login')
+            ->withHeader('Referrer-Policy', 'no-referrer');
     }
 
     private function renderRegister(array $errors, array $old): Response

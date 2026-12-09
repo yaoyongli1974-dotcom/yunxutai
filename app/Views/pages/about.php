@@ -71,7 +71,7 @@
                 </div>
                 <div class="notice-card">
                     <h3>每一座馆都有举报入口</h3>
-                    <p>进入任一纪念馆，页面底部有「投诉与举报」。发现曾经发生过的问题，平台会在后台跟进处理。</p>
+                    <p>进入任一纪念馆，页面底部都有「投诉与举报」。发现不实、冒名或不当内容，随时可以提交举报，平台会在后台核查跟进。</p>
                 </div>
             </div>
         </div>
@@ -97,6 +97,11 @@
                 <p>涉及人身安全或正在发生的违法行为，请先联系警方（110）并向平台提供参考信息。内容类问题，我们会按流程核查。</p>
                 <h3>争议处理</h3>
                 <p>如果举报影响到了你的亲属与照片，可以在申诉时写清缘由，平台会重新核查，不凭单方陈述直接处理。</p>
+                <?php $supportEmail = trim((string) config('app.support_email', '')); ?>
+                <?php if ($supportEmail !== ''): ?>
+                    <h3>平台联系邮箱</h3>
+                    <p>如无法定位具体纪念馆页面或需进一步沟通，可发邮件至 <a class="text-link" href="mailto:<?= e($supportEmail) ?>"><?= e($supportEmail) ?></a>。</p>
+                <?php endif; ?>
             </aside>
         </div>
     </section>

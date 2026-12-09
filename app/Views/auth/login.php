@@ -27,7 +27,7 @@
             <p class="field__hint" style="text-align:center;margin:0;">连续出错会暂停几分钟，请留意邮箱大小写。</p>
         </form>
 
-        <p class="auth-card__foot">还没有账号？<a href="<?= e(url('/register')) ?>">创建一个</a></p>
+        <p class="auth-card__foot">还没有账号？<a href="<?= e(url('/register')) ?>">创建一个</a> · <a href="<?= e(url('/forgot-password')) ?>">忘记密码？</a></p>
     </div>
     <p class="auth-side">登录会话由 Cookie 维持，详见<a href="<?= e(url('/privacy')) ?>">隐私与数据保护</a>。</p>
 </section>

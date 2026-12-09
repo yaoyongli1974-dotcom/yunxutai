@@ -134,8 +134,22 @@ test('robots.txt 可访问并声明 sitemap', function (): void {
     check($response['status'] === 200, 'robots.txt 状态错误，实际 ' . $response['status']);
     check_contains($response['body'], 'User-agent: *');
     check_contains($response['body'], 'Disallow: /admin');
+    check_contains($response['body'], 'Disallow: /families');
+    check_contains($response['body'], 'Disallow: /archives');
+    check_contains($response['body'], 'Disallow: /notifications');
     check_contains($response['body'], 'Sitemap: ');
     check_contains($response['body'], '/sitemap.xml');
+});
+
+test('favicon 静态资源可访问且页面声明图标', function (): void {
+    $home = http('GET', '/');
+    check_contains($home['body'], 'rel="icon"');
+    check_contains($home['body'], 'favicon.svg');
+    $ico = http('GET', '/favicon.ico');
+    check($ico['status'] === 200, 'favicon.ico 应返回 200，实际 ' . $ico['status']);
+    $svg = http('GET', '/assets/favicon.svg');
+    check($svg['status'] === 200, 'favicon.svg 应返回 200，实际 ' . $svg['status']);
+    check_contains($svg['body'], '<svg');
 });
 
 test('公开页输出 canonical 链接', function (): void {
@@ -170,6 +184,7 @@ test('www 域名 301 跳转到主域名', function (): void {
     );
     check(stripos($headers, ' 301 ') !== false, 'www 域名应返回 301，响应头：' . $headers);
     check(stripos($headers, 'Location: ' . $base . '/about') !== false, '跳转目标应为主域名');
+    check(stripos($headers, 'X-Powered-By:') === false, 'www 301 响应不应泄露 X-Powered-By，响应头：' . $headers);
 });
 
 test('首页与关于页说明身份核验', function (): void {
@@ -4281,6 +4296,9 @@ require __DIR__ . '/integration/v218-release-reliability.php';
 
 echo "\n[v2.1.8 生产门禁专项测试]\n";
 require __DIR__ . '/integration/v218-production-gate.php';
+
+echo "\n[Web 2.0 入口与找回密码回归测试]\n";
+require __DIR__ . '/integration/web-v2-entry-and-password-reset.php';
 
 echo "\n========== 结果 ==========\n";
 echo "通过：{$passed}，失败：{$failed}\n";
