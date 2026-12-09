@@ -98,12 +98,19 @@ final class ReleaseIdentity
         $sha = $shaResult['code'] === 0 && preg_match('/^[0-9a-f]{40}$/', $shaResult['out']) === 1
             ? $shaResult['out'] : null;
         $clean = $statusResult['code'] === 0 && $statusResult['out'] === '';
+        $branch = $branchResult['code'] === 0 ? $branchResult['out'] : '';
+        // GitHub Actions 的 tag/PR 检出通常是 detached HEAD；证据记录的是完整 GITHUB_REF，
+        // 此处优先采用同一来源，避免发布门禁把 refs/tags/* 与 HEAD 误判为分支不一致。
+        $githubRef = (string) (getenv('GITHUB_REF') ?: '');
+        if ($githubRef !== '' && preg_match('#^refs/(heads|tags)/.+#', $githubRef) === 1) {
+            $branch = $githubRef;
+        }
         return [
             'git_commit' => $sha,
-            'git_branch' => $branchResult['code'] === 0 ? $branchResult['out'] : '',
+            'git_branch' => $branch,
             'worktree_clean' => $clean,
             'detail' => 'HEAD=' . ($sha ?? '不可读取')
-                . '，分支=' . ($branchResult['code'] === 0 ? $branchResult['out'] : '不可读取')
+                . '，分支=' . ($branch !== '' ? $branch : '不可读取')
                 . '，工作区=' . ($clean ? '干净' : '存在未提交修改'),
         ];
     }

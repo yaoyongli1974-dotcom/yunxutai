@@ -57,6 +57,21 @@ test('V217-A：无法读取 Git SHA 时 source_identity 必须失败', function 
     check($missing['git_commit'] === null, '非 Git 目录不得返回 SHA');
 });
 
+test('V217-A：GitHub tag 检出使用 GITHUB_REF 作为分支身份', function (): void {
+    $previous = getenv('GITHUB_REF');
+    putenv('GITHUB_REF=refs/tags/v2.5.3');
+    try {
+        $identity = ReleaseIdentity::gitIdentity(BASE_PATH);
+        check($identity['git_branch'] === 'refs/tags/v2.5.3', 'tag 检出应以完整 GITHUB_REF 参与证据比对');
+    } finally {
+        if ($previous === false) {
+            putenv('GITHUB_REF');
+        } else {
+            putenv('GITHUB_REF=' . $previous);
+        }
+    }
+});
+
 $fixtureRoot = sys_get_temp_dir() . '/v217-evidence-test-' . getmypid() . '-' . bin2hex(random_bytes(4));
 mkdir($fixtureRoot . '/evidence', 0700, true);
 register_shutdown_function(static function () use ($fixtureRoot): void {

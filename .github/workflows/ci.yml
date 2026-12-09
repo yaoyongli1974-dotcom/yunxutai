@@ -491,11 +491,11 @@ jobs:
           fi
           RESTORE_REPORT=$(find storage/logs/v218 storage/logs/v218/ci -name 'restore-drill-ci-report.json' -print -quit 2>/dev/null || true)
           if [ -n "$RESTORE_REPORT" ]; then
-            echo "RESTORE_REPORT=$RESTORE_REPORT" >> "$GITHUB_ENV"
+            echo "RESTORE_REPORT=$(realpath "$RESTORE_REPORT")" >> "$GITHUB_ENV"
           fi
           LOAD_REPORT=$(find storage/logs/v218/ci-load-evidence -name 'long-running-report.json' -print -quit 2>/dev/null || true)
           if [ -n "$LOAD_REPORT" ]; then
-            echo "LOAD_REPORT=$LOAD_REPORT" >> "$GITHUB_ENV"
+            echo "LOAD_REPORT=$(realpath "$LOAD_REPORT")" >> "$GITHUB_ENV"
           fi
           # 旧的非空变更单号/时间字符串不再是放行依据；普通运行不提供签名证据，门禁保持 NOT_VERIFIED。
           if [ -s storage/logs/v218/production-drill-evidence.json ]; then
