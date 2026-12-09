@@ -20,7 +20,7 @@ final class HomeController
             'metaDescription' => '云叙台是安静的网络纪念馆：为逝去的亲人建立纪念馆，记录生平、照片与亲友留言，经身份核验后公开供亲友追思。',
             'memorials' => Memorial::recentPublic(4),
             'summary' => Stats::publicSummary(),
-        ]);
+        ])->publicCache(30, 120);
     }
 
     public function memorials(Request $request): Response
@@ -33,7 +33,7 @@ final class HomeController
         $paginator = Paginator::fromRequest($request, Memorial::publicCount($query), 12);
         $items = Memorial::publicPaginate($query, $paginator->perPage, $paginator->offset);
 
-        return View::render('memorial/index', [
+        $response = View::render('memorial/index', [
             'title' => $query !== '' ? '搜索：' . $query : '纪念馆',
             'metaDescription' => '浏览云叙台经身份材料核验并由馆主选择公开的网上纪念馆，查阅生平、老照片与亲友追思。',
             'memorials' => $items,
@@ -41,6 +41,7 @@ final class HomeController
             'paginator' => $paginator,
             'noindex' => $query !== '',
         ]);
+        return $query === '' ? $response->publicCache(30, 120) : $response;
     }
 
     public function sitemap(Request $request): Response
@@ -63,7 +64,9 @@ final class HomeController
         $xml = '<?xml version="1.0" encoding="UTF-8"?>'
             . '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' . $urls . '</urlset>';
 
-        return Response::text($xml)->withHeader('Content-Type', 'application/xml; charset=UTF-8');
+        return Response::text($xml)
+            ->withHeader('Content-Type', 'application/xml; charset=UTF-8')
+            ->publicCache(600);
     }
 
     public function robots(Request $request): Response
@@ -97,7 +100,7 @@ final class HomeController
             '',
         ];
 
-        return Response::text(implode("\n", $lines));
+        return Response::text(implode("\n", $lines))->publicCache(3600);
     }
 
     private function baseUrl(): string

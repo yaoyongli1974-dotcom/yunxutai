@@ -5,6 +5,13 @@ use App\Core\Auth;
 
 function config(string $key, mixed $default = null): mixed
 {
+    if (PHP_SAPI !== 'cli' && ($key === 'ai' || str_starts_with($key, 'ai.'))) {
+        try {
+            \App\Core\Settings::load();
+        } catch (\Throwable) {
+            // 数据库暂不可用时保持 env 默认值。
+        }
+    }
     $value = $GLOBALS['config'] ?? [];
     foreach (explode('.', $key) as $segment) {
         if (!is_array($value) || !array_key_exists($segment, $value)) {

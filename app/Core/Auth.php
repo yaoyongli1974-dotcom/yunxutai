@@ -15,6 +15,9 @@ final class Auth
         }
         self::$resolved = true;
 
+        if (PHP_SAPI !== 'cli' && !Session::isActive()) {
+            return null;
+        }
         $id = $_SESSION['uid'] ?? null;
         if (!is_numeric($id)) {
             return null;
@@ -77,7 +80,10 @@ final class Auth
 
     public static function login(array $user): void
     {
-        session_regenerate_id(true);
+        Session::ensureStarted();
+        if (Session::isActive()) {
+            session_regenerate_id(true);
+        }
         $_SESSION['uid'] = (int) $user['id'];
         $_SESSION['csrf'] = bin2hex(random_bytes(32));
         self::$user = $user;
@@ -94,19 +100,23 @@ final class Auth
             Audit::log('auth.logout', 'user', (int) $id);
         }
 
-        $_SESSION = [];
-        if (ini_get('session.use_cookies')) {
-            $params = session_get_cookie_params();
-            setcookie(session_name(), '', [
-                'expires' => time() - 42000,
-                'path' => $params['path'],
-                'domain' => $params['domain'],
-                'secure' => $params['secure'],
-                'httponly' => $params['httponly'],
-                'samesite' => $params['samesite'],
-            ]);
+        if (Session::isActive()) {
+            $_SESSION = [];
+            if (ini_get('session.use_cookies')) {
+                $params = session_get_cookie_params();
+                setcookie(session_name(), '', [
+                    'expires' => time() - 42000,
+                    'path' => $params['path'],
+                    'domain' => $params['domain'],
+                    'secure' => $params['secure'],
+                    'httponly' => $params['httponly'],
+                    'samesite' => $params['samesite'],
+                ]);
+            }
+            session_destroy();
+        } else {
+            $_SESSION = [];
         }
-        session_destroy();
 
         self::$user = null;
         self::$resolved = true;

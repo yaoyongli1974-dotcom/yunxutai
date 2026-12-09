@@ -33,7 +33,7 @@ final class ReportController
             return View::render('report/guide', [
                 'title' => '投诉与举报',
                 'noindex' => true,
-            ]);
+            ])->publicCache(300, 600);
         }
 
         $id = (int) ($request->query['id'] ?? 0);

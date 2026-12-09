@@ -52,13 +52,14 @@ final class MemorialController extends BaseController
             $params
         );
 
-        return Api::ok([
+        $response = Api::ok([
             'items' => array_map(
                 static fn (array $row): array => Presenter::memorialSummary($row),
                 $rows
             ),
             'pagination' => Api::pagination($total, $page, $perPage),
         ]);
+        return $query === '' ? $response->publicCache(30) : $response;
     }
 
     /**

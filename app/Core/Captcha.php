@@ -8,6 +8,7 @@ final class Captcha
     /** @return array{a:int,b:int} */
     public static function question(): array
     {
+        Session::ensureStarted();
         $a = random_int(2, 9);
         $b = random_int(2, 9);
         $_SESSION['_captcha'] = [
@@ -19,6 +20,9 @@ final class Captcha
 
     public static function verify(mixed $input): bool
     {
+        if (PHP_SAPI !== 'cli' && !Session::isActive()) {
+            return false;
+        }
         $captcha = $_SESSION['_captcha'] ?? null;
         unset($_SESSION['_captcha']);
 

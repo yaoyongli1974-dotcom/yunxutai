@@ -133,7 +133,8 @@ final class Notify
         if (!in_array($encryption, ['ssl', 'starttls', 'none', ''], true)) {
             throw new NotifyException('不支持的 SMTP 加密方式：' . $encryption);
         }
-        if (($encryption === 'none' || $encryption === '') && (string) ($username ?? '') !== '') {
+        $username = (string) ($config['smtp_username'] ?? '');
+        if (($encryption === 'none' || $encryption === '') && $username !== '') {
             throw new \RuntimeException('未加密的 SMTP 连接不允许发送凭据，请配置 starttls 或 ssl');
         }
 

@@ -6,6 +6,8 @@ namespace App\Core;
 final class Response
 {
     private ?string $filePath = null;
+    private ?int $publicMaxAge = null;
+    private int $staleWhileRevalidate = 0;
 
     public function __construct(
         private string $body = '',
@@ -63,6 +65,17 @@ final class Response
         return $this;
     }
 
+    /**
+     * 声明该公开响应在匿名（无 Session、未登录）状态下允许短时公共缓存。
+     * 一旦当前请求激活了 Session 或用户已登录，send() 会自动回退为 private, no-store，杜绝跨用户串缓存。
+     */
+    public function publicCache(int $maxAge, int $staleWhileRevalidate = 0): self
+    {
+        $this->publicMaxAge = max(0, $maxAge);
+        $this->staleWhileRevalidate = max(0, $staleWhileRevalidate);
+        return $this;
+    }
+
     public function status(): int
     {
         return $this->status;
@@ -80,6 +93,20 @@ final class Response
             $requestId = $GLOBALS['request_id'] ?? null;
             if ($requestId !== null && !isset($this->headers['X-Request-Id'])) {
                 $this->headers['X-Request-Id'] = $requestId;
+            }
+            if ($this->publicMaxAge !== null && !isset($this->headers['Cache-Control'])) {
+                if ($this->status === 200 && !Session::isActive() && Auth::user() === null) {
+                    $cc = 'public, max-age=' . $this->publicMaxAge;
+                    if ($this->staleWhileRevalidate > 0) {
+                        $cc .= ', stale-while-revalidate=' . $this->staleWhileRevalidate;
+                    }
+                    $this->headers['Cache-Control'] = $cc;
+                    if (!isset($this->headers['Vary'])) {
+                        $this->headers['Vary'] = 'Cookie';
+                    }
+                } else {
+                    $this->headers['Cache-Control'] = 'private, no-store';
+                }
             }
             http_response_code($this->status);
             foreach ($this->headers as $name => $value) {

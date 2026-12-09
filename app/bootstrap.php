@@ -53,44 +53,16 @@ if (PHP_SAPI !== 'cli') {
         exit;
     }
 
-    // 仅可信反向代理的 X-Forwarded-Proto 才参与 secure 判定，避免客户端伪造头绕过 HTTPS cookie 保护。
-    $secure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-        || (config('app.trusted_proxy', false) && ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+    \App\Core\Session::configure();
 
-    session_name((string) config('security.session_name', 'jingsi_session'));
-    session_set_cookie_params([
-        'lifetime' => 0,
-        'path'     => '/',
-        'secure'   => $secure,
-        'httponly' => true,
-        'samesite' => 'Lax',
-    ]);
-    ini_set('session.use_strict_mode', '1');
-    ini_set('session.use_only_cookies', '1');
-    ini_set('session.cookie_httponly', '1');
-
-    // 多实例部署可选：配置 REDIS_URL 后改用 Redis 共享会话；留空时仍使用 PHP 默认文件存储。
-    $redisUrl = trim((string) config('kv.redis_url', ''));
-    if ($redisUrl !== '') {
-        session_set_save_handler(
-            new \App\Core\Kv\RedisSessionHandler(new \App\Core\Kv\RespClient($redisUrl)),
-            true
-        );
-    }
-
-    // 后台「AI 设置」等平台设置：DB 值覆盖 .env 默认（表不存在/未配置则静默跳过）。
+    // 常驻进程（php -S / php-fpm worker）重置后台设置静态缓存；
+    // 具体 DB 查询延迟到 config('ai...') / Settings::get() 首次访问时再触发，避免纯公开页无谓连库。
     if (is_file(BASE_PATH . '/app/Core/Settings.php')) {
-        try {
-            // 常驻进程（php -S / php-fpm worker）里静态缓存会跨请求残留，
-            // 每次请求重新从 platform_settings 读取，保证后台改设置即时生效。
-            \App\Core\Settings::reset();
-            \App\Core\Settings::load();
-        } catch (\Throwable) {
-            // 数据库暂不可用时保持 env 默认值。
-        }
+        \App\Core\Settings::reset();
     }
 
-    session_start();
+    // 按需恢复已有会话；匿名公开页与 /api/v1/* 不主动创建 Session 文件和 Set-Cookie。
+    \App\Core\Session::startIfPresent();
 
     header('X-Content-Type-Options: nosniff');
     header('X-Frame-Options: SAMEORIGIN');

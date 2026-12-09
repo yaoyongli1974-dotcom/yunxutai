@@ -212,3 +212,40 @@ test('Phase2：robots.txt 声明屏蔽找回与重置密码路径', function ():
     check_contains($robots['body'], 'Disallow: /forgot-password');
     check_contains($robots['body'], 'Disallow: /reset-password');
 });
+
+test('Phase3：匿名公开页与公开 API 不创建 Session 且下发合理公共缓存头', function (): void {
+    $publicPaths = [
+        '/' => 'max-age=30',
+        '/about' => 'max-age=300',
+        '/privacy' => 'max-age=300',
+        '/terms' => 'max-age=300',
+        '/robots.txt' => 'max-age=3600',
+        '/sitemap.xml' => 'max-age=600',
+        '/api/v1/memorials' => 'max-age=30',
+    ];
+    foreach ($publicPaths as $path => $expectedAge) {
+        reset_session();
+        $res = http('GET', $path);
+        check($res['status'] === 200, "匿名访问 {$path} 应返回 200，实际 {$res['status']}");
+        check(stripos($res['headers'], 'Set-Cookie:') === false, "匿名访问 {$path} 不应签发 Session Cookie，响应头：\n{$res['headers']}");
+        check(stripos($res['headers'], 'Cache-Control: public, ' . $expectedAge) !== false, "匿名访问 {$path} 应下发公共缓存头（{$expectedAge}），响应头：\n{$res['headers']}");
+        check(stripos($res['headers'], 'Vary: Cookie') !== false, "匿名访问 {$path} 应包含 Vary: Cookie");
+    }
+});
+
+test('Phase3：含表单页面按需启动 Session，已登录访问公开页自动回退 private no-store', function (): void {
+    reset_session();
+    $loginPage = http('GET', '/login');
+    check($loginPage['status'] === 200, '登录页应返回 200');
+    check(stripos($loginPage['headers'], 'Set-Cookie:') !== false, '含 CSRF 表单页应按需启动 Session');
+    check(stripos($loginPage['headers'], 'public,') === false, '登录页不得进入公共缓存');
+
+    login('demo@example.com', 'Demo@123456');
+    foreach (['/', '/about', '/memorials'] as $path) {
+        $res = http('GET', $path);
+        check($res['status'] === 200, "已登录访问 {$path} 应返回 200");
+        check(stripos($res['headers'], 'Cache-Control: public') === false, "已登录访问 {$path} 绝不得下发 public 缓存头，响应头：\n{$res['headers']}");
+        check(stripos($res['headers'], 'no-store') !== false, "已登录访问 {$path} 必须保持 no-store，响应头：\n{$res['headers']}");
+    }
+    logout();
+});
