@@ -115,13 +115,20 @@ test('v2.5 A23 人物合并迁移档案、照片、事件、事实与口述关�
     $duplicateId = FamilyPersonService::create($owner, $familyId, ['name' => '重复人物', 'is_deceased' => 1]);
 
     $archiveId = ArchiveService::create($owner, $familyId, ['title' => '合并关联档案', 'privacy' => 'private']);
+    $storageKey = 'v250-merge/' . bin2hex(random_bytes(8)) . '.jpg';
+    $storedPath = BASE_PATH . '/storage/uploads/' . $storageKey;
+    if (!is_dir(dirname($storedPath))) {
+        mkdir(dirname($storedPath), 0775, true);
+    }
+    $storedBytes = str_repeat('A', 128);
+    file_put_contents($storedPath, $storedBytes);
     $fileId = Db::insert('archive_files', [
         'archive_id' => $archiveId,
-        'storage_key' => 'v250-merge/' . bin2hex(random_bytes(8)) . '.jpg',
+        'storage_key' => $storageKey,
         'original_filename' => 'merge.jpg',
         'mime_type' => 'image/jpeg',
-        'file_size' => 128,
-        'sha256' => hash('sha256', 'v250-merge-' . $duplicateId),
+        'file_size' => strlen($storedBytes),
+        'sha256' => hash('sha256', $storedBytes),
     ]);
     Db::insert('archive_person_links', [
         'archive_id' => $archiveId,
@@ -174,6 +181,10 @@ test('v2.5 A23 人物合并迁移档案、照片、事件、事实与口述关�
     check((int) Db::value('SELECT person_id FROM memory_facts WHERE family_id = ?', [$familyId]) === $primaryId, '记忆事实人物未迁移');
     check((int) Db::value('SELECT interviewee_person_id FROM oral_history_sessions WHERE family_id = ?', [$familyId]) === $primaryId, '口述采访人物未迁移');
     check(Db::value('SELECT deleted_at FROM family_persons WHERE id = ?', [$duplicateId]) !== null, '重复人物应软删除');
+
+    Db::query('DELETE FROM archive_photo_tags WHERE archive_file_id = ?', [$fileId]);
+    Db::query('DELETE FROM archive_files WHERE id = ?', [$fileId]);
+    @unlink($storedPath);
 });
 
 test('v2.5 A24 开启双人共审后敏感写路径转为提案', function (): void {
