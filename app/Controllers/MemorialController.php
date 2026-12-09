@@ -14,6 +14,7 @@ use App\Core\QrCode;
 use App\Core\RateLimiter;
 use App\Core\Request;
 use App\Core\Response;
+use App\Core\Theme;
 use App\Core\View;
 use App\Models\Article;
 use App\Models\Claim;
@@ -50,6 +51,7 @@ final class MemorialController
 
         return View::render('memorial/show', [
             'title' => $memorial['title'],
+            'bodyClass' => Theme::bodyClass($memorial['theme'] ?? null),
             'memorial' => $memorial,
             'user' => $user,
             'role' => $role,
@@ -86,6 +88,7 @@ final class MemorialController
 
         return View::render('memorial/gallery', [
             'title' => '影像 · ' . $memorial['title'],
+            'bodyClass' => Theme::bodyClass($memorial['theme'] ?? null),
             'memorial' => $memorial,
             'photos' => $photos,
             'isMember' => $isMember,
@@ -146,6 +149,7 @@ final class MemorialController
 
         return View::render('memorial/life', [
             'title' => '生平 · ' . $memorial['title'],
+            'bodyClass' => Theme::bodyClass($memorial['theme'] ?? null),
             'memorial' => $memorial,
             'events' => LifeEvent::forMemorial((int) $memorial['id']),
             'isMember' => $isMember,
@@ -160,6 +164,7 @@ final class MemorialController
 
         return View::render('memorial/articles', [
             'title' => '纪念文章 · ' . $memorial['title'],
+            'bodyClass' => Theme::bodyClass($memorial['theme'] ?? null),
             'memorial' => $memorial,
             'articles' => Article::publishedFor((int) $memorial['id']),
             'isMember' => $isMember,
@@ -180,6 +185,7 @@ final class MemorialController
 
         return View::render('memorial/article', [
             'title' => $article['title'] . ' · ' . $memorial['title'],
+            'bodyClass' => Theme::bodyClass($memorial['theme'] ?? null),
             'memorial' => $memorial,
             'article' => $article,
             'isMember' => Policy::role($memorial, $user) !== null,
@@ -194,6 +200,7 @@ final class MemorialController
 
         return View::render('memorial/tributes', [
             'title' => '祭奠记录 · ' . $memorial['title'],
+            'bodyClass' => Theme::bodyClass($memorial['theme'] ?? null),
             'memorial' => $memorial,
             'tributes' => Tribute::visiblePaginate((int) $memorial['id'], $paginator->perPage, $paginator->offset),
             'counts' => Tribute::countsByType((int) $memorial['id']),
@@ -214,6 +221,7 @@ final class MemorialController
 
         return View::render('memorial/messages', [
             'title' => '留言 · ' . $memorial['title'],
+            'bodyClass' => Theme::bodyClass($memorial['theme'] ?? null),
             'memorial' => $memorial,
             'messages' => Message::visiblePaginate((int) $memorial['id'], $paginator->perPage, $paginator->offset),
             'privateMessages' => $privateMessages,

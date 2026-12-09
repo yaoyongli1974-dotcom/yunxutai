@@ -87,7 +87,10 @@
                             <p class="eyebrow">时节与纪念日</p>
                             <h2 style="font-size:1.3rem;margin-bottom:0.2rem;">未来 45 天纪念日与传统祭扫日</h2>
                         </div>
-                        <a class="text-link" href="<?= e(url('/notifications')) ?>">通知偏好设置</a>
+                        <div style="display:flex;gap:0.75rem;flex-wrap:wrap;">
+                            <a class="text-link" href="<?= e(url('/account?tab=profile#calendar-subscriptions')) ?>">订阅到手机日历 (.ics)</a>
+                            <a class="text-link" href="<?= e(url('/notifications')) ?>">通知偏好设置</a>
+                        </div>
                     </div>
                     <div class="grid grid--3">
                         <?php foreach ($upcomingAnniversaries as $item): ?>

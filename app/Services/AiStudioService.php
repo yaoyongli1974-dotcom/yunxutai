@@ -180,7 +180,42 @@ final class AiStudioService
         }
         $storyboard = array_slice($storyboard, 0, 6);
 
-        $path = self::makeSlideshow(array_column($photos, 'path'));
+        $audioPath = null;
+        $cleanupAudio = false;
+        $audioLabel = '无配乐';
+        $audioMediaId = (int) ($input['audio_media_id'] ?? 0);
+        $bgmMode = (string) ($input['bgm_mode'] ?? 'none');
+
+        if ($audioMediaId > 0) {
+            $audioMedia = Media::find($audioMediaId);
+            if ($audioMedia !== null
+                && (int) $audioMedia['memorial_id'] === (int) $memorial['id']
+                && $audioMedia['kind'] === 'audio'
+                && $audioMedia['status'] === 'active') {
+                $resolvedAudio = Storage::absolute((string) $audioMedia['disk_path']);
+                if ($resolvedAudio !== null) {
+                    $audioPath = $resolvedAudio;
+                    $audioLabel = '已配入音频 #' . $audioMediaId;
+                }
+            }
+        } elseif ($bgmMode === 'ambient') {
+            $ambient = MediaProcessingService::generateAmbientAudio(count($photos) * 4);
+            if ($ambient !== null) {
+                $audioPath = $ambient;
+                $cleanupAudio = true;
+                $audioLabel = '已配入舒缓氛围轻音乐';
+            }
+        }
+
+        try {
+            $path = self::makeSlideshow(array_column($photos, 'path'), $audioPath);
+        } finally {
+            if ($cleanupAudio && is_file($audioPath)) {
+                @unlink($audioPath);
+            }
+        }
+        $durationSec = MediaProcessingService::probeDuration($path) ?? (count($photos) * 4);
+        $thumbRel = MediaProcessingService::extractVideoThumbnail($path);
         $file = Storage::storeGeneratedFile(
             $path,
             'mp4',
@@ -190,7 +225,11 @@ final class AiStudioService
         $mediaId = Media::create(
             (int) $memorial['id'],
             (int) $job['user_id'],
-            $file + ['kind' => 'video'],
+            $file + [
+                'kind' => 'video',
+                'thumbnail_disk_path' => $thumbRel,
+                'duration_sec' => $durationSec,
+            ],
             'video',
             'members',
             'AI 辅助纪念短片（待家属确认）'
@@ -200,8 +239,10 @@ final class AiStudioService
             'service' => 'memorial_video',
             'media_id' => $mediaId,
             'photo_count' => count($photos),
+            'duration_sec' => $durationSec,
+            'audio' => $audioLabel,
             'storyboard' => $storyboard,
-            'note' => '短片为照片拼接，无配乐；默认仅成员可见。',
+            'note' => '短片已合成（' . $audioLabel . '）；默认仅成员可见。',
         ], ['media_id' => $mediaId]);
     }
 
@@ -376,7 +417,7 @@ final class AiStudioService
             . '时间轴条数：' . count($events);
     }
 
-    private static function makeSlideshow(array $paths): string
+    private static function makeSlideshow(array $paths, ?string $audioPath = null): string
     {
         $ffmpeg = (string) config('ai.ffmpeg', '/usr/bin/ffmpeg');
         if (!is_file($ffmpeg)) {
@@ -392,6 +433,13 @@ final class AiStudioService
             $args[] = '-i';
             $args[] = $path;
         }
+        $hasAudio = $audioPath !== null && is_file($audioPath);
+        if ($hasAudio) {
+            $args[] = '-stream_loop';
+            $args[] = '-1';
+            $args[] = '-i';
+            $args[] = $audioPath;
+        }
 
         $filter = '';
         $concat = '';
@@ -402,11 +450,24 @@ final class AiStudioService
         }
         $filter .= $concat . 'concat=n=' . count($paths) . ':v=1:a=0[out]';
 
+        $args[] = '-filter_complex';
+        $args[] = $filter;
+        $args[] = '-map';
+        $args[] = '[out]';
+        if ($hasAudio) {
+            $audioIndex = count($paths);
+            $args[] = '-map';
+            $args[] = "{$audioIndex}:a:0";
+            $args[] = '-c:a';
+            $args[] = 'aac';
+            $args[] = '-b:a';
+            $args[] = '96k';
+            $args[] = '-shortest';
+        } else {
+            $args[] = '-an';
+        }
         array_push(
             $args,
-            '-filter_complex', $filter,
-            '-map', '[out]',
-            '-an',
             '-c:v', 'libx264',
             '-preset', 'veryfast',
             '-crf', '23',

@@ -89,6 +89,20 @@
                 <ul class="batch-results" id="archive-batch-results" aria-live="polite"></ul>
                 <p class="muted small">上传完成后刷新页面即可看到新文件；上方的单个上传表单始终可用。</p>
             </div>
+            <div class="card" style="margin-top:1rem;" data-chunk-uploader data-target-type="archive_file" data-target-id="<?= (int) $archive['id'] ?>" data-csrf="<?= e(\App\Core\Csrf::token()) ?>" hidden>
+                <h3 style="margin-top:0;">大文件分片断点续传（最高 200 MB）</h3>
+                <p class="small muted">适合归档大型高清家族影像视频或扫描PDF，断网或刷新后选择同一文件可从断点续传。</p>
+                <div style="display:flex;gap:0.6rem;flex-wrap:wrap;align-items:center;margin-bottom:0.5rem;">
+                    <input type="file" data-chunk-file>
+                    <button type="button" class="button button--small" data-chunk-start>开始分片归档</button>
+                    <button type="button" class="button button--small button--ghost" data-chunk-pause hidden>暂停</button>
+                </div>
+                <p class="small muted" data-chunk-status style="margin:0 0 0.4rem;"></p>
+                <div style="height:8px;background:var(--paper-deep);border-radius:4px;overflow:hidden;">
+                    <div data-chunk-fill style="height:100%;width:0%;background:var(--accent);"></div>
+                </div>
+            </div>
+            <script src="<?= e(url('assets/js/chunk-upload.js')) ?>" defer></script>
         <?php endif; ?>
     </section>
 

@@ -26,19 +26,44 @@ final class MediaController
             throw new HttpException(404, '文件不存在');
         }
 
-        $path = Storage::absolute($media['disk_path']);
-        if ($path === null) {
-            throw new HttpException(404, '文件不存在');
+        $diskPath = (string) $media['disk_path'];
+        $storageDriver = (string) ($media['storage_driver'] ?? 'local');
+        if (($request->query['quality'] ?? '') === 'mobile' && !empty($media['transcoded_disk_path'])) {
+            $transcoded = Storage::absolute((string) $media['transcoded_disk_path']);
+            if ($transcoded !== null) {
+                $diskPath = (string) $media['transcoded_disk_path'];
+                $storageDriver = 'local';
+            }
         }
 
         $disposition = $media['kind'] === 'document'
             ? 'attachment'
             : 'inline';
-        $fallbackName = preg_replace('/[^A-Za-z0-9._-]/', '_', $media['original_name']) ?: 'file';
-        $encodedName = rawurlencode($media['original_name']);
+        return Storage::serveMediaResponse(
+            $diskPath,
+            $storageDriver,
+            (string) $media['mime'],
+            (string) $media['original_name'],
+            $disposition
+        );
+    }
 
-        return Response::file($path, $media['mime'], 200, [
-            'Content-Disposition' => sprintf("%s; filename=\"%s\"; filename*=UTF-8''%s", $disposition, $fallbackName, $encodedName),
+    public function thumb(Request $request, string $id): Response
+    {
+        $media = Media::find((int) $id);
+        if ($media === null || $media['status'] !== 'active' || empty($media['thumbnail_disk_path'])) {
+            throw new HttpException(404, '缩略图不存在');
+        }
+        $memorial = Memorial::find((int) $media['memorial_id']);
+        if ($memorial === null || !Policy::canViewMedia($media, $memorial, Auth::user())) {
+            throw new HttpException(404, '缩略图不存在');
+        }
+        $path = Storage::absolute((string) $media['thumbnail_disk_path']);
+        if ($path === null) {
+            throw new HttpException(404, '缩略图不存在');
+        }
+        return Response::file($path, 'image/jpeg', 200, [
+            'Content-Disposition' => 'inline',
             'Cache-Control' => 'no-store, must-revalidate',
             'X-Content-Type-Options' => 'nosniff',
         ]);

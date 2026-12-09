@@ -17,7 +17,10 @@ use App\Core\Validator;
 use App\Core\View;
 use App\Models\DataRequest;
 use App\Models\User;
+use App\Services\CalendarSubscriptionService;
 use App\Services\EmailVerificationService;
+use App\Services\FamilyService;
+use App\Services\StorageQuotaService;
 
 final class AccountController
 {
@@ -29,11 +32,15 @@ final class AccountController
             $tab = 'profile';
         }
 
+        $userId = (int) $user['id'];
         $data = [
             'title' => '账号设置',
             'user' => $user,
-            'requests' => DataRequest::forUser((int) $user['id']),
-            'wxIdentities' => $this->wxIdentities((int) $user['id']),
+            'requests' => DataRequest::forUser($userId),
+            'wxIdentities' => $this->wxIdentities($userId),
+            'calendarSubscriptions' => CalendarSubscriptionService::listForUser($userId),
+            'families' => FamilyService::forUser($user),
+            'userQuota' => StorageQuotaService::getQuota('user', $userId),
             'errors' => [],
             'tab' => $tab,
         ];

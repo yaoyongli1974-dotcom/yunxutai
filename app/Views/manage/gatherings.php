@@ -30,6 +30,14 @@ $base = '/manage/memorials/' . (int) $memorial['id'];
                     <span>结束时间（选填）</span>
                     <input type="datetime-local" name="ends_at">
                 </label>
+                <label class="field">
+                    <span>大屏照片轮播间隔（秒）</span>
+                    <input type="number" name="slideshow_interval_sec" min="3" max="60" value="8">
+                </label>
+                <label class="checkbox field--wide">
+                    <input type="checkbox" name="bgm_enabled" value="1">
+                    <span>追思大屏显示舒缓轻音乐播放开关</span>
+                </label>
                 <label class="field field--wide">
                     <span>追思会说明（选填）</span>
                     <textarea name="description" rows="3" maxlength="2000" placeholder="例如：欢迎身在远方的亲友于今日上午十时一同献花留言。"></textarea>

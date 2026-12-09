@@ -10,9 +10,13 @@ use App\Core\Policy;
 $familyId=(int)$family['id'];
 ?>
 <div class="shell" style="padding:2.5rem 0;">
-    <div class="section-heading section-heading--row">
+    <div class="section-heading section-heading--row" style="flex-wrap:wrap;gap:0.75rem;">
         <div><p class="eyebrow">数字展馆</p><h1><?= e($exhibition['title']) ?></h1></div>
-        <a class="button button--ghost button--small" href="<?= e(url('/families/'.$familyId.'/exhibitions')) ?>">返回列表</a>
+        <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+            <button type="button" class="button button--small" data-exhibition-slideshow-btn>全屏沉浸式轮播</button>
+            <button type="button" class="button button--small button--ghost" data-bgm-toggle aria-pressed="false">播放舒缓轻音乐</button>
+            <a class="button button--ghost button--small" href="<?= e(url('/families/'.$familyId.'/exhibitions')) ?>">返回列表</a>
+        </div>
     </div>
     <p class="muted"><?= e($exhibition['description'] ?? '') ?></p>
     <p class="chip"><?= e($exhibition['status']) ?> · <?= e($exhibition['privacy']) ?></p>
@@ -30,6 +34,28 @@ $familyId=(int)$family['id'];
     <?php endif; ?>
 
     <?php if ($canEdit): ?>
+    <section class="section section--tight">
+        <h2>展馆视觉主题与背景音乐</h2>
+        <form class="form card" method="post" action="<?= e(url('/exhibitions/' . (int) $exhibition['id'] . '/theme')) ?>">
+            <?= csrf_field() ?>
+            <?php $curTheme = \App\Core\Theme::normalize((string) ($exhibition['theme'] ?? 'ink')); ?>
+            <div class="manage-grid">
+                <?php foreach (\App\Core\Theme::all() as $tKey => $tMeta): ?>
+                    <label class="manage-option<?= $curTheme === $tKey ? ' manage-option--active' : '' ?>" style="cursor:pointer;">
+                        <input type="radio" name="theme" value="<?= e($tKey) ?>"<?= $curTheme === $tKey ? ' checked' : '' ?>>
+                        <strong><?= e($tMeta['label']) ?></strong>
+                        <span class="small muted"><?= e($tMeta['desc']) ?></span>
+                    </label>
+                <?php endforeach; ?>
+            </div>
+            <label class="checkbox" style="margin-top:0.5rem;">
+                <input type="checkbox" name="bgm_enabled" value="1"<?= !empty($exhibition['bgm_enabled']) ? ' checked' : '' ?>>
+                <span>观展与轮播时展示舒缓轻音乐开关</span>
+            </label>
+            <button class="button button--small" type="submit">保存展馆主题</button>
+        </form>
+    </section>
+
     <section class="section section--tight">
         <h2>新增沉浸式策展章节</h2>
         <form class="form card" method="post" action="<?= e(url('/exhibitions/'.(int)$exhibition['id'].'/chapters')) ?>">
@@ -111,3 +137,38 @@ $familyId=(int)$family['id'];
         <?php endforeach; ?>
     </section>
 </div>
+<?php
+$slidesPayload = [];
+foreach ($chapters as $idx => $ch) {
+    $slidesPayload[] = [
+        'title' => (string) ($ch['title'] ?? ''),
+        'subtitle' => '第 ' . ($idx + 1) . ' 章' . (!empty($ch['subtitle']) ? ' · ' . (string) $ch['subtitle'] : ''),
+        'body' => (string) ($ch['body'] ?? ($ch['narration'] ?? '')),
+    ];
+}
+foreach ($items as $it) {
+    $slidesPayload[] = [
+        'title' => (string) ($it['label'] ?? ''),
+        'subtitle' => '馆藏展品 · ' . (string) ($it['section'] ?? 'default'),
+        'body' => (string) ($it['caption'] ?? ''),
+    ];
+}
+?>
+<div class="exh-slideshow" data-exhibition-slideshow data-slides="<?= e((string) json_encode($slidesPayload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) ?>" hidden>
+    <div class="exh-slideshow__bar">
+        <span data-exh-slide-page>1 / <?= max(1, count($slidesPayload)) ?></span>
+        <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+            <button type="button" class="button button--small button--ghost" data-bgm-toggle aria-pressed="false">播放舒缓轻音乐</button>
+            <button type="button" class="button button--small button--ghost" data-exh-prev>上一幕</button>
+            <button type="button" class="button button--small button--ghost" data-exh-autoplay>暂停轮播</button>
+            <button type="button" class="button button--small button--ghost" data-exh-next>下一幕</button>
+            <button type="button" class="button button--small" data-exh-close>退出轮播</button>
+        </div>
+    </div>
+    <div class="exh-slideshow__stage">
+        <p class="screen-eyebrow" data-exh-slide-sub></p>
+        <h2 class="exh-slideshow__title" data-exh-slide-title></h2>
+        <p class="exh-slideshow__body" data-exh-slide-body></p>
+    </div>
+</div>
+<script src="<?= e(asset('js/presentation.js')) ?>" defer></script>

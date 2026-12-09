@@ -19,7 +19,10 @@ $scopes = [
             <p class="eyebrow">家族记忆检索</p>
             <h1><?= e((string) $family['name']) ?> · 统一全文检索</h1>
         </div>
-        <a class="button button--small button--ghost" href="<?= e(url('/families/' . $familyId)) ?>">返回家族空间</a>
+        <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+            <a class="button button--small" href="<?= e(url('/families/' . $familyId . '/qa')) ?>">AI 家族史问答</a>
+            <a class="button button--small button--ghost" href="<?= e(url('/families/' . $familyId)) ?>">返回家族空间</a>
+        </div>
     </div>
 
     <form class="card form" method="get" action="<?= e(url('/families/' . $familyId . '/search')) ?>" style="margin-bottom:1.5rem;">

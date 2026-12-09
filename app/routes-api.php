@@ -23,10 +23,15 @@ return static function (Router $router): void {
     // 认证（无需 token）
     $router->post('/api/v1/auth/token', Api::route([AuthController::class, 'token']));
     $router->post('/api/v1/auth/wechat', Api::route([AuthController::class, 'wechat']));
+    $router->get('/api/v1/wechat/config', Api::route([AuthController::class, 'wechatConfig']));
+    $router->post('/api/v1/auth/phone/send', Api::route([AuthController::class, 'phoneSend']));
+    $router->post('/api/v1/auth/phone/login', Api::route([AuthController::class, 'phoneLogin']));
 
     // 认证（需 Bearer token）
     $router->post('/api/v1/auth/logout', Api::route([AuthController::class, 'logout']), ['api-auth']);
     $router->get('/api/v1/me', Api::route([AuthController::class, 'me']), ['api-auth']);
+    $router->post('/api/v1/auth/wechat/qr/scan', Api::route([AuthController::class, 'wechatQrScan']), ['api-auth']);
+    $router->post('/api/v1/auth/wechat/qr/confirm', Api::route([AuthController::class, 'wechatQrConfirm']), ['api-auth']);
 
     // 签名媒体（小程序 image/video 标签无法带 Authorization 头，走短时签名 URL）
     $router->get('/api/v1/media/{id}', Api::route([MediaController::class, 'show']));
@@ -101,6 +106,7 @@ return static function (Router $router): void {
     $router->get('/api/v1/anniversaries/upcoming', Api::route([EnhancementsV2Controller::class, 'upcomingAnniversaries']), ['api-auth']);
     $router->get('/api/v1/families/{id}/kinship', Api::route([EnhancementsV2Controller::class, 'kinship']), ['api-auth']);
     $router->get('/api/v1/families/{id}/search', Api::route([EnhancementsV2Controller::class, 'search']), ['api-auth']);
+    $router->post('/api/v1/families/{id}/qa', Api::route([EnhancementsV2Controller::class, 'qa']), ['api-auth']);
     $router->get('/api/v1/families/{id}/migration-map', Api::route([EnhancementsV2Controller::class, 'migrationMap']), ['api-auth']);
     $router->get('/api/v1/families/{id}/heirlooms', Api::route([EnhancementsV2Controller::class, 'heirlooms']), ['api-auth']);
     $router->post('/api/v1/families/{id}/heirlooms', Api::route([EnhancementsV2Controller::class, 'createHeirloom']), ['api-auth']);
@@ -110,4 +116,7 @@ return static function (Router $router): void {
     $router->post('/api/v1/archives/{id}/voice-notes', Api::route([EnhancementsV2Controller::class, 'createVoiceNote']), ['api-auth']);
     $router->get('/api/v1/memorials/{slug}/private-letters', Api::route([EnhancementsV2Controller::class, 'privateLetters']), ['api-auth']);
     $router->post('/api/v1/memorials/{slug}/private-letters', Api::route([EnhancementsV2Controller::class, 'createPrivateLetter']), ['api-auth']);
+    $router->post('/api/v1/notifications/wechat/subscribe', Api::route([EnhancementsV2Controller::class, 'grantWechatSubscribe']), ['api-auth']);
+    $router->get('/api/v1/calendar/subscriptions', Api::route([EnhancementsV2Controller::class, 'calendarSubscriptions']), ['api-auth']);
+    $router->post('/api/v1/calendar/subscriptions', Api::route([EnhancementsV2Controller::class, 'createCalendarSubscription']), ['api-auth']);
 };

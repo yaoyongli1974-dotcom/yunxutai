@@ -12,6 +12,7 @@ use App\Core\Request;
 use App\Core\Response;
 use App\Core\View;
 use App\Services\FamilyService;
+use App\Services\GenealogyBookService;
 use App\Services\GenealogyService;
 use App\Services\GenealogyTransferService;
 use App\Services\KinshipService;
@@ -147,6 +148,18 @@ final class GenealogyController
             Flash::error($e->getMessage());
         }
         return Response::redirect('/families/' . $familyId . '/persons/' . (int) $personId);
+    }
+
+    /** 整族可印刷《家族世谱》排版页。 */
+    public function book(Request $request, string $id): Response
+    {
+        $familyId = (int) $id;
+        $book = GenealogyBookService::compile(Auth::user(), $familyId);
+        return View::render('family/genealogy-book', [
+            'title' => (string) $book['family']['name'] . ' · 家族世谱印本',
+            'book' => $book,
+            'noindex' => true,
+        ]);
     }
 
     /** GEDCOM 与 CSV 导入导出工作台页面。 */

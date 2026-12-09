@@ -13,6 +13,12 @@
         <?php if (!empty($exhibition['description'])): ?>
             <p class="muted"><?= e((string) $exhibition['description']) ?></p>
         <?php endif; ?>
+        <?php if ($unlocked): ?>
+            <div style="display:flex;gap:0.5rem;justify-content:center;flex-wrap:wrap;margin-top:0.8rem;">
+                <button type="button" class="button button--small" data-exhibition-slideshow-btn>全屏沉浸式轮播</button>
+                <button type="button" class="button button--small button--ghost" data-bgm-toggle aria-pressed="false">播放舒缓轻音乐</button>
+            </div>
+        <?php endif; ?>
     </header>
 
     <?php if (!$unlocked && $needsPass): ?>
@@ -68,3 +74,40 @@
         </section>
     <?php endif; ?>
 </div>
+<?php if ($unlocked): ?>
+<?php
+$slidesPayload = [];
+foreach ($chapters as $idx => $ch) {
+    $slidesPayload[] = [
+        'title' => (string) ($ch['title'] ?? ''),
+        'subtitle' => '第 ' . ($idx + 1) . ' 章' . (!empty($ch['subtitle']) ? ' · ' . (string) $ch['subtitle'] : ''),
+        'body' => (string) ($ch['body'] ?? ($ch['narration'] ?? '')),
+    ];
+}
+foreach ($items as $it) {
+    $slidesPayload[] = [
+        'title' => (string) ($it['label'] ?? ''),
+        'subtitle' => '展出条目',
+        'body' => (string) ($it['caption'] ?? ''),
+    ];
+}
+?>
+<div class="exh-slideshow" data-exhibition-slideshow data-slides="<?= e((string) json_encode($slidesPayload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) ?>" hidden>
+    <div class="exh-slideshow__bar">
+        <span data-exh-slide-page>1 / <?= max(1, count($slidesPayload)) ?></span>
+        <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+            <button type="button" class="button button--small button--ghost" data-bgm-toggle aria-pressed="false">播放舒缓轻音乐</button>
+            <button type="button" class="button button--small button--ghost" data-exh-prev>上一幕</button>
+            <button type="button" class="button button--small button--ghost" data-exh-autoplay>暂停轮播</button>
+            <button type="button" class="button button--small button--ghost" data-exh-next>下一幕</button>
+            <button type="button" class="button button--small" data-exh-close>退出轮播</button>
+        </div>
+    </div>
+    <div class="exh-slideshow__stage">
+        <p class="screen-eyebrow" data-exh-slide-sub></p>
+        <h2 class="exh-slideshow__title" data-exh-slide-title></h2>
+        <p class="exh-slideshow__body" data-exh-slide-body></p>
+    </div>
+</div>
+<script src="<?= e(asset('js/presentation.js')) ?>" defer></script>
+<?php endif; ?>

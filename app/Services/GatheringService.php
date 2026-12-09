@@ -37,6 +37,8 @@ final class GatheringService
             'description' => $description !== '' ? $description : null,
             'starts_at' => $startsAt,
             'ends_at' => $endsAt,
+            'bgm_enabled' => !empty($input['bgm_enabled']) ? 1 : 0,
+            'slideshow_interval_sec' => max(3, min(60, (int) ($input['slideshow_interval_sec'] ?? 8))),
             'token_hash' => hash('sha256', $token),
             'status' => 'active',
             'created_by' => $userId,
@@ -44,6 +46,17 @@ final class GatheringService
 
         Audit::log('gathering.create', 'memorial', (int) $memorial['id'], ['gathering_id' => $id], $userId);
         return ['id' => $id, 'token' => $token];
+    }
+
+    /** @return list<array<string,mixed>> */
+    public static function photosForGathering(int $memorialId): array
+    {
+        return Db::fetchAll(
+            "SELECT id, caption, original_name FROM media
+             WHERE memorial_id = ? AND kind = 'photo' AND status = 'active' AND visibility = 'visitors'
+             ORDER BY sort_order ASC, id DESC LIMIT 40",
+            [$memorialId]
+        );
     }
 
     /** @return list<array<string,mixed>> */

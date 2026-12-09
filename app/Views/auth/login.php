@@ -1,8 +1,36 @@
+<?php
+$flags = $authFlags ?? [];
+$emailLoginEnabled = (bool) ($flags['emailLoginEnabled'] ?? true);
+$wechatQrEnabled = (bool) ($flags['wechatQrEnabled'] ?? true);
+$phoneLoginEnabled = (bool) ($flags['phoneLoginEnabled'] ?? true);
+$emailRegisterEnabled = (bool) ($flags['emailRegisterEnabled'] ?? true);
+$passwordResetEnabled = (bool) ($flags['passwordResetEnabled'] ?? true);
+
+$footLinks = [];
+if ($wechatQrEnabled) {
+    $footLinks[] = '<a href="' . e(url('/login/wechat')) . '">微信扫码登录</a>';
+}
+if ($phoneLoginEnabled) {
+    $footLinks[] = '<a href="' . e(url('/login/phone')) . '">手机号验证码登录</a>';
+}
+if ($emailRegisterEnabled) {
+    $footLinks[] = '还没有账号？<a href="' . e(url('/register')) . '">创建一个</a>';
+}
+if ($passwordResetEnabled) {
+    $footLinks[] = '<a href="' . e(url('/forgot-password')) . '">忘记密码？</a>';
+}
+?>
 <section class="auth-shell">
     <div class="auth-card">
         <p class="eyebrow">欢迎回来</p>
         <h1>登录</h1>
         <p class="auth-card__lead">登录后可以管理纪念馆、祭奠与留言。</p>
+
+        <?php if (!$emailLoginEnabled): ?>
+            <div class="notice" style="margin-bottom:1.2rem;">
+                <p>当前已关闭普通用户邮箱密码登录（管理员仍可通过此表单登录后台）；普通用户请使用下方的其他登录方式。</p>
+            </div>
+        <?php endif; ?>
 
         <?php if (!empty($errors['form'])): ?>
             <div class="form-error" role="alert" style="margin-bottom:1.2rem;">
@@ -27,7 +55,9 @@
             <p class="field__hint" style="text-align:center;margin:0;">连续出错会暂停几分钟，请留意邮箱大小写。</p>
         </form>
 
-        <p class="auth-card__foot">还没有账号？<a href="<?= e(url('/register')) ?>">创建一个</a> · <a href="<?= e(url('/forgot-password')) ?>">忘记密码？</a></p>
+        <?php if ($footLinks !== []): ?>
+            <p class="auth-card__foot"><?= implode(' · ', $footLinks) ?></p>
+        <?php endif; ?>
     </div>
     <p class="auth-side">登录会话由 Cookie 维持，详见<a href="<?= e(url('/privacy')) ?>">隐私与数据保护</a>。</p>
 </section>

@@ -18,6 +18,9 @@
                 <?php if (!empty($gathering['starts_at'])): ?> · 开始：<?= e(format_datetime((string) $gathering['starts_at'])) ?><?php endif; ?>
                 <?php if (!empty($gathering['ends_at'])): ?> · 截止：<?= e(format_datetime((string) $gathering['ends_at'])) ?><?php endif; ?>
             </p>
+            <p style="margin-top:0.75rem;">
+                <a class="button button--small button--ghost" href="<?= e(url('/gathering/' . (string) $token . '/screen')) ?>">打开现场大屏投屏模式</a>
+            </p>
         </header>
 
         <?php if ($gathering['status'] === 'active'): ?>

@@ -15,6 +15,9 @@ use App\Core\Db;
 use App\Core\RateLimiter;
 use App\Core\Request;
 use App\Core\Response;
+use App\Services\PhoneAuthService;
+use App\Services\WechatOfficialAccountService;
+use App\Services\WechatQrLoginService;
 
 final class AuthController extends BaseController
 {
@@ -50,6 +53,19 @@ final class AuthController extends BaseController
         if ($user === null) {
             throw ApiException::unauthorized('邮箱或密码不正确');
         }
+        $isAdmin = ($user['role'] ?? '') === 'admin';
+        if (!$isAdmin && !(bool) config('auth.email_login_enabled', true)) {
+            throw ApiException::forbidden('平台当前已关闭邮箱密码登录，请改用其他方式');
+        }
+        if (
+            !$isAdmin
+            && (bool) config('auth.require_email_verify', false)
+            && empty($user['email_verified_at'])
+            && !str_ends_with((string) ($user['email'] ?? ''), '@wx.local')
+            && !str_ends_with((string) ($user['email'] ?? ''), '@phone.local')
+        ) {
+            throw ApiException::forbidden('你的邮箱尚未验证，请先完成邮箱验证后再登录');
+        }
 
         if (!class_exists(ApiAuth::class)) {
             throw new ApiException('service_unavailable', 'API 认证服务尚未就绪', 503);
@@ -83,6 +99,96 @@ final class AuthController extends BaseController
         }
 
         return Api::ok(WechatLogin::authenticate($code));
+    }
+
+    /** GET /api/v1/wechat/config — 获取小程序与公众号非敏感公开配置 */
+    public function wechatConfig(Request $request): Response
+    {
+        return Api::ok(WechatOfficialAccountService::publicConfig());
+    }
+
+    /** POST /api/v1/auth/wechat/qr/scan — 小程序扫码后标记已扫描 */
+    public function wechatQrScan(Request $request): Response
+    {
+        $this->user();
+        if (!WechatQrLoginService::isQrEnabled()) {
+            throw ApiException::forbidden('平台当前已关闭微信扫码登录');
+        }
+        $token = Input::string($request, 'token');
+        if ($token === '') {
+            throw ApiException::validation('缺少扫码令牌', ['token' => 'token 不能为空']);
+        }
+        try {
+            WechatQrLoginService::markScanned($token);
+            return Api::ok(['ok' => true, 'status' => 'scanned']);
+        } catch (\App\Core\HttpException $e) {
+            throw new ApiException('qr_invalid', $e->getMessage(), $e->getStatusCode());
+        }
+    }
+
+    /** POST /api/v1/auth/wechat/qr/confirm — 小程序确认或取消 PC 端扫码登录 */
+    public function wechatQrConfirm(Request $request): Response
+    {
+        $user = $this->user();
+        if (!WechatQrLoginService::isQrEnabled()) {
+            throw ApiException::forbidden('平台当前已关闭微信扫码登录');
+        }
+        $token = Input::string($request, 'token');
+        $action = Input::string($request, 'action', 'confirm');
+        if ($token === '') {
+            throw ApiException::validation('缺少扫码令牌', ['token' => 'token 不能为空']);
+        }
+        try {
+            $status = WechatQrLoginService::confirmByUser($token, $user, $action);
+            return Api::ok(['ok' => true, 'status' => $status]);
+        } catch (\App\Core\HttpException $e) {
+            throw match ($e->getStatusCode()) {
+                403 => ApiException::forbidden($e->getMessage()),
+                422 => ApiException::validation($e->getMessage()),
+                default => new ApiException('qr_confirm_failed', $e->getMessage(), $e->getStatusCode()),
+            };
+        }
+    }
+
+    /** POST /api/v1/auth/phone/send — 发送手机短信验证码 */
+    public function phoneSend(Request $request): Response
+    {
+        $phone = Input::string($request, 'phone');
+        try {
+            $res = PhoneAuthService::sendCode($phone, 'login', $request->ip());
+            return Api::ok($res);
+        } catch (\App\Core\HttpException $e) {
+            throw match ($e->getStatusCode()) {
+                403 => ApiException::forbidden($e->getMessage()),
+                429 => ApiException::rateLimited($e->getMessage()),
+                422 => ApiException::validation($e->getMessage(), ['phone' => $e->getMessage()]),
+                503 => new ApiException('service_unavailable', $e->getMessage(), 503),
+                default => new ApiException('request_failed', $e->getMessage(), $e->getStatusCode()),
+            };
+        }
+    }
+
+    /** POST /api/v1/auth/phone/login — 手机号验证码换 API Token */
+    public function phoneLogin(Request $request): Response
+    {
+        $phone = Input::string($request, 'phone');
+        $code = Input::string($request, 'code');
+        try {
+            $user = PhoneAuthService::verifyAndLogin($phone, $code, $request->ip());
+            $token = ApiAuth::createToken($user, 'miniapp-phone');
+            return Api::ok([
+                'token' => (string) $token['token'],
+                'expires_at' => (string) $token['expires_at'],
+                'user' => Presenter::user($user),
+            ]);
+        } catch (\App\Core\HttpException $e) {
+            throw match ($e->getStatusCode()) {
+                429 => ApiException::rateLimited($e->getMessage()),
+                403 => ApiException::forbidden($e->getMessage()),
+                422 => ApiException::validation($e->getMessage()),
+                default => new ApiException('request_failed', $e->getMessage(), $e->getStatusCode()),
+            };
+        }
     }
 
     /**

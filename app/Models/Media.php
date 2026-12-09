@@ -45,7 +45,7 @@ final class Media
 
     public static function create(int $memorialId, int $uploaderId, array $file, string $kind, string $visibility, ?string $caption = null): int
     {
-        return Db::insert('media', [
+        $row = [
             'memorial_id' => $memorialId,
             'uploader_id' => $uploaderId,
             'kind' => $kind,
@@ -55,7 +55,20 @@ final class Media
             'size_bytes' => $file['size_bytes'],
             'caption' => $caption ?: null,
             'visibility' => $visibility,
-        ]);
+        ];
+        if (isset($file['storage_driver'])) {
+            $row['storage_driver'] = (string) $file['storage_driver'];
+        }
+        if (!empty($file['thumbnail_disk_path'])) {
+            $row['thumbnail_disk_path'] = (string) $file['thumbnail_disk_path'];
+        }
+        if (!empty($file['transcoded_disk_path'])) {
+            $row['transcoded_disk_path'] = (string) $file['transcoded_disk_path'];
+        }
+        if (isset($file['duration_sec'])) {
+            $row['duration_sec'] = (int) $file['duration_sec'];
+        }
+        return Db::insert('media', $row);
     }
 
     public static function hide(int $id): void
@@ -81,6 +94,12 @@ final class Media
         $media = self::find($id);
         if ($media) {
             Storage::delete($media['disk_path']);
+            if (!empty($media['thumbnail_disk_path'])) {
+                Storage::delete((string) $media['thumbnail_disk_path']);
+            }
+            if (!empty($media['transcoded_disk_path'])) {
+                Storage::delete((string) $media['transcoded_disk_path']);
+            }
             Db::query('DELETE FROM media WHERE id = ?', [$id]);
         }
     }

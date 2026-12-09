@@ -49,7 +49,7 @@ return [
         'name'        => getenv('APP_NAME') ?: '云叙台',
         // 默认与 APP_VERSION 常量/.env.example 一致；环境变量覆盖行为由 bin/release-gate.php 强校验，
         // 部署环境显式设置不同版本不会在这里被静默接受为发布版本。
-        'version'     => getenv('APP_VERSION') ?: 'v2.3.1',
+        'version'     => getenv('APP_VERSION') ?: 'v2.4.0',
         'tagline'     => '记取来时路，安放未尽言',
         'url'         => rtrim((string) (getenv('APP_URL') ?: ''), '/'),
         'env'         => $appEnv,
@@ -102,9 +102,25 @@ return [
         'outbound_audit_enabled' => (getenv('OUTBOUND_AUDIT_ENABLED') === '1'),
         'outbound_audit_log'     => dirname(__DIR__) . '/storage/logs/outbound-audit.log',
     ],
+    'auth' => [
+        'allow_register'         => filter_var(getenv('AUTH_ALLOW_REGISTER') ?: 'true', FILTER_VALIDATE_BOOL),
+        'email_login_enabled'    => filter_var(getenv('AUTH_EMAIL_LOGIN_ENABLED') ?: 'true', FILTER_VALIDATE_BOOL),
+        'email_register_enabled' => filter_var(getenv('AUTH_EMAIL_REGISTER_ENABLED') ?: 'true', FILTER_VALIDATE_BOOL),
+        'require_email_verify'   => filter_var(getenv('AUTH_REQUIRE_EMAIL_VERIFY') ?: 'false', FILTER_VALIDATE_BOOL),
+        'password_reset_enabled' => filter_var(getenv('AUTH_PASSWORD_RESET_ENABLED') ?: 'true', FILTER_VALIDATE_BOOL),
+        'password_min'           => $aiInt('AUTH_PASSWORD_MIN', 10, 8, 32),
+        'login_max_attempts'     => $aiInt('AUTH_LOGIN_MAX_ATTEMPTS', 5, 3, 20),
+        'phone_login_enabled'    => filter_var(getenv('AUTH_PHONE_LOGIN_ENABLED') ?: 'true', FILTER_VALIDATE_BOOL),
+        'phone_auto_register'    => filter_var(getenv('AUTH_PHONE_AUTO_REGISTER') ?: 'true', FILTER_VALIDATE_BOOL),
+        'wechat_login_enabled'   => filter_var(getenv('AUTH_WECHAT_LOGIN_ENABLED') ?: 'true', FILTER_VALIDATE_BOOL),
+        'wechat_qr_enabled'      => filter_var(getenv('AUTH_WECHAT_QR_ENABLED') ?: 'true', FILTER_VALIDATE_BOOL),
+        'wechat_miniapp_enabled' => filter_var(getenv('AUTH_WECHAT_MINIAPP_ENABLED') ?: 'true', FILTER_VALIDATE_BOOL),
+        'wechat_auto_register'   => filter_var(getenv('AUTH_WECHAT_AUTO_REGISTER') ?: 'true', FILTER_VALIDATE_BOOL),
+    ],
     'uploads' => [
         'max_bytes' => 20 * 1024 * 1024,
         'video_max_bytes' => 50 * 1024 * 1024,
+        'chunk_max_bytes' => 200 * 1024 * 1024,
         'allowed' => [
             'image/jpeg' => 'jpg',
             'image/png'  => 'png',
@@ -114,6 +130,85 @@ return [
             'audio/mpeg' => 'mp3',
             'audio/mp4'  => 'm4a',
             'application/pdf' => 'pdf',
+        ],
+    ],
+    'sms' => [
+        'driver' => getenv('SMS_DRIVER') ?: 'log', // log | webhook | none
+        'log_path' => getenv('SMS_LOG_PATH') ?: dirname(__DIR__) . '/storage/logs/sms.log',
+        'webhook_url' => trim((string) (getenv('SMS_WEBHOOK_URL') ?: '')),
+        'webhook_token' => (string) (getenv('SMS_WEBHOOK_TOKEN') ?: ''),
+        'sign_name' => getenv('SMS_SIGN_NAME') ?: '云叙台',
+    ],
+    'wechat' => [
+        'appid' => trim((string) (getenv('WX_APPID') ?: '')),
+        'secret' => (string) (getenv('WX_SECRET') ?: ''),
+        'miniapp_name' => getenv('WX_MINIAPP_NAME') ?: '云叙台',
+        'miniapp_original_id' => trim((string) (getenv('WX_MINIAPP_ORIGINAL_ID') ?: '')),
+        'miniapp_env_version' => trim((string) (getenv('WX_MINIAPP_ENV_VERSION') ?: 'release')), // release | trial | develop
+        'miniapp_qrcode_url' => trim((string) (getenv('WX_MINIAPP_QRCODE_URL') ?: '')),
+        'miniapp_msg_token' => (string) (getenv('WX_MINIAPP_MSG_TOKEN') ?: ''),
+        'miniapp_msg_aes_key' => (string) (getenv('WX_MINIAPP_MSG_AES_KEY') ?: ''),
+        'web_appid' => trim((string) (getenv('WX_WEB_APPID') ?: '')),
+        'web_secret' => (string) (getenv('WX_WEB_SECRET') ?: ''),
+        'web_redirect_uri' => trim((string) (getenv('WX_WEB_REDIRECT_URI') ?: '')),
+        'subscribe_driver' => getenv('WX_SUBSCRIBE_DRIVER') ?: 'log', // log | api | none
+        'subscribe_log_path' => getenv('WX_SUBSCRIBE_LOG_PATH') ?: dirname(__DIR__) . '/storage/logs/wechat-subscribe.log',
+        'subscribe_template_id' => trim((string) (getenv('WX_SUBSCRIBE_TEMPLATE_ID') ?: 'yxt_anniversary_remind')),
+        'oa_enabled' => filter_var(getenv('WX_OA_ENABLED') ?: 'false', FILTER_VALIDATE_BOOL),
+        'oa_name' => getenv('WX_OA_NAME') ?: '云叙台',
+        'oa_type' => trim((string) (getenv('WX_OA_TYPE') ?: 'service')), // service | subscription
+        'oa_original_id' => trim((string) (getenv('WX_OA_ORIGINAL_ID') ?: '')),
+        'oa_appid' => trim((string) (getenv('WX_OA_APPID') ?: '')),
+        'oa_secret' => (string) (getenv('WX_OA_SECRET') ?: ''),
+        'oa_token' => (string) (getenv('WX_OA_TOKEN') ?: ''),
+        'oa_aes_key' => (string) (getenv('WX_OA_AES_KEY') ?: ''),
+        'oa_qrcode_url' => trim((string) (getenv('WX_OA_QRCODE_URL') ?: '')),
+        'oa_oauth_enabled' => filter_var(getenv('WX_OA_OAUTH_ENABLED') ?: 'false', FILTER_VALIDATE_BOOL),
+        'oa_oauth_scope' => trim((string) (getenv('WX_OA_OAUTH_SCOPE') ?: 'snsapi_userinfo')), // snsapi_userinfo | snsapi_base
+        'oa_jsapi_enabled' => filter_var(getenv('WX_OA_JSAPI_ENABLED') ?: 'false', FILTER_VALIDATE_BOOL),
+        'oa_template_driver' => trim((string) (getenv('WX_OA_TEMPLATE_DRIVER') ?: 'log')), // log | api | none
+        'oa_template_id' => trim((string) (getenv('WX_OA_TEMPLATE_ID') ?: '')),
+        'oa_log_path' => getenv('WX_OA_LOG_PATH') ?: dirname(__DIR__) . '/storage/logs/wechat-oa.log',
+        'oa_subscribe_reply' => (string) (getenv('WX_OA_SUBSCRIBE_REPLY') ?: '欢迎关注云叙台。在这里为逝去的亲人建立安静的纪念馆，记取来时路，安放未尽言。'),
+        'oa_default_reply' => (string) (getenv('WX_OA_DEFAULT_REPLY') ?: ''),
+    ],
+    'payment' => [
+        'driver' => getenv('PAYMENT_DRIVER') ?: 'demo', // demo | wechat | alipay
+        'webhook_secret' => (string) (getenv('PAYMENT_WEBHOOK_SECRET') ?: ''),
+        'wechat_mchid' => trim((string) (getenv('WECHAT_PAY_MCHID') ?: '')),
+        'wechat_api_v3_key' => (string) (getenv('WECHAT_PAY_API_V3_KEY') ?: ''),
+        'alipay_app_id' => trim((string) (getenv('ALIPAY_APP_ID') ?: '')),
+        'alipay_private_key' => (string) (getenv('ALIPAY_PRIVATE_KEY') ?: ''),
+        'alipay_public_key' => (string) (getenv('ALIPAY_PUBLIC_KEY') ?: ''),
+    ],
+    'quota' => [
+        'default_user_bytes' => (int) ($envNum('QUOTA_DEFAULT_USER_BYTES', 524288000)),
+        'default_family_bytes' => (int) ($envNum('QUOTA_DEFAULT_FAMILY_BYTES', 2147483648)),
+        'plans' => [
+            'free' => [
+                'name' => '基础纪念空间',
+                'quota_bytes' => 524288000,
+                'family_quota_bytes' => 2147483648,
+                'price_cents' => 0,
+                'duration_days' => 0,
+                'summary' => '个人 500 MB / 家族 2 GB，免费永久创建基础纪念馆',
+            ],
+            'family_plus' => [
+                'name' => '家族记忆扩展包',
+                'quota_bytes' => 5368709120,
+                'family_quota_bytes' => 10737418240,
+                'price_cents' => 6800,
+                'duration_days' => 365,
+                'summary' => '个人 5 GB / 家族 10 GB（年付），适合高清老照片与口述录音保存',
+            ],
+            'heritage_pro' => [
+                'name' => '家族数字传世档案库',
+                'quota_bytes' => 21474836480,
+                'family_quota_bytes' => 53687091200,
+                'price_cents' => 19800,
+                'duration_days' => 365,
+                'summary' => '个人 20 GB / 家族 50 GB（年付），包含大文件分片上传与长期归档保障',
+            ],
         ],
     ],
     'moderation' => [
@@ -145,9 +240,20 @@ return [
         'ffmpeg' => getenv('FFMPEG_BIN') ?: '/usr/bin/ffmpeg',
     ],
     'storage' => [
+        'driver' => getenv('STORAGE_DRIVER') ?: 'local', // local | s3
         'path' => BASE_PATH . '/storage',
         'uploads_path' => BASE_PATH . '/storage/uploads',
         'verification_path' => BASE_PATH . '/storage/verifications',
+        's3' => [
+            'endpoint' => rtrim((string) (getenv('S3_ENDPOINT') ?: ''), '/'),
+            'bucket' => trim((string) (getenv('S3_BUCKET') ?: '')),
+            'region' => trim((string) (getenv('S3_REGION') ?: 'us-east-1')),
+            'access_key' => trim((string) (getenv('S3_ACCESS_KEY') ?: '')),
+            'secret_key' => (string) (getenv('S3_SECRET_KEY') ?: ''),
+            'prefix' => trim((string) (getenv('S3_PREFIX') ?: 'media'), '/'),
+            'public_cdn_base' => rtrim((string) (getenv('S3_PUBLIC_CDN_BASE') ?: ''), '/'),
+            'presign_ttl' => max(30, min(3600, (int) (getenv('S3_PRESIGN_TTL') ?: 300))),
+        ],
     ],
     // v2.1.3：监控告警阈值与通道全部配置化，业务代码中不写死地址、密钥或阈值。
     'monitoring' => [

@@ -1,3 +1,4 @@
+<?php $minLen = max(8, min(32, (int) ($passwordMin ?? 10))); ?>
 <section class="auth-shell">
     <div class="auth-card">
         <p class="eyebrow">账号找回</p>
@@ -22,13 +23,13 @@
                 <?= csrf_field() ?>
                 <label class="field">
                     <span>新密码</span>
-                    <input type="password" name="password" minlength="10" maxlength="72" autocomplete="new-password" required>
-                    <small class="field__hint">至少 10 位，需包含字母和数字。</small>
+                    <input type="password" name="password" minlength="<?= $minLen ?>" maxlength="72" autocomplete="new-password" required>
+                    <small class="field__hint">至少 <?= $minLen ?> 位，需包含字母和数字。</small>
                     <?php if (!empty($errors['password'])): ?><small class="field__error"><?= e($errors['password']) ?></small><?php endif; ?>
                 </label>
                 <label class="field">
                     <span>确认新密码</span>
-                    <input type="password" name="password_confirmation" minlength="10" maxlength="72" autocomplete="new-password" required>
+                    <input type="password" name="password_confirmation" minlength="<?= $minLen ?>" maxlength="72" autocomplete="new-password" required>
                     <?php if (!empty($errors['password_confirmation'])): ?><small class="field__error"><?= e($errors['password_confirmation']) ?></small><?php endif; ?>
                 </label>
                 <button class="button button--wide" type="submit">确认修改密码</button>

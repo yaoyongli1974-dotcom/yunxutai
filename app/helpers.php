@@ -5,7 +5,15 @@ use App\Core\Auth;
 
 function config(string $key, mixed $default = null): mixed
 {
-    if (PHP_SAPI !== 'cli' && ($key === 'ai' || str_starts_with($key, 'ai.'))) {
+    if (PHP_SAPI !== 'cli' && (
+        $key === 'ai' || str_starts_with($key, 'ai.')
+        || $key === 'auth' || str_starts_with($key, 'auth.')
+        || $key === 'mail' || str_starts_with($key, 'mail.')
+        || $key === 'sms' || str_starts_with($key, 'sms.')
+        || $key === 'wechat' || str_starts_with($key, 'wechat.')
+        || $key === 'security.password_min'
+        || $key === 'security.login_max_attempts'
+    )) {
         try {
             \App\Core\Settings::load();
         } catch (\Throwable) {

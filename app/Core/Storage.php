@@ -374,13 +374,62 @@ final class Storage
             return null;
         }
         try {
+            $limit = max((int) config('uploads.video_max_bytes'), (int) config('uploads.chunk_max_bytes', 209715200));
             return FilePathPolicy::resolveExisting(
                 self::uploadsPath(),
                 $relative,
-                (int) config('uploads.video_max_bytes')
+                $limit
             );
         } catch (HttpException) {
             return null;
         }
+    }
+
+    public static function mediaDriver(): string
+    {
+        return ObjectStorage::isEnabled() ? 's3' : 'local';
+    }
+
+    public static function syncMediaToObjectStorage(string $diskPath, string $mime): string
+    {
+        if (!ObjectStorage::isEnabled()) {
+            return 'local';
+        }
+        $abs = self::absolute($diskPath);
+        if ($abs === null) {
+            return 'local';
+        }
+        ObjectStorage::putObject($diskPath, $abs, $mime);
+        return 's3';
+    }
+
+    public static function serveMediaResponse(
+        string $diskPath,
+        string $storageDriver,
+        string $mime,
+        string $originalName,
+        string $disposition = 'inline'
+    ): Response {
+        if ($storageDriver === 's3' && ObjectStorage::isEnabled()) {
+            $ttl = (int) config('storage.s3.presign_ttl', 300);
+            $signed = ObjectStorage::presignedGetUrl($diskPath, $ttl);
+            return Response::redirect($signed, 302)
+                ->withHeader('Cache-Control', 'private, no-store')
+                ->withHeader('X-Content-Type-Options', 'nosniff');
+        }
+
+        $path = self::absolute($diskPath);
+        if ($path === null) {
+            throw new HttpException(404, '文件不存在');
+        }
+
+        $fallbackName = preg_replace('/[^A-Za-z0-9._-]/', '_', $originalName) ?: 'file';
+        $encodedName = rawurlencode($originalName);
+
+        return Response::file($path, $mime, 200, [
+            'Content-Disposition' => sprintf("%s; filename=\"%s\"; filename*=UTF-8''%s", $disposition, $fallbackName, $encodedName),
+            'Cache-Control' => 'no-store, must-revalidate',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
     }
 }

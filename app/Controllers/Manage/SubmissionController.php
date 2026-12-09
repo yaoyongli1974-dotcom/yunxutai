@@ -80,6 +80,19 @@ final class SubmissionController
         return Response::redirect('/manage/memorials/' . (int) $memorial['id'] . '/submissions');
     }
 
+    public function audio(Request $request, string $id, string $submissionId): Response
+    {
+        $memorial = $this->loadModerable((int) $id);
+        $audio = MemoryCollectionService::audioForSubmission((int) $memorial['id'], (int) $submissionId);
+        if ($audio === null) {
+            throw new HttpException(404, '语音附件不存在');
+        }
+        return Response::file($audio['path'], $audio['mime'], 200, [
+            'Content-Disposition' => 'inline',
+            'Cache-Control' => 'private, no-store',
+        ]);
+    }
+
     /** @return array<string,mixed> */
     private function loadModerable(int $id): array
     {

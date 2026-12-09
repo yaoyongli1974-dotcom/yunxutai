@@ -30,6 +30,9 @@ final class WechatLogin
      */
     public static function authenticate(string $code): array
     {
+        if (!(bool) config('auth.wechat_login_enabled', true) || !(bool) config('auth.wechat_miniapp_enabled', true)) {
+            throw new ApiException('wechat_login_disabled', '平台当前已关闭微信小程序登录', 403);
+        }
         if (!self::isConfigured()) {
             throw new ApiException('wechat_not_configured', '小程序登录暂未配置', 503);
         }
@@ -138,6 +141,12 @@ final class WechatLogin
                 );
             }
             return (int) $existing['user_id'];
+        }
+
+        $autoRegister = (bool) config('auth.allow_register', true)
+            && (bool) config('auth.wechat_auto_register', true);
+        if (!$autoRegister) {
+            throw new ApiException('wechat_register_disabled', '该微信尚未绑定账号，且平台当前未开放微信自动注册', 403);
         }
 
         $email = self::syntheticEmail($openid);

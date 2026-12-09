@@ -12,6 +12,7 @@ use App\Core\HttpException;
 use App\Core\Policy;
 use App\Core\Request;
 use App\Core\Response;
+use App\Core\Storage;
 use App\Core\View;
 use App\Services\ArchiveService;
 use App\Services\FamilyPersonService;
@@ -164,22 +165,17 @@ final class ArchiveController
         if ($found === null) {
             throw new HttpException(404, '文件不存在或无权下载');
         }
-        $path = ArchiveService::absolutePath($found['file']);
-        if ($path === null) {
-            throw new HttpException(404, '文件不存在');
-        }
-        Audit::log('archive.file.download', 'archive_file', (int) $found['file']['id'], [
+        $file = $found['file'];
+        $storageDriver = (string) ($file['storage_driver'] ?? 'local');
+        Audit::log('archive.file.download', 'archive_file', (int) $file['id'], [
             'archive_id' => (int) $found['archive']['id'],
         ]);
-        $name = str_replace(['"', "\r", "\n"], '', (string) $found['file']['original_filename']);
-        return Response::file(
-            $path,
-            (string) $found['file']['mime_type'],
-            200,
-            [
-                'Content-Disposition' => 'attachment; filename="' . $name . '"',
-                'X-Content-Type-Options' => 'nosniff',
-            ]
+        return Storage::serveMediaResponse(
+            (string) $file['storage_key'],
+            $storageDriver,
+            (string) $file['mime_type'],
+            (string) $file['original_filename'],
+            'attachment'
         );
     }
 

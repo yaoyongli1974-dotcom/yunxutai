@@ -4309,6 +4309,18 @@ require __DIR__ . '/integration/remaining-features-e2e.php';
 echo "\n[v2.3.0 十二项深度增强功能集成测试]\n";
 require __DIR__ . '/integration/v230-twelve-features-e2e.php';
 
+echo "\n[v2.4.0 十一项新功能集成测试]\n";
+require __DIR__ . '/integration/v240_eleven_features_test.php';
+
+echo "\n[v2.4.1 微信扫码登录集成测试]\n";
+require __DIR__ . '/integration/wechat_qr_login_test.php';
+
+echo "\n[v2.4.2 后台注册与登录设置集成测试]\n";
+require __DIR__ . '/integration/admin_auth_settings_test.php';
+
+echo "\n[v2.4.3 后台微信小程序与公众号设置集成测试]\n";
+require __DIR__ . '/integration/admin_wechat_settings_test.php';
+
 echo "\n========== 结果 ==========\n";
 echo "通过：{$passed}，失败：{$failed}\n";
 if ($failed > 0) {

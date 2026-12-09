@@ -34,6 +34,7 @@
         <a class="card" href="<?= e(url('/families/' . (int) $family['id'] . '/timeline')) ?>"><h2>家族时间轴</h2><p class="small">记录家族大事、迁徙历程与纪念日，保留来源追踪。</p></a>
         <a class="card" href="<?= e(url('/families/' . (int) $family['id'] . '/chronicle')) ?>"><h2>家族记忆年记</h2><p class="small">按自然年汇集家族新增档案、大事与追思记忆，可打印或归档。</p></a>
         <a class="card" href="<?= e(url('/families/' . (int) $family['id'] . '/search')) ?>"><h2>统一全文检索</h2><p class="small">按关键词、年代、人物与地点跨模块检索全部可见家族记忆。</p></a>
+        <a class="card" href="<?= e(url('/families/' . (int) $family['id'] . '/qa')) ?>"><h2>AI 家族史问答</h2><p class="small">仅基于已审核档案回答家族史提问，严格附带原文出处链接。</p></a>
         <a class="card" href="<?= e(url('/families/' . (int) $family['id'] . '/migration-map')) ?>"><h2>迁徙足迹图</h2><p class="small">离线绘制家族祖籍与跨代省市迁徙路线，保护家族地点隐私。</p></a>
         <a class="card" href="<?= e(url('/families/' . (int) $family['id'] . '/heirlooms')) ?>"><h2>传家宝器物馆</h2><p class="small">为勋章、怀表、家训牌匾等老物件记录材质、保管人与流传脉络。</p></a>
         <a class="card" href="<?= e(url('/families/' . (int) $family['id'] . '/capsules')) ?>"><h2>时间胶囊</h2><p class="small">封存写给未来某一日的家书与嘱托，到期自动向家人拆封。</p></a>

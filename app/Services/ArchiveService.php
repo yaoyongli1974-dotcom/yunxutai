@@ -190,6 +190,10 @@ final class ArchiveService
             throw new HttpException(404, '档案不存在');
         }
         Policy::require('archive.upload', self::context((int) $archive['family_id']), $user);
+        $incomingSize = (int) ($upload['size'] ?? 0);
+        if ($incomingSize > 0) {
+            StorageQuotaService::assertCanUpload('family', (int) $archive['family_id'], $incomingSize);
+        }
         $stored = Storage::storeArchiveUpload($upload);
         try {
             $fileId = Db::transaction(function () use ($stored, $archiveId, $user): int {

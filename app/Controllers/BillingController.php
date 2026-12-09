@@ -1,0 +1,152 @@
+<?php
+declare(strict_types=1);
+
+namespace App\Controllers;
+
+use App\Core\Auth;
+use App\Core\Csrf;
+use App\Core\Flash;
+use App\Core\HttpException;
+use App\Core\Policy;
+use App\Core\Request;
+use App\Core\Response;
+use App\Core\View;
+use App\Models\AiOrder;
+use App\Services\FamilyService;
+use App\Services\PaymentGatewayService;
+use App\Services\StorageQuotaService;
+
+final class BillingController
+{
+    public function index(Request $request): Response
+    {
+        $user = Auth::user();
+        $userId = (int) ($user['id'] ?? 0);
+        $families = FamilyService::forUser($user);
+        $familyQuotas = [];
+        foreach ($families as $fam) {
+            $familyQuotas[(int) $fam['id']] = StorageQuotaService::getQuota('family', (int) $fam['id']);
+        }
+
+        return View::render('billing/index', [
+            'title' => '存储配额与账单中心 · 云叙台',
+            'userQuota' => StorageQuotaService::getQuota('user', $userId),
+            'families' => $families,
+            'familyQuotas' => $familyQuotas,
+            'plans' => StorageQuotaService::plans(),
+            'transactions' => PaymentGatewayService::forUser($userId),
+            'paymentDriver' => (string) config('payment.driver', 'demo'),
+            'noindex' => true,
+        ]);
+    }
+
+    public function checkout(Request $request): Response
+    {
+        Csrf::verify($request);
+        $user = Auth::user();
+        $userId = (int) ($user['id'] ?? 0);
+        $bizType = (string) $request->input('biz_type', 'storage_plan');
+        $provider = (string) $request->input('provider', (string) config('payment.driver', 'demo'));
+
+        if ($bizType === 'ai_order') {
+            $orderId = $request->int('order_id');
+            $order = AiOrder::find($orderId);
+            if ($order === null || (int) $order['user_id'] !== $userId || (string) $order['status'] !== 'pending') {
+                throw new HttpException(404, '待支付 AI 订单不存在');
+            }
+            $tx = PaymentGatewayService::createTransaction(
+                $user,
+                'ai_order',
+                $orderId,
+                max(100, (int) $order['price_cents']),
+                $provider,
+                null,
+                (int) $order['memorial_id']
+            );
+            return Response::redirect('/billing/pay/' . (string) $tx['trade_no']);
+        }
+
+        // 存储扩容套餐购买
+        $planSlug = (string) $request->input('plan_slug', 'family_plus');
+        $plans = StorageQuotaService::plans();
+        if (!isset($plans[$planSlug]) || (int) ($plans[$planSlug]['price_cents'] ?? 0) <= 0) {
+            throw new HttpException(422, '请选择有效的付费扩容套餐');
+        }
+        $ownerType = (string) $request->input('owner_type', 'user') === 'family' ? 'family' : 'user';
+        $ownerId = $ownerType === 'family' ? $request->int('family_id') : $userId;
+        if ($ownerType === 'family') {
+            $family = FamilyService::find($ownerId);
+            if ($family === null || !Policy::can('family.manage', ['family_id' => $ownerId, 'family' => $family], $user)) {
+                throw new HttpException(403, '仅家族管理员可为家族空间购买扩容');
+            }
+        }
+
+        $tx = PaymentGatewayService::createTransaction(
+            $user,
+            'storage_plan',
+            0,
+            (int) $plans[$planSlug]['price_cents'],
+            $provider,
+            $ownerType === 'family' ? $ownerId : null,
+            null,
+            ['owner_type' => $ownerType, 'owner_id' => $ownerId, 'plan_slug' => $planSlug]
+        );
+        return Response::redirect('/billing/pay/' . (string) $tx['trade_no']);
+    }
+
+    public function pay(Request $request, string $tradeNo): Response
+    {
+        $user = Auth::user();
+        $tx = PaymentGatewayService::findByTradeNo($tradeNo);
+        if ($tx === null || (int) $tx['user_id'] !== (int) ($user['id'] ?? 0)) {
+            throw new HttpException(404, '交易单不存在');
+        }
+        return View::render('billing/checkout', [
+            'title' => '收银台 · ' . (string) $tx['trade_no'],
+            'tx' => $tx,
+            'isDemoAllowed' => (string) config('payment.driver', 'demo') === 'demo' && (string) config('app.env', '') !== 'production',
+            'noindex' => true,
+        ]);
+    }
+
+    public function confirmDemo(Request $request, string $tradeNo): Response
+    {
+        Csrf::verify($request);
+        $user = Auth::user();
+        $tx = PaymentGatewayService::findByTradeNo($tradeNo);
+        if ($tx === null || (int) $tx['user_id'] !== (int) ($user['id'] ?? 0)) {
+            throw new HttpException(404, '交易单不存在');
+        }
+        if ((string) config('payment.driver', 'demo') !== 'demo' || (string) config('app.env', '') === 'production') {
+            throw new HttpException(403, '生产环境禁止使用模拟支付确认');
+        }
+        PaymentGatewayService::markPaid($tradeNo, 'DEMO-' . bin2hex(random_bytes(4)), ['source' => 'demo_checkout']);
+        Flash::success('模拟支付已完成，相应权益与存储配额已即时生效。');
+        return Response::redirect('/billing');
+    }
+
+    /** 微信支付 / 支付宝异步回调核销端点（带 HMAC 签名校验）。 */
+    public function notify(Request $request, string $provider): Response
+    {
+        if (!in_array($provider, ['demo', 'wechat', 'alipay'], true)) {
+            return Response::json(['error' => 'unsupported_provider'], 404);
+        }
+        $rawBody = @file_get_contents('php://input');
+        $raw = (is_string($rawBody) && $rawBody !== '') ? $rawBody : (string) json_encode($request->post, JSON_UNESCAPED_UNICODE);
+        $sig = (string) ($request->header('X-Payment-Signature') ?? ($request->post['signature'] ?? ''));
+        if (!PaymentGatewayService::verifyWebhookSignature($provider, $raw, $sig)) {
+            return Response::json(['error' => 'invalid_signature'], 403);
+        }
+        $data = json_decode($raw, true);
+        if (!is_array($data)) {
+            $data = $request->post;
+        }
+        $tradeNo = trim((string) ($data['trade_no'] ?? ''));
+        if ($tradeNo === '') {
+            return Response::json(['error' => 'missing_trade_no'], 422);
+        }
+        $providerTradeNo = trim((string) ($data['provider_trade_no'] ?? ''));
+        $tx = PaymentGatewayService::markPaid($tradeNo, $providerTradeNo, $data);
+        return Response::json(['ok' => true, 'trade_no' => $tx['trade_no'], 'status' => $tx['status']]);
+    }
+}

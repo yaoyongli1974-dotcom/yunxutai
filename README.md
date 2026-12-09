@@ -1,4 +1,4 @@
-# 云叙台 YunXuTai v2.3.1
+# 云叙台 YunXuTai v2.4.0
 
 [![CI](https://github.com/yaoyongli1974-dotcom/yunxutai/actions/workflows/ci.yml/badge.svg)](https://github.com/yaoyongli1974-dotcom/yunxutai/actions/workflows/ci.yml)
 
@@ -70,6 +70,6 @@ php bin/ai-workflow-worker.php --limit=5 --max-runtime=300 --once
 常驻部署参考 `deploy/ai-workflow-worker.service`（systemd）。旧版 `bin/ai-worker.php` 仅处理现有 AiJob，不执行 2.0 工作流。
 
 ## 版本与许可
-当前版本：v2.3.1（告警数据库状态机并发死锁重试加固与 Tag CI 门禁测试上下文隔离，基于 v2.3.0 补丁发布）。历史版本见 Releases：v2.3.0、v2.2.0、v2.1.9、v2.1.8、v2.1.7、v2.1.6、v2.1.5、v2.1.4、v2.1.3、v2.1.2、v2.1.1、v2.1.0、v2.0.0（基于 `784bc2b`）、v2.0.0-rc1、v1.0.0。
+当前版本：v2.4.0（日历 `.ics` 订阅、手机号验证码登录与短信/微信订阅多通道通知、纪念馆与展馆多套视觉主题、追思大屏投屏与展馆全屏轮播、免登录语音回忆征集与采访卡片、家族 AI 严格溯源问答、可印刷《家族世谱》、FFmpeg 视频转码/缩略图与氛围配乐、机构独立工作台与品牌页、存储空间配额与在线支付网关、S3/OSS/COS 对象存储与大文件分片续传、PC 端微信扫码登录与开放平台 OAuth2、管理后台账号/邮箱/短信/微信注册登录设置，以及微信小程序与公众号设置与服务器验签自动回复）。历史版本见 Releases：v2.3.1、v2.3.0、v2.2.0、v2.1.9、v2.1.8、v2.1.7、v2.1.6、v2.1.5、v2.1.4、v2.1.3、v2.1.2、v2.1.1、v2.1.0、v2.0.0（基于 `784bc2b`）、v2.0.0-rc1、v1.0.0。
 本仓库为专有/内部代码，仅公开审阅，详见 `LICENSE`；安全披露见 `SECURITY.md`。
 根目录 `需求.md` 为早期产品设计草稿，商业化设想不代表已实现功能。

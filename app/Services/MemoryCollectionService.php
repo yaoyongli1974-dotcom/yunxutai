@@ -17,6 +17,44 @@ use App\Core\Storage;
  */
 final class MemoryCollectionService
 {
+    public const DEFAULT_QUESTIONS = [
+        '您印象最深的一件与他/她一起经历的小事是什么？',
+        '他/她平时最喜欢做的菜或常念叨的一句话是什么？',
+        '年轻时工作、求学或迁徙途中有哪些难忘的经历？',
+        '春节、清明或家人生日时，家里有哪些特别的习惯？',
+        '如果给年轻一代留下一句叮嘱或故事，您最想讲哪一段？',
+        '有没有一张老照片背后的时间、地点与合影人物可以补充？',
+    ];
+
+    public const ALLOWED_AUDIO_MIMES = [
+        'audio/webm' => 'webm',
+        'video/webm' => 'webm',
+        'audio/ogg' => 'ogg',
+        'application/ogg' => 'ogg',
+        'audio/mpeg' => 'mp3',
+        'audio/mp3' => 'mp3',
+        'audio/mp4' => 'm4a',
+        'audio/x-m4a' => 'm4a',
+        'audio/wav' => 'wav',
+        'audio/x-wav' => 'wav',
+    ];
+
+    /** @return list<string> */
+    public static function questionsForLink(array $link): array
+    {
+        $raw = (string) ($link['interview_questions_json'] ?? '');
+        if ($raw !== '') {
+            $decoded = json_decode($raw, true);
+            if (is_array($decoded)) {
+                $clean = array_values(array_filter(array_map('trim', array_map('strval', $decoded))));
+                if ($clean !== []) {
+                    return $clean;
+                }
+            }
+        }
+        return self::DEFAULT_QUESTIONS;
+    }
+
     /**
      * @param array<string,mixed> $memorial
      * @param array<string,mixed> $input
@@ -33,6 +71,19 @@ final class MemoryCollectionService
         $days = max(1, min(30, (int) ($input['expires_days'] ?? 14)));
         $maxSubmissions = max(1, min(100, (int) ($input['max_submissions'] ?? 30)));
         $allowPhoto = !empty($input['allow_photo']) ? 1 : 0;
+        $allowVoice = array_key_exists('allow_voice', $input) ? (!empty($input['allow_voice']) ? 1 : 0) : 1;
+
+        $questionsRaw = trim((string) ($input['interview_questions'] ?? ''));
+        $questions = self::DEFAULT_QUESTIONS;
+        if ($questionsRaw !== '') {
+            $lines = array_values(array_filter(array_map(
+                static fn (string $line): string => mb_substr(trim($line), 0, 200),
+                preg_split('/\R/u', $questionsRaw) ?: []
+            )));
+            if ($lines !== []) {
+                $questions = array_slice($lines, 0, 10);
+            }
+        }
 
         $token = bin2hex(random_bytes(32));
         $expiresAt = date('Y-m-d H:i:s', time() + $days * 86400);
@@ -45,6 +96,8 @@ final class MemoryCollectionService
             'max_submissions' => $maxSubmissions,
             'submission_count' => 0,
             'allow_photo' => $allowPhoto,
+            'allow_voice' => $allowVoice,
+            'interview_questions_json' => json_encode($questions, JSON_UNESCAPED_UNICODE),
             'status' => 'active',
             'expires_at' => $expiresAt,
             'created_by' => $userId,
@@ -129,12 +182,13 @@ final class MemoryCollectionService
     }
 
     /**
-     * 亲友提交一段回忆或老照片，一律进入 pending 审核队列。
+     * 亲友提交一段回忆、语音或老照片，一律进入 pending 审核队列。
      *
      * @param array<string,mixed> $input
      * @param array<string,mixed>|null $photoFile
+     * @param array<string,mixed>|null $audioFile
      */
-    public static function submitByToken(string $token, array $input, ?array $photoFile, string $ip): int
+    public static function submitByToken(string $token, array $input, ?array $photoFile, string $ip, ?array $audioFile = null): int
     {
         $link = self::findActiveLink($token);
         if ($link === null) {
@@ -145,6 +199,7 @@ final class MemoryCollectionService
         $relation = trim((string) ($input['relation'] ?? ''));
         $title = trim((string) ($input['title'] ?? ''));
         $content = trim((string) ($input['content'] ?? ''));
+        $questionPrompt = mb_substr(trim((string) ($input['question_prompt'] ?? '')), 0, 300);
 
         if ($name === '' || mb_strlen($name) > 80) {
             throw new HttpException(422, '请填写你的称呼（80 字以内）');
@@ -168,10 +223,30 @@ final class MemoryCollectionService
             $uploaded = Storage::storeUpload($photoFile, 'photo');
         }
 
-        if ($content === '' && $uploaded === null) {
-            throw new HttpException(422, '请至少填写一段回忆文字或上传一张照片');
+        $uploadedAudio = null;
+        $hasAudio = is_array($audioFile) && (($audioFile['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE);
+        if ($hasAudio) {
+            if (isset($link['allow_voice']) && empty($link['allow_voice'])) {
+                if ($uploaded !== null && !empty($uploaded['disk_path'])) {
+                    FilePathPolicy::deleteExisting(Storage::uploadsPath(), (string) $uploaded['disk_path']);
+                }
+                throw new HttpException(422, '当前征集链接暂未开启语音提交');
+            }
+            try {
+                $uploadedAudio = self::storeAudioSubmission($audioFile);
+            } catch (\Throwable $e) {
+                if ($uploaded !== null && !empty($uploaded['disk_path'])) {
+                    FilePathPolicy::deleteExisting(Storage::uploadsPath(), (string) $uploaded['disk_path']);
+                }
+                throw $e;
+            }
         }
 
+        if ($content === '' && $uploaded === null && $uploadedAudio === null) {
+            throw new HttpException(422, '请至少填写一段回忆文字、录一段语音或上传一张照片');
+        }
+
+        $durationSec = max(0, min(3600, (int) ($input['audio_duration_sec'] ?? 0)));
         $ipHash = hash('sha256', $ip . '|' . (string) config('app.key', ''));
         $linkId = (int) $link['id'];
         $memorialId = (int) $link['memorial_id'];
@@ -184,7 +259,10 @@ final class MemoryCollectionService
                 $relation,
                 $title,
                 $content,
+                $questionPrompt,
                 $uploaded,
+                $uploadedAudio,
+                $durationSec,
                 $ipHash
             ): int {
                 $affected = Db::query(
@@ -203,11 +281,17 @@ final class MemoryCollectionService
                     'contributor_name' => $name,
                     'relation' => $relation !== '' ? $relation : null,
                     'title' => $title !== '' ? $title : null,
+                    'question_prompt' => $questionPrompt !== '' ? $questionPrompt : null,
                     'content' => $content !== '' ? $content : null,
                     'media_disk_path' => $uploaded['disk_path'] ?? null,
                     'media_original_name' => $uploaded['original_name'] ?? null,
                     'media_mime' => $uploaded['mime'] ?? null,
                     'media_size_bytes' => $uploaded['size_bytes'] ?? null,
+                    'audio_disk_path' => $uploadedAudio['disk_path'] ?? null,
+                    'audio_original_name' => $uploadedAudio['original_name'] ?? null,
+                    'audio_mime' => $uploadedAudio['mime'] ?? null,
+                    'audio_size_bytes' => $uploadedAudio['size_bytes'] ?? null,
+                    'audio_duration_sec' => $uploadedAudio !== null && $durationSec > 0 ? $durationSec : null,
                     'status' => 'pending',
                     'ip_hash' => $ipHash,
                 ]);
@@ -216,6 +300,9 @@ final class MemoryCollectionService
             if ($uploaded !== null && !empty($uploaded['disk_path'])) {
                 FilePathPolicy::deleteExisting(Storage::uploadsPath(), (string) $uploaded['disk_path']);
             }
+            if ($uploadedAudio !== null && !empty($uploadedAudio['disk_path'])) {
+                FilePathPolicy::deleteExisting(Storage::uploadsPath(), (string) $uploadedAudio['disk_path']);
+            }
             throw $e;
         }
 
@@ -223,6 +310,7 @@ final class MemoryCollectionService
             'memorial_id' => $memorialId,
             'link_id' => $linkId,
             'has_photo' => $uploaded !== null,
+            'has_audio' => $uploadedAudio !== null,
         ]);
 
         // 通知馆主有新投稿待审
@@ -267,7 +355,7 @@ final class MemoryCollectionService
         $memorialId = (int) $memorial['id'];
         $note = mb_substr(trim($note), 0, 255);
         $now = date('Y-m-d H:i:s');
-        $cleanupDiskPath = null;
+        $cleanupPaths = [];
 
         $result = Db::transaction(static function () use (
             $memorialId,
@@ -277,7 +365,7 @@ final class MemoryCollectionService
             $note,
             $publishAs,
             $now,
-            &$cleanupDiskPath
+            &$cleanupPaths
         ): array {
             $row = Db::fetch(
                 'SELECT * FROM memory_submissions WHERE id = ? AND memorial_id = ? LIMIT 1 FOR UPDATE',
@@ -298,7 +386,10 @@ final class MemoryCollectionService
                     'review_note' => $note !== '' ? $note : null,
                 ], 'id = ?', [$submissionId]);
                 if (!empty($row['media_disk_path'])) {
-                    $cleanupDiskPath = (string) $row['media_disk_path'];
+                    $cleanupPaths[] = (string) $row['media_disk_path'];
+                }
+                if (!empty($row['audio_disk_path'])) {
+                    $cleanupPaths[] = (string) $row['audio_disk_path'];
                 }
                 return ['status' => 'rejected', 'published_type' => null, 'published_id' => null];
             }
@@ -321,21 +412,44 @@ final class MemoryCollectionService
                     'caption' => mb_substr($authorLine . ' 提供：' . $caption, 0, 255),
                     'visibility' => 'visitors',
                     'status' => 'active',
-                    'uploaded_by' => $reviewerId,
+                    'uploader_id' => $reviewerId,
                 ]);
                 $publishedType = 'media';
                 $publishedId = $mediaId;
             }
 
+            // 1.5 如有语音回忆附件，入库为纪念馆音频
+            if (!empty($row['audio_disk_path'])) {
+                $audioCaption = trim((string) ($row['question_prompt'] ?: $row['title'] ?: '亲友口述语音回忆'));
+                $audioMediaId = Db::insert('media', [
+                    'memorial_id' => $memorialId,
+                    'kind' => 'audio',
+                    'disk_path' => (string) $row['audio_disk_path'],
+                    'original_name' => (string) ($row['audio_original_name'] ?: 'voice.webm'),
+                    'mime' => (string) ($row['audio_mime'] ?: 'audio/webm'),
+                    'size_bytes' => (int) ($row['audio_size_bytes'] ?: 0),
+                    'duration_sec' => $row['audio_duration_sec'] !== null ? (int) $row['audio_duration_sec'] : null,
+                    'caption' => mb_substr($authorLine . ' 语音回忆：' . $audioCaption, 0, 255),
+                    'visibility' => 'visitors',
+                    'status' => 'active',
+                    'uploader_id' => $reviewerId,
+                ]);
+                if ($publishedId === null) {
+                    $publishedType = 'media';
+                    $publishedId = $audioMediaId;
+                }
+            }
+
             // 2. 如有文字内容，按选择发布为纪念文章或公开留言
             $content = trim((string) ($row['content'] ?? ''));
             if ($content !== '') {
+                $questionNote = !empty($row['question_prompt']) ? ('【采访提问】' . (string) $row['question_prompt'] . "\n\n") : '';
                 if ($publishAs === 'message') {
                     $msgId = Db::insert('messages', [
                         'memorial_id' => $memorialId,
                         'user_id' => null,
                         'author_name' => mb_substr($authorLine, 0, 80),
-                        'content' => $content,
+                        'content' => $questionNote . $content,
                         'status' => 'visible',
                         'moderated_by' => $reviewerId,
                         'moderated_at' => $now,
@@ -347,7 +461,7 @@ final class MemoryCollectionService
                     if ($articleTitle === '') {
                         $articleTitle = $authorLine . '的回忆';
                     }
-                    $articleBody = $content . "\n\n——由 " . $authorLine . ' 通过亲友记忆征集提供';
+                    $articleBody = $questionNote . $content . "\n\n——由 " . $authorLine . ' 通过亲友记忆征集提供';
                     $artId = Db::insert('articles', [
                         'memorial_id' => $memorialId,
                         'title' => mb_substr($articleTitle, 0, 190),
@@ -374,8 +488,8 @@ final class MemoryCollectionService
             return ['status' => 'approved', 'published_type' => $publishedType, 'published_id' => $publishedId];
         });
 
-        if ($cleanupDiskPath !== null) {
-            FilePathPolicy::deleteExisting(Storage::uploadsPath(), $cleanupDiskPath);
+        foreach ($cleanupPaths as $pathToDelete) {
+            FilePathPolicy::deleteExisting(Storage::uploadsPath(), $pathToDelete);
         }
 
         Audit::log('collect.review.' . $result['status'], 'memory_submission', $submissionId, [
@@ -385,5 +499,62 @@ final class MemoryCollectionService
         ], $reviewerId);
 
         return $result;
+    }
+
+    /** @return array{path:string,mime:string,original_name:string}|null */
+    public static function audioForSubmission(int $memorialId, int $submissionId): ?array
+    {
+        $row = Db::fetch(
+            'SELECT audio_disk_path, audio_mime, audio_original_name FROM memory_submissions WHERE id = ? AND memorial_id = ? LIMIT 1',
+            [$submissionId, $memorialId]
+        );
+        if ($row === null || empty($row['audio_disk_path'])) {
+            return null;
+        }
+        $real = FilePathPolicy::resolveExisting(Storage::uploadsPath(), (string) $row['audio_disk_path']);
+        return [
+            'path' => $real,
+            'mime' => (string) ($row['audio_mime'] ?: 'audio/webm'),
+            'original_name' => (string) ($row['audio_original_name'] ?: 'voice.webm'),
+        ];
+    }
+
+    /** @return array{disk_path:string,original_name:string,mime:string,size_bytes:int} */
+    private static function storeAudioSubmission(array $file): array
+    {
+        if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+            throw new HttpException(422, '语音文件上传失败');
+        }
+        $tmp = (string) ($file['tmp_name'] ?? '');
+        if ($tmp === '' || !is_uploaded_file($tmp)) {
+            throw new HttpException(422, '无效的语音文件');
+        }
+        $size = (int) ($file['size'] ?? 0);
+        if ($size <= 0 || $size > 15 * 1024 * 1024) {
+            throw new HttpException(422, '语音文件大小必须在 15 MB 以内');
+        }
+        $finfo = new \finfo(FILEINFO_MIME_TYPE);
+        $mime = strtolower((string) $finfo->file($tmp));
+        $ext = self::ALLOWED_AUDIO_MIMES[$mime] ?? null;
+        if ($ext === null) {
+            throw new HttpException(422, '不支持的语音格式（支持 MP3 / M4A / OGG / WAV / WebM）');
+        }
+        $subdir = 'submissions/audio/' . date('Y/m');
+        $dir = Storage::uploadsPath($subdir);
+        if (!is_dir($dir) && !mkdir($dir, 0775, true) && !is_dir($dir)) {
+            throw new \RuntimeException('无法创建语音上传目录');
+        }
+        $filename = bin2hex(random_bytes(16)) . '.' . $ext;
+        $target = $dir . '/' . $filename;
+        if (!move_uploaded_file($tmp, $target)) {
+            throw new \RuntimeException('保存语音文件失败');
+        }
+        @chmod($target, 0640);
+        return [
+            'disk_path' => $subdir . '/' . $filename,
+            'original_name' => mb_substr(basename((string) ($file['name'] ?? 'voice.' . $ext)), 0, 200),
+            'mime' => $mime === 'video/webm' ? 'audio/webm' : $mime,
+            'size_bytes' => $size,
+        ];
     }
 }

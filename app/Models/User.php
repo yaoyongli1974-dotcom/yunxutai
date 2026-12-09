@@ -18,6 +18,18 @@ final class User
         return Db::fetch('SELECT * FROM users WHERE email = ? LIMIT 1', [mb_strtolower(trim($email))]);
     }
 
+    public static function findByPhone(string $phone): ?array
+    {
+        $digits = preg_replace('/[\s\-]/', '', trim($phone)) ?? '';
+        if (str_starts_with($digits, '+86')) {
+            $digits = substr($digits, 3);
+        }
+        if ($digits === '') {
+            return null;
+        }
+        return Db::fetch('SELECT * FROM users WHERE phone = ? LIMIT 1', [$digits]);
+    }
+
     public static function create(string $email, string $password, string $displayName): int
     {
         return Db::insert('users', [

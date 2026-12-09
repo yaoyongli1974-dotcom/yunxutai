@@ -14,6 +14,7 @@
             <h1 style="margin-bottom:0;"><?= e($family['name']) ?> · 世系与亲属称谓</h1>
         </div>
         <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+            <a class="button button--small" href="<?= e(url('/families/' . (int) $family['id'] . '/genealogy/book')) ?>">可印刷《家族世谱》</a>
             <a class="button button--small button--ghost" href="<?= e(url('/families/' . (int) $family['id'] . '/genealogy/transfer')) ?>">GEDCOM / CSV 导入导出</a>
             <a class="button button--small button--ghost" href="<?= e(url('/families/' . (int) $family['id'])) ?>">返回家族空间</a>
         </div>

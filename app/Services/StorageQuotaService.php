@@ -1,0 +1,182 @@
+<?php
+declare(strict_types=1);
+
+namespace App\Services;
+
+use App\Core\Audit;
+use App\Core\Db;
+use App\Core\HttpException;
+
+/**
+ * 个人与家族存储空间配额与套餐服务。
+ * 支持真实磁盘占用统计、上传前容量拦截（413）与支付后自动升级配额。
+ */
+final class StorageQuotaService
+{
+    /** @return array<string,array<string,mixed>> */
+    public static function plans(): array
+    {
+        $plans = config('quota.plans', []);
+        return is_array($plans) ? $plans : [];
+    }
+
+    /**
+     * 读取或初始化个人/家族配额，并同步当前真实已用字节数。
+     *
+     * @return array{owner_type:string,owner_id:int,plan_slug:string,plan_name:string,quota_bytes:int,used_bytes:int,percent:int,expires_at:?string}
+     */
+    public static function getQuota(string $ownerType, int $ownerId): array
+    {
+        $ownerType = $ownerType === 'family' ? 'family' : 'user';
+        $used = self::computeActualUsedBytes($ownerType, $ownerId);
+        $defaultQuota = $ownerType === 'family'
+            ? (int) config('quota.default_family_bytes', 2147483648)
+            : (int) config('quota.default_user_bytes', 524288000);
+
+        try {
+            $row = Db::fetch(
+                'SELECT * FROM storage_quotas WHERE owner_type = ? AND owner_id = ? LIMIT 1',
+                [$ownerType, $ownerId]
+            );
+            if ($row === null) {
+                Db::query(
+                    'INSERT IGNORE INTO storage_quotas (owner_type, owner_id, plan_slug, quota_bytes, used_bytes) VALUES (?, ?, ?, ?, ?)',
+                    [$ownerType, $ownerId, 'free', $defaultQuota, $used]
+                );
+                $row = Db::fetch(
+                    'SELECT * FROM storage_quotas WHERE owner_type = ? AND owner_id = ? LIMIT 1',
+                    [$ownerType, $ownerId]
+                );
+            } elseif ((int) $row['used_bytes'] !== $used) {
+                Db::update('storage_quotas', ['used_bytes' => $used], 'id = ?', [(int) $row['id']]);
+            }
+        } catch (\Throwable) {
+            $row = null;
+        }
+
+        $planSlug = (string) ($row['plan_slug'] ?? 'free');
+        $quotaBytes = (int) ($row['quota_bytes'] ?? $defaultQuota);
+        // 若付费套餐已过期，回退默认免费额度
+        if (!empty($row['expires_at']) && strtotime((string) $row['expires_at']) < time()) {
+            $planSlug = 'free';
+            $quotaBytes = $defaultQuota;
+        }
+
+        $plans = self::plans();
+        $planName = (string) ($plans[$planSlug]['name'] ?? '基础纪念空间');
+        $percent = $quotaBytes > 0 ? min(100, (int) round($used * 100 / $quotaBytes)) : 100;
+
+        return [
+            'owner_type' => $ownerType,
+            'owner_id' => $ownerId,
+            'plan_slug' => $planSlug,
+            'plan_name' => $planName,
+            'quota_bytes' => $quotaBytes,
+            'used_bytes' => $used,
+            'percent' => $percent,
+            'expires_at' => $row['expires_at'] ?? null,
+        ];
+    }
+
+    public static function assertCanUpload(string $ownerType, int $ownerId, int $incomingBytes): void
+    {
+        if ($ownerId <= 0 || $incomingBytes <= 0) {
+            return;
+        }
+        $q = self::getQuota($ownerType, $ownerId);
+        if ($q['used_bytes'] + $incomingBytes > $q['quota_bytes']) {
+            throw new HttpException(
+                413,
+                sprintf(
+                    '存储空间已满（已用 %s / 上限 %s），请清理旧文件或前往“账号与账单”扩容。',
+                    self::formatBytes($q['used_bytes']),
+                    self::formatBytes($q['quota_bytes'])
+                )
+            );
+        }
+    }
+
+    public static function refreshUsage(string $ownerType, int $ownerId): void
+    {
+        if ($ownerId <= 0) {
+            return;
+        }
+        $ownerType = $ownerType === 'family' ? 'family' : 'user';
+        $used = self::computeActualUsedBytes($ownerType, $ownerId);
+        $defaultQuota = $ownerType === 'family'
+            ? (int) config('quota.default_family_bytes', 2147483648)
+            : (int) config('quota.default_user_bytes', 524288000);
+        try {
+            Db::query(
+                'INSERT INTO storage_quotas (owner_type, owner_id, plan_slug, quota_bytes, used_bytes)
+                 VALUES (?, ?, \'free\', ?, ?)
+                 ON DUPLICATE KEY UPDATE used_bytes = VALUES(used_bytes)',
+                [$ownerType, $ownerId, $defaultQuota, $used]
+            );
+        } catch (\Throwable) {
+            // 配额表未就绪时忽略
+        }
+    }
+
+    public static function applyPlan(string $ownerType, int $ownerId, string $planSlug): void
+    {
+        $plans = self::plans();
+        if (!isset($plans[$planSlug])) {
+            throw new HttpException(422, '不支持的存储套餐');
+        }
+        $ownerType = $ownerType === 'family' ? 'family' : 'user';
+        $plan = $plans[$planSlug];
+        $newQuota = $ownerType === 'family'
+            ? (int) ($plan['family_quota_bytes'] ?? $plan['quota_bytes'])
+            : (int) $plan['quota_bytes'];
+        $days = (int) ($plan['duration_days'] ?? 365);
+        $expiresAt = $days > 0 ? date('Y-m-d H:i:s', time() + $days * 86400) : null;
+        $used = self::computeActualUsedBytes($ownerType, $ownerId);
+
+        Db::query(
+            'INSERT INTO storage_quotas (owner_type, owner_id, plan_slug, quota_bytes, used_bytes, expires_at)
+             VALUES (?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               plan_slug = VALUES(plan_slug),
+               quota_bytes = GREATEST(quota_bytes, VALUES(quota_bytes)),
+               used_bytes = VALUES(used_bytes),
+               expires_at = VALUES(expires_at)',
+            [$ownerType, $ownerId, $planSlug, $newQuota, $used, $expiresAt]
+        );
+        Audit::log('quota.plan_applied', $ownerType, $ownerId, [
+            'plan' => $planSlug,
+            'quota_bytes' => $newQuota,
+        ]);
+    }
+
+    public static function formatBytes(int $bytes): string
+    {
+        if ($bytes >= 1073741824) {
+            return round($bytes / 1073741824, 2) . ' GB';
+        }
+        if ($bytes >= 1048576) {
+            return round($bytes / 1048576, 1) . ' MB';
+        }
+        if ($bytes >= 1024) {
+            return round($bytes / 1024, 1) . ' KB';
+        }
+        return $bytes . ' B';
+    }
+
+    private static function computeActualUsedBytes(string $ownerType, int $ownerId): int
+    {
+        if ($ownerType === 'family') {
+            return (int) (Db::value(
+                "SELECT COALESCE(SUM(af.file_size), 0)
+                 FROM archive_files af
+                 INNER JOIN archives a ON a.id = af.archive_id
+                 WHERE a.family_id = ? AND a.status <> 'deleted'",
+                [$ownerId]
+            ) ?? 0);
+        }
+        return (int) (Db::value(
+            "SELECT COALESCE(SUM(size_bytes), 0) FROM media WHERE uploader_id = ? AND status <> 'deleted'",
+            [$ownerId]
+        ) ?? 0);
+    }
+}

@@ -28,7 +28,8 @@ final class ExhibitionService
             'family_id' => $familyId,
             'title' => mb_substr($title, 0, 180),
             'description' => mb_substr(trim((string) ($data['description'] ?? '')), 0, 4000),
-            'theme' => mb_substr(trim((string) ($data['theme'] ?? '')), 0, 80),
+            'theme' => \App\Core\Theme::normalize((string) ($data['theme'] ?? 'ink')),
+            'bgm_enabled' => !empty($data['bgm_enabled']) ? 1 : 0,
             'privacy' => $privacy,
             'status' => 'draft',
             'owner_type' => 'family',
@@ -259,6 +260,24 @@ final class ExhibitionService
             return true;
         }
         return password_verify(trim($passcode), $hash);
+    }
+
+    public static function updateTheme(?array $user, int $exhibitionId, string $theme, bool $bgmEnabled): void
+    {
+        $exhibition = self::find($exhibitionId);
+        if ($exhibition === null) {
+            throw new HttpException(404, '展馆不存在');
+        }
+        Policy::require('exhibition.edit', ['family_id' => (int) $exhibition['family_id'], 'resource' => null], $user);
+        $normalized = \App\Core\Theme::normalize($theme);
+        Db::update('exhibitions', [
+            'theme' => $normalized,
+            'bgm_enabled' => $bgmEnabled ? 1 : 0,
+        ], 'id = ?', [$exhibitionId]);
+        Audit::log('exhibition.theme_updated', 'exhibition', $exhibitionId, [
+            'theme' => $normalized,
+            'bgm_enabled' => $bgmEnabled,
+        ], (int) ($user['id'] ?? 0));
     }
 
     /** 编辑期按编辑者视角校验内容归属与可见性。 */

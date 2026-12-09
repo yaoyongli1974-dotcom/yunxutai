@@ -46,6 +46,66 @@
                     </form>
                 </section>
 
+                <hr class="divider">
+                <section id="calendar-subscriptions" style="max-width:44rem;">
+                    <h2 style="font-size:1.2rem;">手机日历订阅（.ics / WebCal）</h2>
+                    <p class="small muted">生成专属日历订阅链接后，可导入 iPhone、Android、Outlook 或飞书日历，每年自动同步农历与公历诞辰、忌日及清明等传统祭扫节气（提前 1 天提醒）。</p>
+                    <form class="form" method="post" action="<?= e(url('/account/calendar-subscriptions')) ?>" style="margin-bottom:1rem;">
+                        <?= csrf_field() ?>
+                        <div class="grid grid--2">
+                            <label class="field">
+                                <span>日历名称</span>
+                                <input type="text" name="label" maxlength="120" placeholder="如：家族纪念日历">
+                            </label>
+                            <label class="field">
+                                <span>订阅范围</span>
+                                <select name="family_id">
+                                    <option value="">全部我参与的纪念馆与家族</option>
+                                    <?php foreach (($families ?? []) as $fam): ?>
+                                        <option value="<?= (int) $fam['id'] ?>"><?= e((string) $fam['name']) ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </label>
+                        </div>
+                        <button class="button button--small" type="submit">生成新订阅链接</button>
+                    </form>
+
+                    <?php $calSubs = $calendarSubscriptions ?? []; ?>
+                    <?php if ($calSubs !== []): ?>
+                        <table class="table">
+                            <thead><tr><th>名称</th><th>范围</th><th>状态</th><th>操作</th></tr></thead>
+                            <tbody>
+                            <?php foreach ($calSubs as $sub): ?>
+                                <tr>
+                                    <td><?= e((string) $sub['label']) ?></td>
+                                    <td><?= !empty($sub['family_name']) ? e((string) $sub['family_name']) : '全部纪念馆与家族' ?></td>
+                                    <td><?= $sub['status'] === 'active' ? '有效' : '已撤销' ?></td>
+                                    <td>
+                                        <?php if ($sub['status'] === 'active'): ?>
+                                            <form method="post" action="<?= e(url('/account/calendar-subscriptions/' . (int) $sub['id'] . '/revoke')) ?>" style="display:inline;">
+                                                <?= csrf_field() ?>
+                                                <button class="button button--small button--ghost" type="submit">撤销链接</button>
+                                            </form>
+                                        <?php else: ?>
+                                            <span class="small muted">已失效</span>
+                                        <?php endif; ?>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    <?php endif; ?>
+                </section>
+
+                <hr class="divider">
+                <section style="max-width:36rem;">
+                    <h2 style="font-size:1.2rem;">存储空间与账单</h2>
+                    <?php if (!empty($userQuota)): ?>
+                        <p class="small">当前套餐：<strong><?= e((string) $userQuota['plan_name']) ?></strong> · 已用 <?= e(\App\Services\StorageQuotaService::formatBytes((int) $userQuota['used_bytes'])) ?> / <?= e(\App\Services\StorageQuotaService::formatBytes((int) $userQuota['quota_bytes'])) ?></p>
+                    <?php endif; ?>
+                    <a class="button button--small button--ghost" href="<?= e(url('/billing')) ?>">管理存储配额与支付记录</a>
+                </section>
+
             <?php elseif ($currentTab === 'security'): ?>
                 <?php /* ---------- 登录安全 ---------- */ ?>
                 <section style="max-width:32rem;">

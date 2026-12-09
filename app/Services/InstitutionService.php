@@ -7,7 +7,9 @@ use App\Core\Audit;
 use App\Core\Auth;
 use App\Core\Db;
 use App\Core\HttpException;
+use App\Core\Policy;
 use App\Core\Str;
+use App\Models\Memorial;
 
 /**
  * 机构租户能力预留（阶段 G 补齐）。
@@ -212,5 +214,216 @@ final class InstitutionService
         if ($row === null || (string) $row['role'] !== 'admin') {
             throw new HttpException(403, '仅平台管理员可管理机构');
         }
+    }
+
+    /** @return list<array<string,mixed>> */
+    public static function forUser(int $userId): array
+    {
+        return Db::fetchAll(
+            "SELECT i.*, im.role AS member_role
+             FROM institution_members im
+             INNER JOIN institutions i ON i.id = im.institution_id
+             WHERE im.user_id = ? AND im.status = 'active' AND i.status = 'active'
+             ORDER BY i.id DESC",
+            [$userId]
+        );
+    }
+
+    public static function userRole(int $institutionId, int $userId): ?string
+    {
+        if ($userId <= 0) {
+            return null;
+        }
+        $role = Db::value(
+            "SELECT role FROM institution_members WHERE institution_id = ? AND user_id = ? AND status = 'active' LIMIT 1",
+            [$institutionId, $userId]
+        );
+        return $role !== null ? (string) $role : null;
+    }
+
+    public static function canAccess(int $institutionId, ?array $user): bool
+    {
+        if ($user === null) {
+            return false;
+        }
+        if (($user['role'] ?? '') === 'admin') {
+            return true;
+        }
+        return self::userRole($institutionId, (int) ($user['id'] ?? 0)) !== null;
+    }
+
+    public static function canManage(int $institutionId, ?array $user): bool
+    {
+        if ($user === null) {
+            return false;
+        }
+        if (($user['role'] ?? '') === 'admin') {
+            return true;
+        }
+        return in_array(self::userRole($institutionId, (int) ($user['id'] ?? 0)), ['owner', 'admin'], true);
+    }
+
+    /** @return array<string,mixed>|null */
+    public static function findPublicBySlug(string $slug): ?array
+    {
+        $slug = strtolower(trim($slug));
+        if ($slug === '') {
+            return null;
+        }
+        return Db::fetch(
+            "SELECT * FROM institutions WHERE slug = ? AND status = 'active' AND public_enabled = 1 LIMIT 1",
+            [$slug]
+        );
+    }
+
+    /** @param array<string,mixed> $input */
+    public static function updateBrand(array $user, int $institutionId, array $input): void
+    {
+        if (!self::canManage($institutionId, $user)) {
+            throw new HttpException(403, '仅机构管理员可编辑品牌信息');
+        }
+        $inst = self::find($institutionId);
+        if ($inst === null) {
+            throw new HttpException(404, '机构不存在');
+        }
+        $brandTitle = mb_substr(trim((string) ($input['brand_title'] ?? '')), 0, 190);
+        $brandIntro = mb_substr(trim((string) ($input['brand_intro'] ?? '')), 0, 4000);
+        $contactPhone = mb_substr(trim((string) ($input['contact_phone'] ?? '')), 0, 40);
+        $contactEmail = mb_substr(trim((string) ($input['contact_email'] ?? '')), 0, 190);
+        if ($contactEmail !== '' && filter_var($contactEmail, FILTER_VALIDATE_EMAIL) === false) {
+            throw new HttpException(422, '联系邮箱格式不正确');
+        }
+        $publicEnabled = !empty($input['public_enabled']) ? 1 : 0;
+
+        Db::update('institutions', [
+            'brand_title' => $brandTitle !== '' ? $brandTitle : null,
+            'brand_intro' => $brandIntro !== '' ? $brandIntro : null,
+            'contact_phone' => $contactPhone !== '' ? $contactPhone : null,
+            'contact_email' => $contactEmail !== '' ? $contactEmail : null,
+            'public_enabled' => $publicEnabled,
+        ], 'id = ?', [$institutionId]);
+        Audit::log('institution.brand_updated', 'institution', $institutionId, [
+            'public_enabled' => $publicEnabled,
+        ], (int) $user['id']);
+    }
+
+    /** @return list<array<string,mixed>> */
+    public static function listMemorials(int $institutionId): array
+    {
+        return Db::fetchAll(
+            'SELECT im.*, m.slug, m.title, m.visibility, m.status AS memorial_status, m.verification_status,
+                    d.full_name, d.birth_date, d.death_date
+             FROM institution_memorials im
+             INNER JOIN memorials m ON m.id = im.memorial_id
+             INNER JOIN deceased d ON d.id = m.deceased_id
+             WHERE im.institution_id = ?
+             ORDER BY im.id DESC LIMIT 200',
+            [$institutionId]
+        );
+    }
+
+    /** @return list<array<string,mixed>> */
+    public static function listPublicMemorials(int $institutionId): array
+    {
+        return Db::fetchAll(
+            "SELECT m.id, m.slug, m.title, m.summary, d.full_name, d.birth_date, d.death_date
+             FROM institution_memorials im
+             INNER JOIN memorials m ON m.id = im.memorial_id
+             INNER JOIN deceased d ON d.id = m.deceased_id
+             WHERE im.institution_id = ?
+               AND m.status = 'active'
+               AND m.visibility = 'public'
+               AND m.verification_status = 'verified'
+             ORDER BY m.id DESC LIMIT 60",
+            [$institutionId]
+        );
+    }
+
+    /** @param array<string,mixed> $memorialData */
+    public static function createMemorialForInstitution(array $user, int $institutionId, array $memorialData): int
+    {
+        if (!self::canAccess($institutionId, $user)) {
+            throw new HttpException(403, '无权在该机构下创建纪念馆');
+        }
+        if (self::find($institutionId) === null) {
+            throw new HttpException(404, '机构不存在');
+        }
+        $payload = array_merge([
+            'gender' => 'unknown',
+            'visibility' => 'private',
+            'declaration' => !empty($memorialData['confirm_deceased']) || !empty($memorialData['declaration']) ? '1' : '',
+        ], $memorialData);
+        if (empty($payload['visibility'])) {
+            $payload['visibility'] = 'private';
+        }
+        $validated = MemorialService::validate($payload);
+        if ($validated['errors'] !== []) {
+            $msgs = array_values($validated['errors']);
+            throw new HttpException(422, $msgs[0]);
+        }
+        $userId = (int) $user['id'];
+        $memorialId = MemorialService::create($validated['data'], $userId);
+        Db::insert('institution_memorials', [
+            'institution_id' => $institutionId,
+            'memorial_id' => $memorialId,
+            'managed_by_user_id' => $userId,
+            'handover_status' => 'managed',
+        ]);
+        Audit::log('institution.memorial_created', 'institution', $institutionId, [
+            'memorial_id' => $memorialId,
+        ], $userId);
+        return $memorialId;
+    }
+
+    /**
+     * 机构将代建纪念馆正式移交家属：自动将受让家属加入馆成员（若尚未加入）并发起馆主移交。
+     *
+     * @return array{id:int,token:string,expires_at:string,to_email:string,to_name:string}
+     */
+    public static function initiateHandover(array $user, int $institutionId, int $memorialId, string $recipientEmail): array
+    {
+        if (!self::canManage($institutionId, $user)) {
+            throw new HttpException(403, '仅机构管理员可发起纪念馆移交');
+        }
+        $record = Db::fetch(
+            'SELECT * FROM institution_memorials WHERE institution_id = ? AND memorial_id = ? LIMIT 1',
+            [$institutionId, $memorialId]
+        );
+        if ($record === null) {
+            throw new HttpException(404, '该纪念馆不属于当前机构');
+        }
+        $memorial = Memorial::find($memorialId);
+        if ($memorial === null) {
+            throw new HttpException(404, '纪念馆不存在');
+        }
+        $recipientEmail = mb_strtolower(trim($recipientEmail));
+        $target = Db::fetch("SELECT * FROM users WHERE email = ? AND status = 'active' LIMIT 1", [$recipientEmail]);
+        if ($target === null) {
+            throw new HttpException(422, '受让家属账号不存在（请先让家属注册账号）');
+        }
+        $targetId = (int) $target['id'];
+        $existingRole = Policy::memberRole($memorialId, $targetId);
+        if ($existingRole === null) {
+            Db::insert('memorial_members', [
+                'memorial_id' => $memorialId,
+                'user_id' => $targetId,
+                'role' => 'editor',
+                'status' => 'active',
+                'invited_by' => (int) $user['id'],
+            ]);
+            Policy::clearCache();
+        }
+        $transfer = StewardshipService::initiateTransfer($memorial, (int) $user['id'], $targetId);
+        Db::update(
+            'institution_memorials',
+            ['handover_status' => 'transfer_pending'],
+            'id = ?',
+            [(int) $record['id']]
+        );
+        Audit::log('institution.handover_initiated', 'institution', $institutionId, [
+            'memorial_id' => $memorialId,
+            'to_user_id' => $targetId,
+        ], (int) $user['id']);
+        return $transfer;
     }
 }

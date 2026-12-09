@@ -39,6 +39,7 @@ final class CollectController
         return View::render('collect/form', [
             'title' => (string) $link['title'],
             'link' => $link,
+            'questions' => MemoryCollectionService::questionsForLink($link),
             'token' => $token,
             'errors' => [],
             'old' => [],
@@ -83,7 +84,8 @@ final class CollectController
                     $token,
                     $request->post,
                     $request->file('photo'),
-                    $request->ip()
+                    $request->ip(),
+                    $request->file('audio')
                 );
                 Flash::success('感谢你的分享。回忆已提交给馆主审核，审核通过后将收录到纪念馆。');
                 return Response::redirect('/collect/done')
@@ -96,6 +98,7 @@ final class CollectController
         return View::render('collect/form', [
             'title' => (string) $link['title'],
             'link' => $link,
+            'questions' => MemoryCollectionService::questionsForLink($link),
             'token' => $token,
             'errors' => $errors,
             'old' => $request->post,

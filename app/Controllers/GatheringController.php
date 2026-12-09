@@ -9,6 +9,7 @@ use App\Core\Csrf;
 use App\Core\Flash;
 use App\Core\HttpException;
 use App\Core\Policy;
+use App\Core\QrCode;
 use App\Core\RateLimiter;
 use App\Core\RateLimitKeys;
 use App\Core\Request;
@@ -82,6 +83,62 @@ final class GatheringController
         ])
             ->withHeader('Referrer-Policy', 'no-referrer')
             ->withHeader('Cache-Control', 'no-store');
+    }
+
+    public function screen(Request $request, string $token): Response
+    {
+        $gathering = GatheringService::findByToken($token);
+        if ($gathering === null) {
+            throw new HttpException(410, '追思会链接无效或已结束');
+        }
+        $entries = GatheringService::entries((int) $gathering['id']);
+        $photos = GatheringService::photosForGathering((int) $gathering['memorial_id']);
+        $signUrl = rtrim((string) config('app.url', ''), '/') . url('/gathering/' . $token);
+
+        return View::render('gathering/screen', [
+            'title' => '追思大屏 · ' . (string) $gathering['title'],
+            'bodyClass' => 'body--presentation',
+            'gathering' => $gathering,
+            'entries' => $entries,
+            'photos' => $photos,
+            'token' => $token,
+            'qrSvg' => QrCode::svg($signUrl, 160),
+            'feedUrl' => url('/gathering/' . $token . '/feed'),
+            'noindex' => true,
+        ])
+            ->withHeader('Referrer-Policy', 'no-referrer')
+            ->withHeader('Cache-Control', 'no-store');
+    }
+
+    public function feed(Request $request, string $token): Response
+    {
+        $gathering = GatheringService::findByToken($token);
+        if ($gathering === null) {
+            return Response::json(['error' => 'not_found'], 404);
+        }
+        $entries = GatheringService::entries((int) $gathering['id']);
+        $photos = GatheringService::photosForGathering((int) $gathering['memorial_id']);
+        $formattedEntries = array_map(static fn (array $e): array => [
+            'id' => (int) $e['id'],
+            'attendee_name' => (string) $e['attendee_name'],
+            'relation' => (string) ($e['relation'] ?? ''),
+            'tribute_label' => tribute_label((string) $e['tribute_type']),
+            'eulogy' => (string) ($e['eulogy'] ?? ''),
+            'created_at' => (string) $e['created_at'],
+        ], $entries);
+        $formattedPhotos = array_map(static fn (array $p): array => [
+            'id' => (int) $p['id'],
+            'url' => url('/media/' . (int) $p['id']),
+            'caption' => (string) ($p['caption'] ?: $p['original_name']),
+        ], $photos);
+
+        return Response::json([
+            'status' => (string) $gathering['status'],
+            'entry_count' => count($formattedEntries),
+            'entries' => $formattedEntries,
+            'photos' => $formattedPhotos,
+            'interval_sec' => max(3, (int) ($gathering['slideshow_interval_sec'] ?? 8)),
+        ]);
     }
 
     public function signIn(Request $request, string $token): Response

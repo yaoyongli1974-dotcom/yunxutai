@@ -2233,3 +2233,237 @@ html.elder-mode .elder-toggle {
     color: #fff;
     border-color: var(--accent);
 }
+
+/* --------------------------------------------------------------------------
+   多套视觉主题（素宣 / 松烟 / 青瓷）
+   -------------------------------------------------------------------------- */
+body.theme-paper {
+    --paper: #faf9f6;
+    --paper-deep: #f0eee9;
+    --paper-card: #ffffff;
+    --ink: #22262b;
+    --ink-soft: #4a5568;
+    --muted: #6f7782;
+    --line: #e2e4e8;
+    --line-strong: #c7ccd3;
+    --accent: #4a5568;
+    --accent-deep: #2d3748;
+    --accent-soft: #edf0f4;
+    --accent-wash: #f5f7fa;
+    --accent-line: #cbd5e0;
+}
+body.theme-pine {
+    --paper: #eef2ec;
+    --paper-deep: #e2e9df;
+    --paper-card: #f7faf6;
+    --ink: #1e2a23;
+    --ink-soft: #3c4d43;
+    --muted: #617267;
+    --line: #cbd6ca;
+    --line-strong: #a9bcae;
+    --accent: #2f4b3c;
+    --accent-deep: #1e3529;
+    --accent-soft: #dce6de;
+    --accent-wash: #edf3ee;
+    --accent-line: #b4c7b8;
+}
+body.theme-celadon {
+    --paper: #eff4f2;
+    --paper-deep: #e2ebe8;
+    --paper-card: #f8fbfa;
+    --ink: #1d2a2d;
+    --ink-soft: #3b4f54;
+    --muted: #60767b;
+    --line: #cad8d6;
+    --line-strong: #a8bfbc;
+    --accent: #3c6e71;
+    --accent-deep: #284b4e;
+    --accent-soft: #dce9e9;
+    --accent-wash: #eef5f5;
+    --accent-line: #b5cece;
+}
+
+/* --------------------------------------------------------------------------
+   追思会大屏投屏模式 & 展馆全屏轮播
+   -------------------------------------------------------------------------- */
+.body--presentation {
+    background: #171513;
+    color: #f4efe6;
+}
+.body--presentation .site-header,
+.body--presentation .site-footer {
+    display: none;
+}
+.screen-stage {
+    min-height: 100vh;
+    padding: 1.8rem 2.4rem;
+    background: radial-gradient(circle at top, #27221d 0%, #161310 75%);
+    color: #f4efe6;
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+}
+.screen-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 1rem;
+    flex-wrap: wrap;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+    padding-bottom: 1rem;
+}
+.screen-eyebrow {
+    font-size: 0.85rem;
+    letter-spacing: 0.16em;
+    color: #c9bca7;
+    margin: 0 0 0.25rem;
+}
+.screen-title {
+    margin: 0;
+    color: #fbf7ef;
+    font-size: 2rem;
+}
+.screen-sub {
+    margin: 0.35rem 0 0;
+    color: #d6cab7;
+}
+.screen-controls {
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+.screen-controls .button--ghost {
+    color: #f4efe6;
+    border-color: rgba(255, 255, 255, 0.28);
+}
+.screen-grid {
+    flex: 1;
+    display: grid;
+    grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr);
+    gap: 1.5rem;
+    align-items: stretch;
+}
+.screen-media {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    padding: 1.2rem;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    min-height: 62vh;
+}
+.screen-slide-img {
+    max-width: 100%;
+    max-height: 58vh;
+    object-fit: contain;
+    border-radius: 3px;
+}
+.screen-slide-cap {
+    margin: 0.9rem 0 0;
+    color: #e4dac9;
+    font-size: 1.05rem;
+    text-align: center;
+}
+.screen-quote {
+    font-family: var(--serif);
+    font-size: 1.6rem;
+    color: #e7decb;
+    text-align: center;
+    max-width: 32rem;
+    line-height: 2;
+}
+.screen-sidebar {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+.screen-qr-card {
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    padding: 0.9rem;
+    text-align: center;
+}
+.screen-qr {
+    width: 136px;
+    height: 136px;
+    margin: 0 auto 0.5rem;
+    padding: 0.35rem;
+    background: #fff;
+}
+.screen-qr svg { width: 100%; height: 100%; display: block; }
+.screen-entries {
+    display: flex;
+    flex-direction: column;
+    gap: 0.7rem;
+    max-height: 46vh;
+    overflow-y: auto;
+}
+.screen-entry {
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    padding: 0.75rem 0.9rem;
+}
+.screen-entry__head {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin: 0;
+    font-size: 0.92rem;
+    color: #f4efe6;
+}
+.screen-entry__body {
+    margin: 0.4rem 0 0;
+    color: #d6cab7;
+    font-size: 0.9rem;
+    line-height: 1.6;
+}
+.exh-slideshow {
+    position: fixed;
+    inset: 0;
+    z-index: 200;
+    background: rgba(23, 20, 17, 0.96);
+    color: #f7f3ea;
+    display: flex;
+    flex-direction: column;
+    padding: 1.5rem 2rem;
+}
+.exh-slideshow[hidden] { display: none; }
+.exh-slideshow__bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+    flex-wrap: wrap;
+    padding-bottom: 1rem;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.15);
+}
+.exh-slideshow__bar .button--ghost {
+    color: #f7f3ea;
+    border-color: rgba(255, 255, 255, 0.28);
+}
+.exh-slideshow__stage {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    text-align: center;
+    max-width: 48rem;
+    margin: 0 auto;
+    padding: 2rem 1rem;
+}
+.exh-slideshow__title {
+    font-size: 2.1rem;
+    color: #fbf8f1;
+    margin: 0.6rem 0 1rem;
+}
+.exh-slideshow__body {
+    font-size: 1.15rem;
+    line-height: 2;
+    color: #e4dac8;
+    white-space: pre-line;
+}
+@media (max-width: 820px) {
+    .screen-grid { grid-template-columns: 1fr; }
+}

@@ -66,6 +66,14 @@ final class Notify
     }
 
     /**
+     * 仅清除已合并的配置缓存（保留测试通过 configure() 注入的 overrides）。
+     */
+    public static function clearConfigCache(): void
+    {
+        self::$config = null;
+    }
+
+    /**
      * @return array<string,mixed>
      */
     private static function config(): array

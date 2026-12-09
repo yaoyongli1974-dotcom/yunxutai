@@ -107,6 +107,24 @@ $hasPhotos = $photos !== [];
                                     </div>
                                 </fieldset>
                                 <label class="field">
+                                    <span>短片配乐 / 语音旁白（可选）</span>
+                                    <select name="bgm_mode">
+                                        <option value="none">静默无配乐</option>
+                                        <option value="ambient" selected>舒缓五声氛围轻音乐</option>
+                                    </select>
+                                </label>
+                                <?php if (!empty($audios)): ?>
+                                    <label class="field">
+                                        <span>或混入纪念馆已有语音/音频（优先于轻音乐）</span>
+                                        <select name="audio_media_id">
+                                            <option value="0">不使用已有音频</option>
+                                            <?php foreach ($audios as $au): ?>
+                                                <option value="<?= (int) $au['id'] ?>">#<?= (int) $au['id'] ?> · <?= e((string) ($au['caption'] ?: $au['original_name'])) ?></option>
+                                            <?php endforeach; ?>
+                                        </select>
+                                    </label>
+                                <?php endif; ?>
+                                <label class="field">
                                     <span>希望的基调（可选）</span>
                                     <textarea name="notes" rows="2" maxlength="1200" placeholder="例如：安静一些，按时间顺序"></textarea>
                                 </label>
@@ -224,7 +242,12 @@ $hasPhotos = $photos !== [];
                                     <?php if ((string) $order['status'] === 'paid' && $order['task_id']): ?>
                                         <a href="<?= e(url($base . '/ai/jobs/' . (int) $order['task_id'])) ?>">查看 #<?= (int) $order['task_id'] ?></a>
                                     <?php elseif ((string) $order['status'] === 'pending'): ?>
-                                        <span class="muted">等待平台确认</span>
+                                        <form method="post" action="<?= e(url('/billing/checkout')) ?>" style="display:inline-flex;gap:0.4rem;align-items:center;">
+                                            <?= csrf_field() ?>
+                                            <input type="hidden" name="biz_type" value="ai_order">
+                                            <input type="hidden" name="order_id" value="<?= (int) $order['id'] ?>">
+                                            <button class="button button--small" type="submit">在线支付并启动</button>
+                                        </form>
                                     <?php else: ?>
                                         <?php $orderNote = trim((string) ($order['note'] ?? '')); ?>
                                         <span class="muted"><?= $orderNote !== '' ? e($orderNote) : '—' ?></span>

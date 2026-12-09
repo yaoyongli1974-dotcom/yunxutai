@@ -70,6 +70,20 @@ $moderateMessages = !empty($old['moderate_messages']);
                     <?php if (!empty($errors['visibility'])): ?><small class="field__error"><?= e($errors['visibility']) ?></small><?php endif; ?>
                 </label>
 
+                <?php $currentTheme = \App\Core\Theme::normalize((string) ($old['theme'] ?? ($memorial['theme'] ?? 'ink'))); ?>
+                <div class="field">
+                    <span>纪念馆视觉主题</span>
+                    <div class="manage-grid">
+                        <?php foreach (\App\Core\Theme::all() as $tKey => $tMeta): ?>
+                            <label class="manage-option<?= $currentTheme === $tKey ? ' manage-option--active' : '' ?>" style="cursor:pointer;">
+                                <input type="radio" name="theme" value="<?= e($tKey) ?>"<?= $currentTheme === $tKey ? ' checked' : '' ?>>
+                                <strong><?= e($tMeta['label']) ?></strong>
+                                <span class="small muted"><?= e($tMeta['desc']) ?></span>
+                            </label>
+                        <?php endforeach; ?>
+                    </div>
+                </div>
+
                 <label class="checkbox">
                     <input type="checkbox" name="allow_search_index" value="1"<?= $allowSearch ? ' checked' : '' ?>>
                     <span>

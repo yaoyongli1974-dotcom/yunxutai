@@ -198,4 +198,59 @@ final class EnhancementsV2Controller extends BaseController
         Audit::log('api.message.private_create', 'memorial', (int) $memorial['id'], ['message_id' => $msgId], (int) $user['id']);
         return Api::ok(['id' => $msgId, 'visibility' => 'private'], 201);
     }
+
+    /** 微信订阅消息授权额度登记。 */
+    public function grantWechatSubscribe(Request $request): Response
+    {
+        $user = Auth::user();
+        if ($user === null) {
+            throw ApiException::unauthorized('请先登录');
+        }
+        $scene = Input::string($request, 'scene', 'anniversary');
+        $tpl = Input::string($request, 'template_id', '');
+        $delta = max(1, min(10, (int) Input::get($request, 'delta', 1)));
+        $quota = \App\Services\WechatSubscribeService::grantQuota(
+            (int) $user['id'],
+            $scene,
+            $tpl !== '' ? $tpl : null,
+            $delta
+        );
+        return Api::ok(['remaining_quota' => $quota, 'scene' => $scene]);
+    }
+
+    /** 个人日历订阅列表与创建。 */
+    public function calendarSubscriptions(Request $request): Response
+    {
+        $user = Auth::user();
+        if ($user === null) {
+            throw ApiException::unauthorized('请先登录');
+        }
+        return Api::ok([
+            'items' => \App\Services\CalendarSubscriptionService::listForUser((int) $user['id']),
+        ]);
+    }
+
+    public function createCalendarSubscription(Request $request): Response
+    {
+        $user = Auth::user();
+        if ($user === null) {
+            throw ApiException::unauthorized('请先登录');
+        }
+        $familyRaw = Input::get($request, 'family_id');
+        $familyId = is_numeric($familyRaw) && (int) $familyRaw > 0 ? (int) $familyRaw : null;
+        $label = Input::string($request, 'label', '');
+        $created = $this->call(static fn (): array => \App\Services\CalendarSubscriptionService::create((int) $user['id'], $familyId, $label));
+        return Api::ok($created + [
+            'feed_url' => url('/calendar/feed/' . $created['token'] . '.ics'),
+        ], 201);
+    }
+
+    /** 基于已审核家族档案的 AI 家族问答（严格溯源 RAG）。 */
+    public function qa(Request $request, string $id): Response
+    {
+        $user = Auth::user();
+        $question = Input::string($request, 'question');
+        $res = $this->call(static fn (): array => \App\Services\FamilyQaService::ask($user, (int) $id, $question));
+        return Api::ok($res);
+    }
 }

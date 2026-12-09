@@ -183,8 +183,10 @@ final class MemorialService
             return ['visibility' => '请先完成逝者身份材料核验，再将纪念馆设为公开或不公开收录。当前可继续使用私密馆。'];
         }
 
+        $theme = \App\Core\Theme::normalize((string) ($input['theme'] ?? ($memorial['theme'] ?? 'ink')));
         $data = [
             'visibility' => $visibility,
+            'theme' => $theme,
             'allow_search_index' => $visibility === 'public' && !empty($input['allow_search_index']) ? 1 : 0,
             'allow_guestbook' => !empty($input['allow_guestbook']) ? 1 : 0,
             'moderate_messages' => !empty($input['moderate_messages']) ? 1 : 0,

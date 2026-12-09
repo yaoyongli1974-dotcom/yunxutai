@@ -37,6 +37,10 @@ final class AiController
             'services' => $services,
             'jobs' => AiJob::forMemorial((int) $memorial['id'], 12),
             'photos' => Media::photos((int) $memorial['id'], 30, true),
+            'audios' => array_values(array_filter(
+                Media::visible((int) $memorial['id'], true),
+                static fn (array $m): bool => $m['kind'] === 'audio'
+            )),
             'enabled' => AiClientFactory::enabled(),
             'mode' => AiClientFactory::label(),
             'limit' => (int) config('ai.daily_limit', 10),
@@ -85,6 +89,9 @@ final class AiController
                 ],
                 'memorial_video' => $input += [
                     'media_ids' => $this->photoIds($request, $memorial),
+                    'bgm_mode' => in_array((string) $request->input('bgm_mode', 'none'), ['none', 'ambient'], true)
+                        ? (string) $request->input('bgm_mode', 'none') : 'none',
+                    'audio_media_id' => max(0, $request->int('audio_media_id')),
                 ],
                 'life_article' => $input += [
                     'title' => mb_substr(trim((string) $request->input('title', '')), 0, 190),

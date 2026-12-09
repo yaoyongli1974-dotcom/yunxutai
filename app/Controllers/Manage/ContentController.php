@@ -19,6 +19,8 @@ use App\Models\Article;
 use App\Models\LifeEvent;
 use App\Models\Media;
 use App\Models\Memorial;
+use App\Services\MediaProcessingService;
+use App\Services\StorageQuotaService;
 
 final class ContentController
 {
@@ -228,6 +230,8 @@ final class ContentController
         }
 
         try {
+            $incomingBytes = (int) ($file['size'] ?? 0);
+            StorageQuotaService::assertCanUpload('user', (int) Auth::user()['id'], $incomingBytes);
             $stored = Storage::storeUpload($file, $kind);
         } catch (HttpException $e) {
             Flash::error('上传未完成：' . $e->getMessage());
@@ -238,6 +242,16 @@ final class ContentController
             return Response::redirect('/manage/memorials/' . (int) $memorial['id'] . '/media');
         }
 
+        if ($kind === 'video') {
+            $abs = Storage::absolute($stored['disk_path']);
+            if ($abs !== null) {
+                $stored['duration_sec'] = MediaProcessingService::probeDuration($abs);
+                $stored['thumbnail_disk_path'] = MediaProcessingService::extractVideoThumbnail($abs);
+                $stored['transcoded_disk_path'] = MediaProcessingService::transcodeVideoForMobile($abs);
+            }
+        }
+        $stored['storage_driver'] = Storage::syncMediaToObjectStorage($stored['disk_path'], (string) $stored['mime']);
+
         try {
             $mediaId = Media::create(
                 (int) $memorial['id'],
@@ -247,8 +261,15 @@ final class ContentController
                 $visibility,
                 $caption
             );
+            StorageQuotaService::refreshUsage('user', (int) Auth::user()['id']);
         } catch (\Throwable $e) {
             Storage::delete($stored['disk_path']);
+            if (!empty($stored['thumbnail_disk_path'])) {
+                Storage::delete((string) $stored['thumbnail_disk_path']);
+            }
+            if (!empty($stored['transcoded_disk_path'])) {
+                Storage::delete((string) $stored['transcoded_disk_path']);
+            }
             throw $e;
         }
 

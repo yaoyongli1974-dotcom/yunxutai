@@ -169,6 +169,7 @@ final class MemorialController
 
         $errors = MemorialService::updateSettings($memorial, [
             'visibility' => $visibility,
+            'theme' => (string) $request->input('theme', 'ink'),
             'allow_search_index' => $request->bool('allow_search_index'),
             'allow_guestbook' => $request->bool('allow_guestbook'),
             'moderate_messages' => $request->bool('moderate_messages'),

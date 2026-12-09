@@ -12,6 +12,7 @@ use App\Core\QrCode;
 use App\Core\Request;
 use App\Core\Response;
 use App\Core\Session;
+use App\Core\Theme;
 use App\Core\View;
 use App\Services\ExhibitionService;
 use App\Services\FamilyService;
@@ -63,6 +64,7 @@ final class ExhibitionController
         $family = FamilyService::find((int) $exhibition['family_id']);
         return View::render('exhibition/show', [
             'title' => (string) $exhibition['title'] . ' · 云叙台',
+            'bodyClass' => Theme::bodyClass($exhibition['theme'] ?? null),
             'noindex' => true,
             'family' => $family,
             'exhibition' => $exhibition,
@@ -176,6 +178,7 @@ final class ExhibitionController
 
         return View::render('exhibition/shared', [
             'title' => (string) $exhibition['title'] . ' · 云叙台数字展馆',
+            'bodyClass' => Theme::bodyClass($exhibition['theme'] ?? null),
             'exhibition' => $exhibition,
             'token' => $token,
             'unlocked' => $unlocked,
@@ -201,6 +204,19 @@ final class ExhibitionController
         Session::ensureStarted();
         $_SESSION['exh_unlock_' . (int) $exhibition['id']] = true;
         return Response::redirect('/exhibitions/share/' . $token);
+    }
+
+    public function updateTheme(Request $request, string $id): Response
+    {
+        Csrf::verify($request);
+        ExhibitionService::updateTheme(
+            Auth::user(),
+            (int) $id,
+            (string) $request->input('theme', 'ink'),
+            $request->bool('bgm_enabled')
+        );
+        Flash::success('展馆视觉主题与背景轻音乐设置已保存。');
+        return Response::redirect(url('/exhibitions/' . (int) $id));
     }
 
     /** 展馆原生 SVG 二维码展签。 */

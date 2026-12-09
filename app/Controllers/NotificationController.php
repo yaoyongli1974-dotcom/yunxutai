@@ -45,8 +45,14 @@ final class NotificationController
     {
         Csrf::verify($request);
         $userId = (int) (Auth::user()['id'] ?? 0);
-        NotificationService::setPreference($userId, (string) $request->input('type', ''),
-            (string) $request->input('in_app') === '1', (string) $request->input('email') === '1');
+        NotificationService::setPreference(
+            $userId,
+            (string) $request->input('type', ''),
+            (string) $request->input('in_app') === '1',
+            (string) $request->input('email') === '1',
+            (string) $request->input('sms') === '1',
+            (string) $request->input('wechat') === '1'
+        );
         Flash::success('通知偏好已保存。');
         return Response::redirect(url('/notifications'));
     }

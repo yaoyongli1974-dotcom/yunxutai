@@ -3,6 +3,9 @@ declare(strict_types=1);
 
 use App\Controllers\AccountController;
 use App\Controllers\AiWorkshopController;
+use App\Controllers\BillingController;
+use App\Controllers\CalendarController;
+use App\Controllers\ChunkUploadController;
 use App\Controllers\ExhibitionController;
 use App\Controllers\NotificationController;
 use App\Controllers\TimelineController;
@@ -12,6 +15,8 @@ use App\Controllers\Admin\DataRequestController as AdminDataRequestController;
 use App\Controllers\Admin\AiJobController as AdminAiJobController;
 use App\Controllers\Admin\AiOrderController as AdminAiOrderController;
 use App\Controllers\Admin\AiServiceController as AdminAiServiceController;
+use App\Controllers\Admin\AuthSettingsController as AdminAuthSettingsController;
+use App\Controllers\Admin\WechatSettingsController as AdminWechatSettingsController;
 use App\Controllers\Admin\GovernanceController as AdminGovernanceController;
 use App\Controllers\Admin\InstitutionController as AdminInstitutionController;
 use App\Controllers\Admin\LogController as AdminLogController;
@@ -27,10 +32,12 @@ use App\Controllers\DashboardController;
 use App\Controllers\ArchiveController;
 use App\Controllers\FamilyController;
 use App\Controllers\FamilyPersonController;
+use App\Controllers\FamilyQaController;
 use App\Controllers\GatheringController;
 use App\Controllers\GenealogyController;
 use App\Controllers\HeirloomController;
 use App\Controllers\HomeController;
+use App\Controllers\InstitutionPortalController;
 use App\Controllers\InvitationController;
 use App\Controllers\Manage\AiController as ManageAiController;
 use App\Controllers\Manage\ContentController;
@@ -46,6 +53,8 @@ use App\Controllers\PageController;
 use App\Controllers\ReportController;
 use App\Controllers\TimeCapsuleController;
 use App\Controllers\TributeController;
+use App\Controllers\WechatLoginController;
+use App\Controllers\WechatOfficialAccountController;
 use App\Core\Response;
 use App\Core\Router;
 
@@ -69,9 +78,13 @@ $router->get('/collect/done', [CollectController::class, 'done']);
 $router->get('/collect/{token}', [CollectController::class, 'show']);
 $router->post('/collect/{token}', [CollectController::class, 'store']);
 $router->get('/gathering/{token}', [GatheringController::class, 'show']);
+$router->get('/gathering/{token}/screen', [GatheringController::class, 'screen']);
+$router->get('/gathering/{token}/feed', [GatheringController::class, 'feed']);
 $router->post('/gathering/{token}', [GatheringController::class, 'signIn']);
 $router->get('/verify-email/{token}', [AuthController::class, 'verifyEmail']);
+$router->get('/calendar/feed/{token}.ics', [CalendarController::class, 'feed']);
 $router->get('/media/{id}', [MediaController::class, 'show']);
+$router->get('/media/{id}/thumb', [MediaController::class, 'thumb']);
 $router->get('/sitemap.xml', [HomeController::class, 'sitemap']);
 $router->get('/robots.txt', [HomeController::class, 'robots']);
 
@@ -92,6 +105,22 @@ $router->get('/register', [AuthController::class, 'showRegister'], ['guest']);
 $router->post('/register', [AuthController::class, 'register'], ['guest']);
 $router->get('/login', [AuthController::class, 'showLogin'], ['guest']);
 $router->post('/login', [AuthController::class, 'login'], ['guest']);
+$router->get('/login/phone', [AuthController::class, 'showPhoneLogin'], ['guest']);
+$router->post('/login/phone/send', [AuthController::class, 'sendPhoneCode'], ['guest']);
+$router->post('/login/phone/verify', [AuthController::class, 'verifyPhoneLogin'], ['guest']);
+$router->get('/login/wechat', [WechatLoginController::class, 'show'], ['guest']);
+$router->post('/login/wechat/create', [WechatLoginController::class, 'create'], ['guest']);
+$router->get('/login/wechat/status/{token}', [WechatLoginController::class, 'status']);
+$router->post('/login/wechat/consume/{token}', [WechatLoginController::class, 'consume'], ['guest']);
+$router->get('/login/wechat/confirm/{token}', [WechatLoginController::class, 'showConfirm']);
+$router->post('/login/wechat/confirm/{token}', [WechatLoginController::class, 'doConfirm'], ['auth']);
+$router->post('/login/wechat/demo-confirm/{token}', [WechatLoginController::class, 'demoConfirm'], ['guest']);
+$router->get('/login/wechat/oauth', [WechatLoginController::class, 'oauthStart'], ['guest']);
+$router->get('/login/wechat/callback', [WechatLoginController::class, 'oauthCallback'], ['guest']);
+$router->get('/login/wechat/oa', [WechatOfficialAccountController::class, 'oauthStart'], ['guest']);
+$router->get('/login/wechat/oa/callback', [WechatOfficialAccountController::class, 'oauthCallback'], ['guest']);
+$router->get('/wechat/oa/serve', [WechatOfficialAccountController::class, 'serveGet']);
+$router->post('/wechat/oa/serve', [WechatOfficialAccountController::class, 'servePost']);
 $router->get('/forgot-password', [AuthController::class, 'showForgot'], ['guest']);
 $router->post('/forgot-password', [AuthController::class, 'sendReset'], ['guest']);
 $router->get('/reset-password/{token}', [AuthController::class, 'showReset'], ['guest']);
@@ -110,6 +139,8 @@ $router->post('/account/totp/disable', [AccountController::class, 'disableTotp']
 $router->post('/account/data-request', [AccountController::class, 'requestData'], ['auth']);
 $router->post('/account/verify-email/resend', [AccountController::class, 'resendVerification'], ['auth']);
 $router->post('/account/wechat/unbind', [AccountController::class, 'unbindWechat'], ['auth']);
+$router->post('/account/calendar-subscriptions', [CalendarController::class, 'store'], ['auth']);
+$router->post('/account/calendar-subscriptions/{id}/revoke', [CalendarController::class, 'revoke'], ['auth']);
 
 // 祭奠与留言
 $router->post('/m/{slug}/tributes', [TributeController::class, 'store'], ['auth']);
@@ -140,6 +171,8 @@ $router->post('/families/{id}/export-zip', [ManageStewardshipController::class, 
 $router->get('/families/{id}/chronicle', [FamilyController::class, 'chronicle'], ['auth']);
 $router->post('/families/{id}/chronicle/archive', [FamilyController::class, 'archiveChronicle'], ['auth']);
 $router->get('/families/{id}/search', [FamilyController::class, 'search'], ['auth']);
+$router->get('/families/{id}/qa', [FamilyQaController::class, 'index'], ['auth']);
+$router->post('/families/{id}/qa', [FamilyQaController::class, 'ask'], ['auth']);
 $router->get('/families/{id}/migration-map', [FamilyController::class, 'migrationMap'], ['auth']);
 $router->get('/families/{id}/heirlooms', [HeirloomController::class, 'index'], ['auth']);
 $router->post('/families/{id}/heirlooms', [HeirloomController::class, 'store'], ['auth']);
@@ -165,6 +198,7 @@ $router->post('/families/{id}/persons/{personId}/branch', [GenealogyController::
 
 $router->get('/families/{id}/genealogy', [GenealogyController::class, 'index'], ['auth']);
 $router->get('/families/{id}/genealogy/graph', [GenealogyController::class, 'graph'], ['auth']);
+$router->get('/families/{id}/genealogy/book', [GenealogyController::class, 'book'], ['auth']);
 $router->get('/families/{id}/genealogy/transfer', [GenealogyController::class, 'transfer'], ['auth']);
 $router->get('/families/{id}/genealogy/export.ged', [GenealogyController::class, 'exportGedcom'], ['auth']);
 $router->post('/families/{id}/genealogy/import-gedcom', [GenealogyController::class, 'importGedcom'], ['auth']);
@@ -226,6 +260,7 @@ $router->post('/manage/memorials/{id}/moderation/tributes/{tributeId}', [ManageM
 $router->get('/manage/memorials/{id}/submissions', [ManageSubmissionController::class, 'index'], ['auth']);
 $router->post('/manage/memorials/{id}/submissions/links', [ManageSubmissionController::class, 'createLink'], ['auth']);
 $router->post('/manage/memorials/{id}/submissions/links/{linkId}/revoke', [ManageSubmissionController::class, 'revokeLink'], ['auth']);
+$router->get('/manage/memorials/{id}/submissions/{submissionId}/audio', [ManageSubmissionController::class, 'audio'], ['auth']);
 $router->post('/manage/memorials/{id}/submissions/{submissionId}/review', [ManageSubmissionController::class, 'review'], ['auth']);
 $router->post('/manage/memorials/{id}/steward', [ManageStewardshipController::class, 'saveSteward'], ['auth']);
 $router->post('/manage/memorials/{id}/transfer', [ManageStewardshipController::class, 'initiateTransfer'], ['auth']);
@@ -266,6 +301,7 @@ $router->post('/exhibitions/{id}/share', [ExhibitionController::class, 'createSh
 $router->post('/exhibitions/{id}/share/revoke', [ExhibitionController::class, 'revokeShare'], ['auth']);
 $router->post('/exhibitions/{id}/publish', [ExhibitionController::class, 'publish'], ['auth']);
 $router->post('/exhibitions/{id}/offline', [ExhibitionController::class, 'offline'], ['auth']);
+$router->post('/exhibitions/{id}/theme', [ExhibitionController::class, 'updateTheme'], ['auth']);
 $router->get('/notifications', [NotificationController::class, 'index'], ['auth']);
 $router->post('/notifications/read-all', [NotificationController::class, 'markAllRead'], ['auth']);
 $router->post('/notifications/{id}/read', [NotificationController::class, 'markRead'], ['auth']);
@@ -350,5 +386,36 @@ $router->post('/admin/institutions/{id}/families/detach', [AdminInstitutionContr
 $router->post('/admin/institutions/{id}/members', [AdminInstitutionController::class, 'addMember'], ['admin']);
 
 $router->get('/admin/logs', [AdminLogController::class, 'index'], ['admin']);
+$router->get('/admin/auth-settings', [AdminAuthSettingsController::class, 'index'], ['admin']);
+$router->post('/admin/auth-settings', [AdminAuthSettingsController::class, 'save'], ['admin']);
+$router->post('/admin/auth-settings/test-mail', [AdminAuthSettingsController::class, 'testMail'], ['admin']);
+$router->post('/admin/auth-settings/test-sms', [AdminAuthSettingsController::class, 'testSms'], ['admin']);
+$router->get('/admin/wechat-settings', [AdminWechatSettingsController::class, 'index'], ['admin']);
+$router->post('/admin/wechat-settings', [AdminWechatSettingsController::class, 'save'], ['admin']);
+$router->post('/admin/wechat-settings/test-miniapp', [AdminWechatSettingsController::class, 'testMiniapp'], ['admin']);
+$router->post('/admin/wechat-settings/test-oa', [AdminWechatSettingsController::class, 'testOa'], ['admin']);
+
+// 机构独立工作台与公开品牌页
+$router->get('/institution', [InstitutionPortalController::class, 'index'], ['auth']);
+$router->get('/institution/{id}', [InstitutionPortalController::class, 'dashboard'], ['auth']);
+$router->get('/institution/{id}/brand', [InstitutionPortalController::class, 'brand'], ['auth']);
+$router->post('/institution/{id}/brand', [InstitutionPortalController::class, 'updateBrand'], ['auth']);
+$router->post('/institution/{id}/memorials', [InstitutionPortalController::class, 'createMemorial'], ['auth']);
+$router->post('/institution/{id}/memorials/{memorialId}/handover', [InstitutionPortalController::class, 'handover'], ['auth']);
+$router->get('/org/{slug}', [InstitutionPortalController::class, 'publicPage']);
+
+// 存储空间配额、收银台与在线支付回调
+$router->get('/billing', [BillingController::class, 'index'], ['auth']);
+$router->post('/billing/checkout', [BillingController::class, 'checkout'], ['auth']);
+$router->get('/billing/pay/{tradeNo}', [BillingController::class, 'pay'], ['auth']);
+$router->post('/billing/pay/{tradeNo}/confirm-demo', [BillingController::class, 'confirmDemo'], ['auth']);
+$router->post('/payments/notify/{provider}', [BillingController::class, 'notify']);
+
+// 大文件分片断点续传
+$router->post('/uploads/chunks/init', [ChunkUploadController::class, 'init'], ['auth']);
+$router->get('/uploads/chunks/{uid}/status', [ChunkUploadController::class, 'status'], ['auth']);
+$router->post('/uploads/chunks/{uid}/part', [ChunkUploadController::class, 'part'], ['auth']);
+$router->post('/uploads/chunks/{uid}/complete', [ChunkUploadController::class, 'complete'], ['auth']);
+$router->post('/uploads/chunks/{uid}/abort', [ChunkUploadController::class, 'abort'], ['auth']);
 
 return $router;

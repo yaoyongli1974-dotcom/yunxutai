@@ -36,6 +36,14 @@ $base = '/manage/memorials/' . (int) $memorial['id'];
                         <input type="checkbox" name="allow_photo" value="1" checked>
                         <span>允许附带上传一张老照片</span>
                     </label>
+                    <label class="checkbox" style="align-self:end;margin-bottom:0.5rem;">
+                        <input type="checkbox" name="allow_voice" value="1" checked>
+                        <span>允许直接录音或上传语音回忆</span>
+                    </label>
+                    <label class="field field--wide">
+                        <span>采访问题卡片（每行一题，留空使用系统默认温情问题卡）</span>
+                        <textarea name="interview_questions" rows="3" maxlength="1500" placeholder="每行输入一个引导问题，亲友打开链接即可点选回答"></textarea>
+                    </label>
                     <label class="field field--wide">
                         <span>给亲友的征集说明（选填）</span>
                         <textarea name="prompt" rows="3" maxlength="500" placeholder="例如：欢迎上传爷爷年轻时的合影，或写下您记得的一件小事。"></textarea>
@@ -94,8 +102,17 @@ $base = '/manage/memorials/' . (int) $memorial['id'];
                         <?php if (!empty($sub['title'])): ?>
                             <h3 style="margin-top:0;"><?= e((string) $sub['title']) ?></h3>
                         <?php endif; ?>
+                        <?php if (!empty($sub['question_prompt'])): ?>
+                            <p class="small muted">回答问题：<?= e((string) $sub['question_prompt']) ?></p>
+                        <?php endif; ?>
                         <?php if (!empty($sub['content'])): ?>
                             <p><?= nl2br(e((string) $sub['content'])) ?></p>
+                        <?php endif; ?>
+                        <?php if (!empty($sub['audio_disk_path'])): ?>
+                            <div style="margin:0.5rem 0;">
+                                <p class="small muted" style="margin:0 0 0.25rem;">语音回忆：<?= e((string) ($sub['audio_original_name'] ?? '语音')) ?><?php if (!empty($sub['audio_duration_sec'])): ?>（<?= (int) $sub['audio_duration_sec'] ?> 秒）<?php endif; ?></p>
+                                <audio controls preload="none" src="<?= e(url($base . '/submissions/' . (int) $sub['id'] . '/audio')) ?>" style="width:100%;max-width:26rem;"></audio>
+                            </div>
                         <?php endif; ?>
                         <?php if (!empty($sub['media_original_name'])): ?>
                             <p class="small muted">附带照片：<?= e((string) $sub['media_original_name']) ?>（<?= (int) round(((int) ($sub['media_size_bytes'] ?? 0)) / 1024) ?> KB）</p>

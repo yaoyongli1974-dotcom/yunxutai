@@ -112,6 +112,45 @@ $coverId = (int) ($memorial['cover_media_id'] ?? 0);
             <p class="manage-note">上传完成后刷新页面即可看到新文件；上方的单个上传表单始终可用。</p>
         </section>
 
+        <section class="manage-section" data-chunk-uploader data-target-type="memorial_media" data-target-id="<?= (int) $memorial['id'] ?>" data-csrf="<?= e(\App\Core\Csrf::token()) ?>" hidden>
+            <h2>大文件分片断点续传（最高 200 MB）</h2>
+            <p class="manage-note" style="margin-top:-0.4rem;">适合上传较长的追思高清视频或音频；支持暂停与断网后从断点继续上传。</p>
+            <div class="manage-form manage-form--grid">
+                <label class="field">
+                    <span>文件分类</span>
+                    <select data-chunk-kind>
+                        <option value="video" selected>视频 (MP4)</option>
+                        <option value="audio">音频 (MP3 / M4A)</option>
+                        <option value="photo">高清照片</option>
+                        <option value="document">PDF 文献</option>
+                    </select>
+                </label>
+                <label class="field">
+                    <span>可见范围</span>
+                    <select data-chunk-visibility>
+                        <option value="visitors">访客可见</option>
+                        <option value="members">仅成员可见</option>
+                    </select>
+                </label>
+                <label class="field field--wide">
+                    <span>说明文字（可选）</span>
+                    <input type="text" data-chunk-caption maxlength="255" placeholder="例如：八十寿辰家庭录像完整版">
+                </label>
+                <label class="field field--wide">
+                    <span>选择大文件</span>
+                    <input type="file" data-chunk-file accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,audio/mpeg,audio/mp4,application/pdf">
+                </label>
+                <div class="field--wide" style="display:flex;gap:0.6rem;flex-wrap:wrap;align-items:center;">
+                    <button type="button" class="button button--small" data-chunk-start>开始分片上传</button>
+                    <button type="button" class="button button--small button--ghost" data-chunk-pause hidden>暂停</button>
+                    <span class="small muted" data-chunk-status></span>
+                </div>
+                <div class="field--wide" style="height:8px;background:var(--paper-deep);border-radius:4px;overflow:hidden;">
+                    <div data-chunk-fill style="height:100%;width:0%;background:var(--accent);"></div>
+                </div>
+            </div>
+        </section>
+
         <section class="manage-section">
             <h2>全部文件</h2>
             <p class="manage-note" style="margin-top:-0.4rem;">封面照片需为“访客可见”的展示中照片。</p>
@@ -136,13 +175,15 @@ $coverId = (int) ($memorial['cover_media_id'] ?? 0);
                             <td>
                                 <?php if ($item['kind'] === 'photo' && $item['status'] === 'active'): ?>
                                     <img class="manage-thumb" src="<?= e(url('/media/' . (int) $item['id'])) ?>" alt="<?= e($item['caption'] ?: $item['original_name']) ?>" loading="lazy">
+                                <?php elseif ($item['kind'] === 'video' && $item['status'] === 'active' && !empty($item['thumbnail_disk_path'])): ?>
+                                    <img class="manage-thumb" src="<?= e(url('/media/' . (int) $item['id'] . '/thumb')) ?>" alt="<?= e($item['caption'] ?: $item['original_name']) ?>" loading="lazy">
                                 <?php else: ?>
                                     <div class="manage-thumb manage-thumb--empty"><?= e($item['status'] === 'hidden' ? '已隐藏' : media_kind_label((string) $item['kind'])) ?></div>
                                 <?php endif; ?>
                             </td>
                             <td>
                                 <?= e($item['caption'] ?: $item['original_name']) ?>
-                                <div class="manage-note"><?= e($item['original_name']) ?></div>
+                                <div class="manage-note"><?= e($item['original_name']) ?><?php if (!empty($item['duration_sec'])): ?> · <?= (int) $item['duration_sec'] ?> 秒<?php endif; ?></div>
                                 <?php if ($coverId === (int) $item['id']): ?>
                                     <span class="manage-pill">当前封面</span>
                                 <?php endif; ?>
@@ -190,3 +231,4 @@ $coverId = (int) ($memorial['cover_media_id'] ?? 0);
     </div>
 </div>
 <script src="<?= e(url('assets/js/batch-upload.js')) ?>" defer></script>
+<script src="<?= e(url('assets/js/chunk-upload.js')) ?>" defer></script>

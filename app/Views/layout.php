@@ -77,6 +77,17 @@ $canonicalUrl = $canonical ?? ($isNoindex ? null : canonical_url());
                 <span class="site-nav__user"><?= e($user['display_name']) ?></span>
                 <a href="<?= e(url('/dashboard')) ?>"<?= $navCurrent('/dashboard') ?>>我的纪念馆</a>
                 <a href="<?= e(url('/families')) ?>"<?= $navCurrent('/families') ?>>家族空间</a>
+                <?php
+                $hasInstitution = false;
+                try {
+                    $hasInstitution = \App\Services\InstitutionService::forUser((int) ($user['id'] ?? 0)) !== [];
+                } catch (\Throwable) {
+                    $hasInstitution = false;
+                }
+                ?>
+                <?php if ($hasInstitution): ?>
+                    <a href="<?= e(url('/institution')) ?>"<?= $navCurrent('/institution') ?>>机构工作台</a>
+                <?php endif; ?>
                 <a href="<?= e(url('/notifications')) ?>"<?= $navCurrent('/notifications') ?>>通知<?php if ($unreadNotifications > 0): ?><span class="nav-badge" aria-label="<?= $unreadNotifications ?> 条未读"><?= $unreadNotifications > 99 ? '99+' : $unreadNotifications ?></span><?php endif; ?></a>
                 <?php if (($user['role'] ?? '') === 'admin'): ?>
                     <a href="<?= e(url('/admin')) ?>"<?= $navCurrent('/admin') ?>>管理后台</a>
