@@ -12,8 +12,12 @@ use App\Core\Policy;
 use App\Core\Request;
 use App\Core\Response;
 use App\Core\View;
+use App\Services\DualApprovalService;
 use App\Services\FamilyAnnualChronicleService;
+use App\Services\FamilyPersonService;
+use App\Services\FamilySearchService;
 use App\Services\FamilyService;
+use App\Services\MigrationMapService;
 
 final class FamilyController
 {
@@ -220,5 +224,122 @@ final class FamilyController
         $archiveId = FamilyAnnualChronicleService::archiveChronicle(Auth::user(), $familyId, $year);
         Flash::success('已将 ' . $year . ' 年度家族记忆年记归档至数字档案馆。');
         return Response::redirect('/archives/' . $archiveId);
+    }
+
+    /** 家族记忆统一全文检索。 */
+    public function search(Request $request, string $id): Response
+    {
+        $familyId = (int) $id;
+        $user = Auth::user();
+        $result = FamilySearchService::search($user, $familyId, [
+            'q' => (string) ($request->query['q'] ?? ''),
+            'scope' => (string) ($request->query['scope'] ?? 'all'),
+            'location' => (string) ($request->query['location'] ?? ''),
+            'year_from' => (int) ($request->query['year_from'] ?? 0),
+            'year_to' => (int) ($request->query['year_to'] ?? 0),
+            'person_id' => (int) ($request->query['person_id'] ?? 0),
+        ]);
+        return View::render('family/search', [
+            'title' => (string) $result['family']['name'] . ' · 家族记忆检索',
+            'family' => $result['family'],
+            'result' => $result,
+            'allPersons' => FamilyPersonService::listVisible($user, $familyId),
+            'noindex' => true,
+        ]);
+    }
+
+    /** 家族迁徙足迹与祖籍地脉图。 */
+    public function migrationMap(Request $request, string $id): Response
+    {
+        $familyId = (int) $id;
+        $map = MigrationMapService::build(Auth::user(), $familyId);
+        return View::render('family/migration-map', [
+            'title' => (string) $map['family']['name'] . ' · 家族迁徙足迹图',
+            'family' => $map['family'],
+            'map' => $map,
+            'noindex' => true,
+        ]);
+    }
+
+    /** 高敏操作双人共审护栏页面。 */
+    public function approvals(Request $request, string $id): Response
+    {
+        $familyId = (int) $id;
+        $user = Auth::user();
+        $family = $this->family($request, $id, 'family.manage');
+        return View::render('family/approvals', [
+            'title' => (string) $family['name'] . ' · 双人共审护栏',
+            'family' => $family,
+            'approvals' => DualApprovalService::listForFamily($user, $familyId),
+            'actions' => DualApprovalService::ACTIONS,
+            'isOwner' => Policy::familyRole($familyId, (int) ($user['id'] ?? 0)) === 'owner',
+            'currentUserId' => (int) ($user['id'] ?? 0),
+            'noindex' => true,
+        ]);
+    }
+
+    public function toggleDualApproval(Request $request, string $id): Response
+    {
+        Csrf::verify($request);
+        $familyId = (int) $id;
+        try {
+            DualApprovalService::setEnabled(Auth::user(), $familyId, $request->bool('enabled'));
+            Flash::success('双人共审开关已更新。');
+        } catch (HttpException $e) {
+            Flash::error($e->getMessage());
+        }
+        return Response::redirect('/families/' . $familyId . '/approvals');
+    }
+
+    public function proposeApproval(Request $request, string $id): Response
+    {
+        Csrf::verify($request);
+        $familyId = (int) $id;
+        $actionType = (string) $request->input('action_type', '');
+        $targetId = (int) $request->input('target_id', 0);
+        $targetType = match ($actionType) {
+            'archive.archive' => 'archive',
+            'member.promote_owner' => 'family_member',
+            default => 'family',
+        };
+        $payload = [];
+        if ($actionType === 'family.privacy_change') {
+            $payload['privacy'] = (string) $request->input('privacy', 'private');
+        }
+        try {
+            DualApprovalService::propose(
+                Auth::user(),
+                $familyId,
+                $actionType,
+                $targetType,
+                $targetId,
+                $payload,
+                (string) $request->input('reason', '')
+            );
+            Flash::success('高敏操作提案已提交，需另一位家族管理员复核后方可执行。');
+        } catch (HttpException $e) {
+            Flash::error($e->getMessage());
+        }
+        return Response::redirect('/families/' . $familyId . '/approvals');
+    }
+
+    public function reviewApproval(Request $request, string $id, string $approvalId): Response
+    {
+        Csrf::verify($request);
+        $familyId = (int) $id;
+        $approve = (string) $request->input('decision', '') === 'approve';
+        try {
+            $res = DualApprovalService::review(
+                Auth::user(),
+                $familyId,
+                (int) $approvalId,
+                $approve,
+                (string) $request->input('note', '')
+            );
+            Flash::success($res['status'] === 'executed' ? '复核通过，高敏操作已安全执行。' : '已驳回该高敏操作提案。');
+        } catch (HttpException $e) {
+            Flash::error($e->getMessage());
+        }
+        return Response::redirect('/families/' . $familyId . '/approvals');
     }
 }

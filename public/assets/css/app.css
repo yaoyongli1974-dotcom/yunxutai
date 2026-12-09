@@ -2191,3 +2191,45 @@ table.admin-table td p { margin: 0.15rem 0; }
     .batch-form__file { width: 100%; }
     .batch-item__retry { width: 100%; }
 }
+
+
+/* --------------------------------------------------------------------------
+   适老化大字与高对比模式（点击顶部“大字模式”切换，localStorage 持久化）
+   -------------------------------------------------------------------------- */
+html.elder-mode {
+    font-size: 122%;
+    --ink: #14110d;
+    --ink-soft: #262018;
+    --muted: #4a4136;
+    --line: #b9aa94;
+    --line-strong: #8d7b63;
+}
+html.elder-mode body {
+    line-height: 1.9;
+}
+html.elder-mode .button,
+html.elder-mode .site-nav a,
+html.elder-mode .link-button,
+html.elder-mode input,
+html.elder-mode select,
+html.elder-mode textarea {
+    min-height: 44px;
+    font-size: 1rem;
+}
+html.elder-mode .small {
+    font-size: 0.94rem;
+}
+.elder-toggle {
+    background: transparent;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius);
+    padding: 0.25rem 0.6rem;
+    font-size: 0.82rem;
+    color: var(--ink-soft);
+    cursor: pointer;
+}
+html.elder-mode .elder-toggle {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+}

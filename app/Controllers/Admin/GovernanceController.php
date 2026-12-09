@@ -13,7 +13,9 @@ use App\Core\Request;
 use App\Core\Response;
 use App\Core\View;
 use App\Services\Ai\ProviderRequestRegistry;
+use App\Services\Backup\S3SyncClient;
 use App\Services\FileAssetLifecycle;
+use App\Services\VerificationSecurityService;
 
 /**
  * 运维治理控制台（Web 化）：
@@ -96,7 +98,20 @@ final class GovernanceController
             'pendingProviders' => $pendingProviders,
             'fileAssets' => $fileAssets,
             'fileApprovals' => $fileApprovals,
+            'backupSyncLogs' => S3SyncClient::recentLogs(20),
         ]);
+    }
+
+    /** 清理已结案且超过保留期的核验证件原件（保留 SHA-256 哈希与审核记录）。 */
+    public function purgeVerificationProofs(Request $request): Response
+    {
+        Csrf::verify($request);
+        $admin = $this->guard();
+        $days = max(1, min(3650, (int) $request->input('days', 30)));
+        $res = VerificationSecurityService::purgeExpiredProofs($days, false);
+        Audit::log('admin.governance.purge_verification_proofs', 'verification', 0, $res, (int) $admin['id']);
+        Flash::success(sprintf('核验证件定时脱敏完成：检查 %d 条，清理原图 %d 份（仅保留哈希与审核结论）。', (int) $res['checked'], (int) $res['purged']));
+        return Response::redirect('/admin/governance#backup-and-proofs');
     }
 
     public function reconcileProvider(Request $request, string $requestId): Response

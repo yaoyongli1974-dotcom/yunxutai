@@ -150,6 +150,40 @@
                 </div>
             </section>
 
+            <section class="card" id="backup-and-proofs" style="margin-bottom:1.25rem;">
+                <h2>核验证件脱敏清理与异地加密备份同步状态</h2>
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;margin-bottom:1rem;">
+                    <p class="small muted" style="margin:0;">已结案的逝者身份核验证件原件在满留存期后应及时清理原图（仅保留 SHA-256 摘要与结论），不触碰任何用户纪念馆影像。</p>
+                    <form method="post" action="<?= e(url('/admin/governance/verification-proofs/purge')) ?>" style="display:inline-flex;gap:0.4rem;align-items:center;">
+                        <?= csrf_field() ?>
+                        <input type="number" name="days" value="30" min="1" max="3650" style="width:72px;">
+                        <span class="small muted">天前结案</span>
+                        <button class="button button--small button--ghost" type="submit">执行证件原图脱敏</button>
+                    </form>
+                </div>
+                <div class="admin-table-wrap">
+                    <table class="admin-table">
+                        <thead><tr><th>备份文件名</th><th>异地目标</th><th>加密</th><th>状态</th><th>SHA-256 前缀</th><th>同步时间</th></tr></thead>
+                        <tbody>
+                        <?php $syncLogs = $backupSyncLogs ?? []; ?>
+                        <?php if ($syncLogs === []): ?>
+                            <tr><td colspan="6" class="muted">暂无异地备份同步记录，可在服务器定时运行 <code>php bin/backup-sync.php</code>。</td></tr>
+                        <?php endif; ?>
+                        <?php foreach ($syncLogs as $lg): ?>
+                            <tr>
+                                <td class="small"><?= e((string) $lg['backup_file']) ?></td>
+                                <td class="small muted"><?= e((string) $lg['remote_target']) ?></td>
+                                <td><?= !empty($lg['encrypted']) ? 'AES-256-GCM' : '未加密' ?></td>
+                                <td><strong><?= e((string) $lg['status']) ?></strong><br><span class="small muted"><?= e((string) ($lg['message'] ?? '')) ?></span></td>
+                                <td><code><?= e(substr((string) $lg['sha256'], 0, 14)) ?>…</code></td>
+                                <td class="small muted"><?= e((string) $lg['created_at']) ?></td>
+                            </tr>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
             <section class="card">
                 <h2>最近登记的文件资产（最多 30 条）</h2>
                 <div class="admin-table-wrap">

@@ -311,8 +311,11 @@
             </div>
             <?php if ((string) $memorial['bio'] !== ''): ?>
                 <div>
-                    <p class="eyebrow">他的生平</p>
-                    <div class="prose">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;">
+                        <p class="eyebrow" style="margin-bottom:0;">他的生平</p>
+                        <button type="button" class="button button--small button--ghost" data-tts-btn data-tts-target="#memorial-bio-prose" aria-pressed="false">语音朗读</button>
+                    </div>
+                    <div class="prose" id="memorial-bio-prose">
                         <?php foreach (preg_split('/\n{2,}/u', (string) $memorial['bio']) as $bioParagraph): if (trim($bioParagraph) === '') continue; ?>
                             <p><?= nl2br(e(trim($bioParagraph))) ?></p>
                         <?php endforeach; ?>

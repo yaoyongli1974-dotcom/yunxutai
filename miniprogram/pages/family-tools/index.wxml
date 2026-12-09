@@ -1,0 +1,43 @@
+<view class="page">
+  <view class="tabs">
+    <view class="tab {{tab === 'search' ? 'tab--on' : ''}}" data-tab="search" bindtap="switchTab">全文检索</view>
+    <view class="tab {{tab === 'kinship' ? 'tab--on' : ''}}" data-tab="kinship" bindtap="switchTab">亲属称谓</view>
+    <view class="tab {{tab === 'capsules' ? 'tab--on' : ''}}" data-tab="capsules" bindtap="switchTab">时间胶囊</view>
+    <view class="tab {{tab === 'heirlooms' ? 'tab--on' : ''}}" data-tab="heirlooms" bindtap="switchTab">传家宝</view>
+  </view>
+
+  <view wx:if="{{tab === 'search'}}">
+    <view class="search-bar">
+      <input class="input" placeholder="输入关键词检索人物/档案/大事…" value="{{q}}" bindinput="onQueryInput" />
+      <button class="btn" bindtap="runSearch">搜索</button>
+    </view>
+    <text class="meta">命中 {{searchTotal}} 条记录</text>
+    <view class="card" wx:for="{{searchItems}}" wx:key="index">
+      <text class="card-title">[{{item.kind}}] {{item.title}}</text>
+      <text class="card-meta">{{item.sub}}</text>
+    </view>
+  </view>
+
+  <view wx:if="{{tab === 'kinship'}}">
+    <view class="card" wx:for="{{kinshipList}}" wx:key="id">
+      <text class="card-title">{{item.name}} · {{item.term}}</text>
+      <text class="card-meta">相对辈分：{{item.genLabel}}</text>
+    </view>
+  </view>
+
+  <view wx:if="{{tab === 'capsules'}}">
+    <view class="card" wx:for="{{capsules}}" wx:key="id">
+      <text class="card-title">{{item.title}}</text>
+      <text class="card-meta">致 {{item.recipient_label}} · 开启日 {{item.unlock_at}}</text>
+      <text class="card-body" wx:if="{{item.status === 'unlocked'}}">{{item.content}}</text>
+      <text class="card-meta" wx:else>已封存，还有 {{item.days_left}} 天拆封</text>
+    </view>
+  </view>
+
+  <view wx:if="{{tab === 'heirlooms'}}">
+    <view class="card" wx:for="{{heirlooms}}" wx:key="id">
+      <text class="card-title">{{item.name}}</text>
+      <text class="card-meta">{{item.era_label || ''}} {{item.material || ''}} · 保管人：{{item.current_custodian || '未登记'}}</text>
+    </view>
+  </view>
+</view>

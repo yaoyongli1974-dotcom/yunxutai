@@ -8,8 +8,10 @@ use App\Core\Csrf;
 use App\Core\Flash;
 use App\Core\HttpException;
 use App\Core\Policy;
+use App\Core\QrCode;
 use App\Core\Request;
 use App\Core\Response;
+use App\Core\Session;
 use App\Core\View;
 use App\Services\ExhibitionService;
 use App\Services\FamilyService;
@@ -65,6 +67,7 @@ final class ExhibitionController
             'family' => $family,
             'exhibition' => $exhibition,
             'items' => ExhibitionService::items((int) $exhibition['id']),
+            'chapters' => ExhibitionService::chapters($exhibition),
             'canEdit' => Policy::can('exhibition.edit', ['family_id' => (int) $exhibition['family_id'], 'family' => $family], Auth::user()),
             'canPublish' => Policy::can('exhibition.publish', ['family_id' => (int) $exhibition['family_id'], 'family' => $family], Auth::user()),
             'archives' => \App\Services\ArchiveService::listForFamily(Auth::user(), (int) $exhibition['family_id']),
@@ -117,5 +120,101 @@ final class ExhibitionController
         ExhibitionService::offline(Auth::user(), (int) $id);
         Flash::success('展馆已下线。');
         return Response::redirect(url('/exhibitions/' . $id));
+    }
+
+    public function addChapter(Request $request, string $id): Response
+    {
+        Csrf::verify($request);
+        try {
+            ExhibitionService::addChapter(Auth::user(), (int) $id, $request->post);
+            Flash::success('策展章节已添加。');
+        } catch (HttpException $e) {
+            Flash::error($e->getMessage());
+        }
+        return Response::redirect(url('/exhibitions/' . (int) $id));
+    }
+
+    public function createShare(Request $request, string $id): Response
+    {
+        Csrf::verify($request);
+        try {
+            $share = ExhibitionService::createShareLink(Auth::user(), (int) $id, (string) $request->input('passcode', ''));
+            $link = rtrim((string) config('app.url', ''), '/') . url('/exhibitions/share/' . $share['token']);
+            Flash::success('展馆分享链接已生成（仅完整展示这一次）：' . $link . ($share['has_passcode'] ? '（已启用访问口令保护）' : ''));
+        } catch (HttpException $e) {
+            Flash::error($e->getMessage());
+        }
+        return Response::redirect(url('/exhibitions/' . (int) $id));
+    }
+
+    public function revokeShare(Request $request, string $id): Response
+    {
+        Csrf::verify($request);
+        try {
+            ExhibitionService::revokeShareLink(Auth::user(), (int) $id);
+            Flash::success('已撤销展馆分享链接。');
+        } catch (HttpException $e) {
+            Flash::error($e->getMessage());
+        }
+        return Response::redirect(url('/exhibitions/' . (int) $id));
+    }
+
+    /** 通过分享链接（含可选口令校验）沉浸式观展。 */
+    public function viewShared(Request $request, string $token): Response
+    {
+        $exhibition = ExhibitionService::findByShareToken($token);
+        if ($exhibition === null) {
+            throw new HttpException(404, '分享展馆不存在或已失效');
+        }
+        $needsPass = !empty($exhibition['access_passcode_hash']);
+        $sessionKey = 'exh_unlock_' . (int) $exhibition['id'];
+        $unlocked = !$needsPass;
+        if ($needsPass && Session::hasCookie()) {
+            Session::ensureStarted();
+            $unlocked = !empty($_SESSION[$sessionKey]);
+        }
+
+        return View::render('exhibition/shared', [
+            'title' => (string) $exhibition['title'] . ' · 云叙台数字展馆',
+            'exhibition' => $exhibition,
+            'token' => $token,
+            'unlocked' => $unlocked,
+            'needsPass' => $needsPass,
+            'chapters' => $unlocked ? ExhibitionService::chapters($exhibition) : [],
+            'items' => $unlocked ? ExhibitionService::items((int) $exhibition['id']) : [],
+            'noindex' => true,
+        ])->withHeader('Referrer-Policy', 'no-referrer');
+    }
+
+    public function unlockShared(Request $request, string $token): Response
+    {
+        Csrf::verify($request);
+        $exhibition = ExhibitionService::findByShareToken($token);
+        if ($exhibition === null) {
+            throw new HttpException(404, '分享展馆不存在或已失效');
+        }
+        $pass = (string) $request->input('passcode', '');
+        if (!ExhibitionService::verifyPasscode($exhibition, $pass)) {
+            Flash::error('观展口令不正确，请向家族成员确认后重试。');
+            return Response::redirect('/exhibitions/share/' . $token);
+        }
+        Session::ensureStarted();
+        $_SESSION['exh_unlock_' . (int) $exhibition['id']] = true;
+        return Response::redirect('/exhibitions/share/' . $token);
+    }
+
+    /** 展馆原生 SVG 二维码展签。 */
+    public function shareQr(Request $request, string $token): Response
+    {
+        $exhibition = ExhibitionService::findByShareToken($token);
+        if ($exhibition === null) {
+            throw new HttpException(404, '分享展馆不存在');
+        }
+        $shareUrl = rtrim((string) config('app.url', ''), '/') . url('/exhibitions/share/' . $token);
+        $svg = QrCode::svg($shareUrl, 220);
+        return new Response($svg, 200, [
+            'Content-Type' => 'image/svg+xml; charset=utf-8',
+            'Cache-Control' => 'private, no-store',
+        ]);
     }
 }

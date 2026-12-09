@@ -4,6 +4,7 @@ declare(strict_types=1);
 use App\Api\Api;
 use App\Api\Controllers\AuthController;
 use App\Api\Controllers\ClaimController;
+use App\Api\Controllers\EnhancementsV2Controller;
 use App\Api\Controllers\FamilyV2Controller;
 use App\Api\Controllers\ManageController;
 use App\Api\Controllers\MediaController;
@@ -95,4 +96,18 @@ return static function (Router $router): void {
     $router->get('/api/v1/families/{id}/exhibitions', Api::route([FamilyV2Controller::class, 'exhibitions']), ['api-auth']);
     $router->post('/api/v1/families/{id}/exhibitions', Api::route([FamilyV2Controller::class, 'createExhibition']), ['api-auth']);
     $router->post('/api/v1/exhibitions/{id}/publish', Api::route([FamilyV2Controller::class, 'publishExhibition']), ['api-auth']);
+
+    // v2.2.0 / v2.3.0 移动端与微信小程序对齐接口
+    $router->get('/api/v1/anniversaries/upcoming', Api::route([EnhancementsV2Controller::class, 'upcomingAnniversaries']), ['api-auth']);
+    $router->get('/api/v1/families/{id}/kinship', Api::route([EnhancementsV2Controller::class, 'kinship']), ['api-auth']);
+    $router->get('/api/v1/families/{id}/search', Api::route([EnhancementsV2Controller::class, 'search']), ['api-auth']);
+    $router->get('/api/v1/families/{id}/migration-map', Api::route([EnhancementsV2Controller::class, 'migrationMap']), ['api-auth']);
+    $router->get('/api/v1/families/{id}/heirlooms', Api::route([EnhancementsV2Controller::class, 'heirlooms']), ['api-auth']);
+    $router->post('/api/v1/families/{id}/heirlooms', Api::route([EnhancementsV2Controller::class, 'createHeirloom']), ['api-auth']);
+    $router->get('/api/v1/families/{id}/capsules', Api::route([EnhancementsV2Controller::class, 'capsules']), ['api-auth']);
+    $router->post('/api/v1/families/{id}/capsules', Api::route([EnhancementsV2Controller::class, 'createCapsule']), ['api-auth']);
+    $router->get('/api/v1/archives/{id}/voice-notes', Api::route([EnhancementsV2Controller::class, 'voiceNotes']), ['api-auth']);
+    $router->post('/api/v1/archives/{id}/voice-notes', Api::route([EnhancementsV2Controller::class, 'createVoiceNote']), ['api-auth']);
+    $router->get('/api/v1/memorials/{slug}/private-letters', Api::route([EnhancementsV2Controller::class, 'privateLetters']), ['api-auth']);
+    $router->post('/api/v1/memorials/{slug}/private-letters', Api::route([EnhancementsV2Controller::class, 'createPrivateLetter']), ['api-auth']);
 };

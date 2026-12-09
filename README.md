@@ -1,4 +1,4 @@
-# 云叙台 YunXuTai v2.2.0
+# 云叙台 YunXuTai v2.3.0
 
 [![CI](https://github.com/yaoyongli1974-dotcom/yunxutai/actions/workflows/ci.yml/badge.svg)](https://github.com/yaoyongli1974-dotcom/yunxutai/actions/workflows/ci.yml)
 
@@ -70,6 +70,6 @@ php bin/ai-workflow-worker.php --limit=5 --max-runtime=300 --once
 常驻部署参考 `deploy/ai-workflow-worker.service`（systemd）。旧版 `bin/ai-worker.php` 仅处理现有 AiJob，不执行 2.0 工作流。
 
 ## 版本与许可
-当前版本：v2.2.0（农历/公历忌日与传统节气提醒、亲友免注册记忆征集与审核、纯 PHP SVG 纪念海报与可打印纪念册、接任保管人与全量离线 ZIP 导出、私密家书与线上追思会归档、老照片语音旁白录音、交互式世系分层图与亲属称谓推算、AI 事实一键入轴/多家书批量建单/家族年度记忆年记、专项服务交付样例与透明报价确认、账号邮箱验证与微信解绑、运维治理台与机构管理后台）。历史版本见 Releases：v2.1.9、v2.1.8、v2.1.7、v2.1.6、v2.1.5、v2.1.4、v2.1.3、v2.1.2、v2.1.1、v2.1.0、v2.0.0（基于 `784bc2b`）、v2.0.0-rc1、v1.0.0。
+当前版本：v2.3.0（微信小程序与 `/api/v1` 全量对齐、适老化大字模式与语音朗读、PWA 桌面安装与弱网缓存、家族记忆统一全文检索、GEDCOM 5.5.1 双向导入导出与 CSV 批量导入、离线 SVG 家族迁徙足迹地脉图、传家宝器物馆、时间胶囊未来寄语信、沉浸式章节数字展馆与口令分享、核验证件防挪用水印与定时脱敏、高敏操作双人共审护栏、纯 PHP 原生异地 S3/OSS 加密备份同步）。历史版本见 Releases：v2.2.0、v2.1.9、v2.1.8、v2.1.7、v2.1.6、v2.1.5、v2.1.4、v2.1.3、v2.1.2、v2.1.1、v2.1.0、v2.0.0（基于 `784bc2b`）、v2.0.0-rc1、v1.0.0。
 本仓库为专有/内部代码，仅公开审阅，详见 `LICENSE`；安全披露见 `SECURITY.md`。
 根目录 `需求.md` 为早期产品设计草稿，商业化设想不代表已实现功能。

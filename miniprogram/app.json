@@ -17,7 +17,10 @@
     "pages/ai/workflow",
     "pages/invitations/accept",
     "pages/archives/list",
-    "pages/notifications/list"
+    "pages/notifications/list",
+    "pages/anniversaries/index",
+    "pages/voice-note/record",
+    "pages/family-tools/index"
   ],
   "window": {
     "navigationBarTitleText": "云叙台",

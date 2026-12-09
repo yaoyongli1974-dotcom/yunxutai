@@ -1,0 +1,24 @@
+{
+  "name": "云叙台 · 家族记忆与长期纪念平台",
+  "short_name": "云叙台",
+  "description": "为逝去的亲人建立一座安静的纪念馆，记录家族世系与数字记忆。",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f6f1e7",
+  "theme_color": "#5d6f55",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "/assets/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/favicon.ico",
+      "sizes": "32x32",
+      "type": "image/x-icon"
+    }
+  ]
+}

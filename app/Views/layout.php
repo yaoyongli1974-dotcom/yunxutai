@@ -43,6 +43,8 @@ $canonicalUrl = $canonical ?? ($isNoindex ? null : canonical_url());
     <meta name="twitter:title" content="<?= e($shareTitle) ?>">
     <meta name="twitter:description" content="<?= e($shareDescription) ?>">
     <meta name="twitter:image" content="<?= e($shareImage) ?>">
+    <meta name="theme-color" content="#5d6f55">
+    <link rel="manifest" href="<?= e(url('/manifest.json')) ?>">
     <link rel="icon" type="image/svg+xml" href="<?= e(asset('favicon.svg')) ?>">
     <link rel="icon" href="<?= e(url('/favicon.ico')) ?>" sizes="32x32">
     <link rel="stylesheet" href="<?= e(asset('css/app.css')) ?>">
@@ -88,6 +90,7 @@ $canonicalUrl = $canonical ?? ($isNoindex ? null : canonical_url());
                 <a href="<?= e(url('/login')) ?>"<?= $navCurrent('/login') ?>>登录</a>
                 <a class="button button--small" href="<?= e(url('/register')) ?>">创建纪念馆</a>
             <?php endif; ?>
+            <button type="button" class="elder-toggle" data-elder-toggle aria-pressed="false" title="切换适老化大字高对比模式">大字模式</button>
         </nav>
     </div>
 </header>

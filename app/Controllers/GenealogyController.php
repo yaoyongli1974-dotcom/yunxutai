@@ -13,6 +13,7 @@ use App\Core\Response;
 use App\Core\View;
 use App\Services\FamilyService;
 use App\Services\GenealogyService;
+use App\Services\GenealogyTransferService;
 use App\Services\KinshipService;
 
 final class GenealogyController
@@ -146,5 +147,99 @@ final class GenealogyController
             Flash::error($e->getMessage());
         }
         return Response::redirect('/families/' . $familyId . '/persons/' . (int) $personId);
+    }
+
+    /** GEDCOM 与 CSV 导入导出工作台页面。 */
+    public function transfer(Request $request, string $id): Response
+    {
+        $familyId = (int) $id;
+        $family = $this->family($request, $familyId, 'family.view');
+        return View::render('family/transfer', [
+            'title' => '家谱标准格式导入导出',
+            'family' => $family,
+            'canEdit' => Policy::can('person.edit', ['family_id' => $familyId, 'family' => $family], Auth::user()),
+            'preview' => null,
+            'noindex' => true,
+        ]);
+    }
+
+    /** 下载标准 GEDCOM 5.5.1 (.ged) 文件。 */
+    public function exportGedcom(Request $request, string $id): Response
+    {
+        $familyId = (int) $id;
+        $family = $this->family($request, $familyId, 'family.view');
+        $ged = GenealogyTransferService::exportGedcom(Auth::user(), $familyId);
+        $filename = preg_replace('/[^a-zA-Z0-9_-]+/', '-', (string) ($family['slug'] ?? ('family-' . $familyId))) . '.ged';
+        return new Response($ged, 200, [
+            'Content-Type' => 'text/plain; charset=utf-8',
+            'Content-Disposition' => 'attachment; filename="' . $filename . '"',
+            'Cache-Control' => 'private, no-store',
+        ]);
+    }
+
+    /** 导入 GEDCOM（支持粘贴文本或上传 .ged 文件，支持预览与正式提交）。 */
+    public function importGedcom(Request $request, string $id): Response
+    {
+        Csrf::verify($request);
+        $familyId = (int) $id;
+        $family = $this->family($request, $familyId, 'person.edit');
+        $content = $this->readUploadOrText($request, 'gedcom_file', 'gedcom_text');
+        $dryRun = $request->bool('dry_run');
+
+        try {
+            $res = GenealogyTransferService::importGedcom(Auth::user(), $familyId, $content, $dryRun);
+            if ($dryRun) {
+                return View::render('family/transfer', [
+                    'title' => '家谱标准格式导入导出',
+                    'family' => $family,
+                    'canEdit' => true,
+                    'preview' => ['format' => 'GEDCOM'] + $res,
+                    'noindex' => true,
+                ]);
+            }
+            Flash::success(sprintf('GEDCOM 导入完成：新增人物 %d 位，提交待审核关系 %d 条。', (int) $res['imported_persons'], (int) $res['imported_relations']));
+        } catch (HttpException $e) {
+            Flash::error($e->getMessage());
+        }
+        return Response::redirect('/families/' . $familyId . '/genealogy/transfer');
+    }
+
+    /** 批量导入 CSV（支持预览与正式提交）。 */
+    public function importCsv(Request $request, string $id): Response
+    {
+        Csrf::verify($request);
+        $familyId = (int) $id;
+        $family = $this->family($request, $familyId, 'person.edit');
+        $content = $this->readUploadOrText($request, 'csv_file', 'csv_text');
+        $dryRun = $request->bool('dry_run');
+
+        try {
+            $res = GenealogyTransferService::importCsv(Auth::user(), $familyId, $content, $dryRun);
+            if ($dryRun) {
+                return View::render('family/transfer', [
+                    'title' => '家谱标准格式导入导出',
+                    'family' => $family,
+                    'canEdit' => true,
+                    'preview' => ['format' => 'CSV'] + $res,
+                    'noindex' => true,
+                ]);
+            }
+            Flash::success(sprintf('CSV 批量导入完成：新增人物 %d 位，提交待审核关系 %d 条。', (int) $res['imported_persons'], (int) $res['imported_relations']));
+        } catch (HttpException $e) {
+            Flash::error($e->getMessage());
+        }
+        return Response::redirect('/families/' . $familyId . '/genealogy/transfer');
+    }
+
+    private function readUploadOrText(Request $request, string $fileKey, string $textKey): string
+    {
+        $file = $request->files[$fileKey] ?? null;
+        if (is_array($file) && (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK && !empty($file['tmp_name'])) {
+            if ((int) ($file['size'] ?? 0) > 2097152) {
+                throw new HttpException(422, '导入文件不能超过 2 MB');
+            }
+            return (string) file_get_contents((string) $file['tmp_name']);
+        }
+        return (string) $request->input($textKey, '');
     }
 }

@@ -15,6 +15,7 @@ use App\Core\Storage;
 use App\Core\View;
 use App\Models\Memorial;
 use App\Models\Verification;
+use App\Services\VerificationSecurityService;
 
 final class VerificationController
 {
@@ -93,8 +94,16 @@ final class VerificationController
             return $render(['document' => $e->getMessage()], $request->post);
         }
 
+        $absProof = Storage::verificationAbsolute($stored['disk_path']);
+        $watermarked = false;
+        $proofSha256 = null;
+        if ($absProof !== null && is_file($absProof)) {
+            $watermarked = VerificationSecurityService::applyWatermark($absProof, (string) $stored['mime']);
+            $proofSha256 = (string) hash_file('sha256', $absProof);
+        }
+
         try {
-            Verification::create([
+            $verificationId = Verification::create([
                 'memorial_id' => $memorialId,
                 'submitted_by' => (int) Auth::user()['id'],
                 'method' => $method,
@@ -104,6 +113,14 @@ final class VerificationController
                 'document_mime' => $stored['mime'],
                 'document_size' => $stored['size_bytes'],
             ]);
+            try {
+                \App\Core\Db::update('memorial_verifications', [
+                    'watermarked' => $watermarked ? 1 : 0,
+                    'proof_sha256' => $proofSha256,
+                ], 'id = ?', [$verificationId]);
+            } catch (\Throwable) {
+                // 兼容迁移前结构
+            }
             Memorial::update($memorialId, [
                 'verification_status' => 'pending',
                 'verification_method' => $method,

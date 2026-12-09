@@ -29,6 +29,7 @@ use App\Controllers\FamilyController;
 use App\Controllers\FamilyPersonController;
 use App\Controllers\GatheringController;
 use App\Controllers\GenealogyController;
+use App\Controllers\HeirloomController;
 use App\Controllers\HomeController;
 use App\Controllers\InvitationController;
 use App\Controllers\Manage\AiController as ManageAiController;
@@ -43,6 +44,7 @@ use App\Controllers\MediaController;
 use App\Controllers\MemorialController;
 use App\Controllers\PageController;
 use App\Controllers\ReportController;
+use App\Controllers\TimeCapsuleController;
 use App\Controllers\TributeController;
 use App\Core\Response;
 use App\Core\Router;
@@ -137,6 +139,18 @@ $router->post('/families/{id}/leave', [FamilyController::class, 'leave'], ['auth
 $router->post('/families/{id}/export-zip', [ManageStewardshipController::class, 'exportFamily'], ['auth']);
 $router->get('/families/{id}/chronicle', [FamilyController::class, 'chronicle'], ['auth']);
 $router->post('/families/{id}/chronicle/archive', [FamilyController::class, 'archiveChronicle'], ['auth']);
+$router->get('/families/{id}/search', [FamilyController::class, 'search'], ['auth']);
+$router->get('/families/{id}/migration-map', [FamilyController::class, 'migrationMap'], ['auth']);
+$router->get('/families/{id}/heirlooms', [HeirloomController::class, 'index'], ['auth']);
+$router->post('/families/{id}/heirlooms', [HeirloomController::class, 'store'], ['auth']);
+$router->post('/families/{id}/heirlooms/{heirloomId}/archive', [HeirloomController::class, 'archive'], ['auth']);
+$router->get('/families/{id}/capsules', [TimeCapsuleController::class, 'index'], ['auth']);
+$router->post('/families/{id}/capsules', [TimeCapsuleController::class, 'store'], ['auth']);
+$router->post('/families/{id}/capsules/{capsuleId}/revoke', [TimeCapsuleController::class, 'revoke'], ['auth']);
+$router->get('/families/{id}/approvals', [FamilyController::class, 'approvals'], ['auth']);
+$router->post('/families/{id}/approvals/toggle', [FamilyController::class, 'toggleDualApproval'], ['auth']);
+$router->post('/families/{id}/approvals', [FamilyController::class, 'proposeApproval'], ['auth']);
+$router->post('/families/{id}/approvals/{approvalId}/review', [FamilyController::class, 'reviewApproval'], ['auth']);
 
 $router->get('/families/{id}/persons', [FamilyPersonController::class, 'index'], ['auth']);
 $router->get('/families/{id}/persons/new', [FamilyPersonController::class, 'create'], ['auth']);
@@ -151,6 +165,10 @@ $router->post('/families/{id}/persons/{personId}/branch', [GenealogyController::
 
 $router->get('/families/{id}/genealogy', [GenealogyController::class, 'index'], ['auth']);
 $router->get('/families/{id}/genealogy/graph', [GenealogyController::class, 'graph'], ['auth']);
+$router->get('/families/{id}/genealogy/transfer', [GenealogyController::class, 'transfer'], ['auth']);
+$router->get('/families/{id}/genealogy/export.ged', [GenealogyController::class, 'exportGedcom'], ['auth']);
+$router->post('/families/{id}/genealogy/import-gedcom', [GenealogyController::class, 'importGedcom'], ['auth']);
+$router->post('/families/{id}/genealogy/import-csv', [GenealogyController::class, 'importCsv'], ['auth']);
 $router->post('/families/{id}/genealogy/relationships', [GenealogyController::class, 'submit'], ['auth']);
 $router->post('/families/{id}/genealogy/relationships/{relationId}/review', [GenealogyController::class, 'review'], ['auth']);
 $router->post('/families/{id}/genealogy/relationships/{relationId}/revoke', [GenealogyController::class, 'revoke'], ['auth']);
@@ -238,8 +256,14 @@ $router->post('/families/{id}/timeline', [TimelineController::class, 'store'], [
 $router->post('/family-events/{id}/archive', [TimelineController::class, 'archive'], ['auth']);
 $router->get('/families/{id}/exhibitions', [ExhibitionController::class, 'index'], ['auth']);
 $router->post('/families/{id}/exhibitions', [ExhibitionController::class, 'store'], ['auth']);
+$router->get('/exhibitions/share/{token}/qr.svg', [ExhibitionController::class, 'shareQr']);
+$router->get('/exhibitions/share/{token}', [ExhibitionController::class, 'viewShared']);
+$router->post('/exhibitions/share/{token}/unlock', [ExhibitionController::class, 'unlockShared']);
 $router->get('/exhibitions/{id}', [ExhibitionController::class, 'show'], ['auth']);
 $router->post('/exhibitions/{id}/items', [ExhibitionController::class, 'addItem'], ['auth']);
+$router->post('/exhibitions/{id}/chapters', [ExhibitionController::class, 'addChapter'], ['auth']);
+$router->post('/exhibitions/{id}/share', [ExhibitionController::class, 'createShare'], ['auth']);
+$router->post('/exhibitions/{id}/share/revoke', [ExhibitionController::class, 'revokeShare'], ['auth']);
 $router->post('/exhibitions/{id}/publish', [ExhibitionController::class, 'publish'], ['auth']);
 $router->post('/exhibitions/{id}/offline', [ExhibitionController::class, 'offline'], ['auth']);
 $router->get('/notifications', [NotificationController::class, 'index'], ['auth']);
@@ -316,6 +340,7 @@ $router->get('/admin/governance', [AdminGovernanceController::class, 'index'], [
 $router->post('/admin/governance/provider-requests/{requestId}/reconcile', [AdminGovernanceController::class, 'reconcileProvider'], ['admin']);
 $router->post('/admin/governance/file-approvals', [AdminGovernanceController::class, 'issueFileApproval'], ['admin']);
 $router->post('/admin/governance/file-approvals/revoke', [AdminGovernanceController::class, 'revokeFileApproval'], ['admin']);
+$router->post('/admin/governance/verification-proofs/purge', [AdminGovernanceController::class, 'purgeVerificationProofs'], ['admin']);
 
 $router->get('/admin/institutions', [AdminInstitutionController::class, 'index'], ['admin']);
 $router->post('/admin/institutions', [AdminInstitutionController::class, 'create'], ['admin']);

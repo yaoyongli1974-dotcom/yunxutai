@@ -71,6 +71,16 @@ final class FamilyPersonService
      * @param list<array<string,mixed>> $rows
      * @return list<array<string,mixed>>
      */
+    /** @return list<array<string,mixed>> */
+    public static function listVisible(?array $user, int $familyId): array
+    {
+        $rows = Db::fetchAll(
+            'SELECT * FROM family_persons WHERE family_id = ? AND deleted_at IS NULL ORDER BY id ASC LIMIT 500',
+            [$familyId]
+        );
+        return self::visibleRows($user, $rows);
+    }
+
     public static function visibleRows(?array $user, array $rows): array
     {
         if ($rows === []) {

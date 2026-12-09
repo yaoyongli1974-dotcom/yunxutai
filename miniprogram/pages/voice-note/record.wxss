@@ -1,0 +1,13 @@
+.page { padding: 28rpx; }
+.head { margin-bottom: 24rpx; }
+.title { display: block; font-size: 38rpx; font-weight: 600; color: #272119; }
+.sub { display: block; font-size: 26rpx; color: #6c6257; margin-top: 8rpx; }
+.card { background: #fff; border: 1px solid #decfba; border-radius: 10rpx; padding: 24rpx; margin-bottom: 18rpx; }
+.input { border: 1px solid #decfba; padding: 16rpx; border-radius: 8rpx; margin-bottom: 16rpx; font-size: 30rpx; }
+.textarea { width: 100%; height: 150rpx; border: 1px solid #decfba; padding: 16rpx; border-radius: 8rpx; box-sizing: border-box; margin-bottom: 20rpx; font-size: 28rpx; }
+.rec-btn { background: #5d6f55; color: #fff; font-size: 32rpx; padding: 16rpx 0; border-radius: 10rpx; margin-bottom: 14rpx; }
+.rec-btn--active { background: #9c3d33; }
+.sub-btn { background: #f6f1e7; color: #272119; border: 1px solid #c8b89e; font-size: 28rpx; }
+.section-title { font-size: 30rpx; color: #272119; font-weight: 500; margin: 20rpx 0 12rpx; }
+.card-title { display: block; font-size: 30rpx; font-weight: 500; }
+.card-meta { display: block; font-size: 26rpx; color: #6c6257; margin-top: 8rpx; }

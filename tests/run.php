@@ -4306,6 +4306,9 @@ require __DIR__ . '/integration/four-feature-enhancements.php';
 echo "\n[其余九项完整功能（模块 A–G）集成测试]\n";
 require __DIR__ . '/integration/remaining-features-e2e.php';
 
+echo "\n[v2.3.0 十二项深度增强功能集成测试]\n";
+require __DIR__ . '/integration/v230-twelve-features-e2e.php';
+
 echo "\n========== 结果 ==========\n";
 echo "通过：{$passed}，失败：{$failed}\n";
 if ($failed > 0) {

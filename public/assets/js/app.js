@@ -82,5 +82,75 @@
                 window.print();
             });
         });
+
+        // 适老化大字模式（持久化到 localStorage）
+        var elderKey = 'yxt_elder_mode';
+        var applyElder = function (enabled) {
+            document.documentElement.classList.toggle('elder-mode', enabled);
+            document.querySelectorAll('[data-elder-toggle]').forEach(function (b) {
+                b.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+                b.textContent = enabled ? '标准字号' : '大字模式';
+            });
+        };
+        try {
+            if (window.localStorage.getItem(elderKey) === '1') {
+                applyElder(true);
+            }
+        } catch (e) { /* 忽略 */ }
+        document.querySelectorAll('[data-elder-toggle]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                var next = !document.documentElement.classList.contains('elder-mode');
+                applyElder(next);
+                try { window.localStorage.setItem(elderKey, next ? '1' : '0'); } catch (e) { /* 忽略 */ }
+            });
+        });
+
+        // 浏览器原生语音朗读（Web Speech API，支持生平/纪念文章/年记无障碍收听）
+        var synth = window.speechSynthesis || null;
+        var activeTtsBtn = null;
+        var resetTtsBtn = function (b) {
+            if (!b) return;
+            b.textContent = b.getAttribute('data-tts-label') || '语音朗读';
+            b.setAttribute('aria-pressed', 'false');
+        };
+        document.querySelectorAll('[data-tts-btn]').forEach(function (btn) {
+            if (!synth || typeof window.SpeechSynthesisUtterance !== 'function') {
+                btn.hidden = true;
+                return;
+            }
+            btn.setAttribute('data-tts-label', btn.textContent || '语音朗读');
+            btn.addEventListener('click', function () {
+                var selector = btn.getAttribute('data-tts-target') || '';
+                var target = selector ? document.querySelector(selector) : null;
+                if (!target) return;
+                if (activeTtsBtn === btn && synth.speaking) {
+                    synth.cancel();
+                    resetTtsBtn(btn);
+                    activeTtsBtn = null;
+                    return;
+                }
+                synth.cancel();
+                resetTtsBtn(activeTtsBtn);
+                var text = (target.textContent || '').replace(/\s+/g, ' ').trim();
+                if (!text) return;
+                var utter = new window.SpeechSynthesisUtterance(text.slice(0, 6000));
+                utter.lang = 'zh-CN';
+                utter.rate = 0.95;
+                utter.onend = function () { resetTtsBtn(btn); activeTtsBtn = null; };
+                utter.onerror = function () { resetTtsBtn(btn); activeTtsBtn = null; };
+                activeTtsBtn = btn;
+                btn.textContent = '停止朗读';
+                btn.setAttribute('aria-pressed', 'true');
+                synth.speak(utter);
+            });
+        });
+        window.addEventListener('beforeunload', function () {
+            if (synth && synth.speaking) synth.cancel();
+        });
+
+        // PWA Service Worker 注册（弱网缓存公开静态资源）
+        if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
+            navigator.serviceWorker.register('/sw.js').catch(function () {});
+        }
     });
 })();

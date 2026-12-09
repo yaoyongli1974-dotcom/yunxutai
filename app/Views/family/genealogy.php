@@ -13,7 +13,10 @@
             <p class="eyebrow">家族谱系</p>
             <h1 style="margin-bottom:0;"><?= e($family['name']) ?> · 世系与亲属称谓</h1>
         </div>
-        <a class="button button--small button--ghost" href="<?= e(url('/families/' . (int) $family['id'])) ?>">返回家族空间</a>
+        <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+            <a class="button button--small button--ghost" href="<?= e(url('/families/' . (int) $family['id'] . '/genealogy/transfer')) ?>">GEDCOM / CSV 导入导出</a>
+            <a class="button button--small button--ghost" href="<?= e(url('/families/' . (int) $family['id'])) ?>">返回家族空间</a>
+        </div>
     </div>
     <?php if ($tree['truncated']): ?><div class="notice-card"><p>人物较多，已按限制截取部分节点，请按人物定位查看局部谱系。</p></div><?php endif; ?>
 

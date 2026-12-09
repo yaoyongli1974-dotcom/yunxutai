@@ -33,8 +33,13 @@
         <a class="card" href="<?= e(url('/families/' . (int) $family['id'] . '/ai')) ?>"><h2>AI 记忆工坊</h2><p class="small">OCR、语音转写、口述史与传记草稿，均经人工审核入库。</p></a>
         <a class="card" href="<?= e(url('/families/' . (int) $family['id'] . '/timeline')) ?>"><h2>家族时间轴</h2><p class="small">记录家族大事、迁徙历程与纪念日，保留来源追踪。</p></a>
         <a class="card" href="<?= e(url('/families/' . (int) $family['id'] . '/chronicle')) ?>"><h2>家族记忆年记</h2><p class="small">按自然年汇集家族新增档案、大事与追思记忆，可打印或归档。</p></a>
-        <a class="card" href="<?= e(url('/families/' . (int) $family['id'] . '/exhibitions')) ?>"><h2>数字展馆</h2><p class="small">按专题策展家族档案与人物，发布前复核展品权限。</p></a>
+        <a class="card" href="<?= e(url('/families/' . (int) $family['id'] . '/search')) ?>"><h2>统一全文检索</h2><p class="small">按关键词、年代、人物与地点跨模块检索全部可见家族记忆。</p></a>
+        <a class="card" href="<?= e(url('/families/' . (int) $family['id'] . '/migration-map')) ?>"><h2>迁徙足迹图</h2><p class="small">离线绘制家族祖籍与跨代省市迁徙路线，保护家族地点隐私。</p></a>
+        <a class="card" href="<?= e(url('/families/' . (int) $family['id'] . '/heirlooms')) ?>"><h2>传家宝器物馆</h2><p class="small">为勋章、怀表、家训牌匾等老物件记录材质、保管人与流传脉络。</p></a>
+        <a class="card" href="<?= e(url('/families/' . (int) $family['id'] . '/capsules')) ?>"><h2>时间胶囊</h2><p class="small">封存写给未来某一日的家书与嘱托，到期自动向家人拆封。</p></a>
+        <a class="card" href="<?= e(url('/families/' . (int) $family['id'] . '/exhibitions')) ?>"><h2>数字展馆</h2><p class="small">按章节策展家族档案与人物，支持口令分享与二维码展签。</p></a>
         <?php if ($canManage): ?>
+            <a class="card" href="<?= e(url('/families/' . (int) $family['id'] . '/approvals')) ?>"><h2>双人共审护栏</h2><p class="small">为高敏家族变更启用双人复核审批，防止单一账号误操作。</p></a>
             <a class="card" href="<?= e(url('/families/' . (int) $family['id'] . '/members')) ?>"><h2>成员管理</h2><p class="small">邀请亲属，分配与管理角色。</p></a>
             <a class="card" href="<?= e(url('/families/' . (int) $family['id'] . '/edit')) ?>"><h2>家族资料</h2><p class="small">修改名称、简介与可见范围。</p></a>
         <?php endif; ?>

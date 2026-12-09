@@ -161,6 +161,106 @@ final class ExhibitionService
         Audit::log('exhibition.offline', 'exhibition', $id, [], (int) ($user['id'] ?? 0));
     }
 
+    /** @return list<array{id:string, title:string, subtitle:string, body:string, narration:string}> */
+    public static function chapters(array $exhibition): array
+    {
+        $raw = (string) ($exhibition['chapters_json'] ?? '');
+        if ($raw === '') {
+            return [];
+        }
+        $decoded = json_decode($raw, true);
+        return is_array($decoded) ? array_values($decoded) : [];
+    }
+
+    /** 为数字展馆新增一个沉浸式策展章节（支持导览旁白）。 */
+    public static function addChapter(?array $user, int $exhibitionId, array $data): array
+    {
+        $exhibition = self::find($exhibitionId);
+        if ($exhibition === null) {
+            throw new HttpException(404, '展馆不存在');
+        }
+        Policy::require('exhibition.edit', ['family_id' => (int) $exhibition['family_id'], 'resource' => null], $user);
+        $title = trim((string) ($data['title'] ?? ''));
+        if ($title === '' || mb_strlen($title) > 160) {
+            throw new HttpException(422, '请填写章节标题（160 字以内）');
+        }
+        $chapters = self::chapters($exhibition);
+        if (count($chapters) >= 20) {
+            throw new HttpException(422, '单个展馆最多添加 20 个章节');
+        }
+        $chapter = [
+            'id' => bin2hex(random_bytes(6)),
+            'title' => $title,
+            'subtitle' => mb_substr(trim((string) ($data['subtitle'] ?? '')), 0, 200),
+            'body' => mb_substr(trim((string) ($data['body'] ?? '')), 0, 5000),
+            'narration' => mb_substr(trim((string) ($data['narration'] ?? '')), 0, 2000),
+        ];
+        $chapters[] = $chapter;
+        Db::update('exhibitions', [
+            'chapters_json' => json_encode($chapters, JSON_UNESCAPED_UNICODE),
+        ], 'id = ?', [$exhibitionId]);
+        Audit::log('exhibition.chapter.added', 'exhibition', $exhibitionId, ['chapter_title' => $title], (int) ($user['id'] ?? 0));
+        return $chapter;
+    }
+
+    /** 生成一次性展示的分享令牌链接（支持可选访问口令），仅存 SHA-256 哈希。 */
+    public static function createShareLink(?array $user, int $exhibitionId, ?string $passcode = null): array
+    {
+        $exhibition = self::find($exhibitionId);
+        if ($exhibition === null) {
+            throw new HttpException(404, '展馆不存在');
+        }
+        Policy::require('exhibition.publish', ['family_id' => (int) $exhibition['family_id'], 'resource' => null], $user);
+        if ((string) $exhibition['status'] !== 'published') {
+            throw new HttpException(422, '请先发布展馆后再生成分享链接');
+        }
+
+        $token = bin2hex(random_bytes(24));
+        $passcode = trim((string) ($passcode ?? ''));
+        $passHash = $passcode !== '' ? password_hash($passcode, PASSWORD_DEFAULT) : null;
+        Db::update('exhibitions', [
+            'share_token_hash' => hash('sha256', $token),
+            'access_passcode_hash' => $passHash,
+        ], 'id = ?', [$exhibitionId]);
+        Audit::log('exhibition.share.created', 'exhibition', $exhibitionId, ['has_passcode' => $passHash !== null], (int) ($user['id'] ?? 0));
+        return ['token' => $token, 'has_passcode' => $passHash !== null];
+    }
+
+    public static function revokeShareLink(?array $user, int $exhibitionId): void
+    {
+        $exhibition = self::find($exhibitionId);
+        if ($exhibition === null) {
+            throw new HttpException(404, '展馆不存在');
+        }
+        Policy::require('exhibition.publish', ['family_id' => (int) $exhibition['family_id'], 'resource' => null], $user);
+        Db::update('exhibitions', [
+            'share_token_hash' => null,
+            'access_passcode_hash' => null,
+        ], 'id = ?', [$exhibitionId]);
+        Audit::log('exhibition.share.revoked', 'exhibition', $exhibitionId, [], (int) ($user['id'] ?? 0));
+    }
+
+    public static function findByShareToken(string $token): ?array
+    {
+        $token = trim($token);
+        if (!preg_match('/^[0-9a-f]{48}$/', $token)) {
+            return null;
+        }
+        return Db::fetch(
+            "SELECT * FROM exhibitions WHERE share_token_hash = ? AND status = 'published' LIMIT 1",
+            [hash('sha256', $token)]
+        );
+    }
+
+    public static function verifyPasscode(array $exhibition, string $passcode): bool
+    {
+        $hash = (string) ($exhibition['access_passcode_hash'] ?? '');
+        if ($hash === '') {
+            return true;
+        }
+        return password_verify(trim($passcode), $hash);
+    }
+
     /** 编辑期按编辑者视角校验内容归属与可见性。 */
     private static function itemAccessible(?array $user, int $familyId, string $type, int $itemId): bool
     {

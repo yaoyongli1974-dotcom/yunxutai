@@ -220,6 +220,22 @@ function listNotifications() { return request.get(BASE + '/notifications'); }
 function readNotification(id) { return request.post(BASE + '/notifications/' + idPath(id) + '/read'); }
 function readAllNotifications() { return request.post(BASE + '/notifications/read-all'); }
 
+/* ------------------------------------------------------------------ */
+/*  v2.2.0 / v2.3.0 增强能力接口                                        */
+/* ------------------------------------------------------------------ */
+function getUpcomingAnniversaries(days) { return request.get(BASE + '/anniversaries/upcoming' + query({ days: days || 30 })); }
+function getKinship(familyId, focusId) { return request.get(BASE + '/families/' + idPath(familyId) + '/kinship' + query({ focus: focusId })); }
+function searchFamily(familyId, params) { return request.get(BASE + '/families/' + idPath(familyId) + '/search' + query(params || {})); }
+function getMigrationMap(familyId) { return request.get(BASE + '/families/' + idPath(familyId) + '/migration-map'); }
+function listHeirlooms(familyId) { return request.get(BASE + '/families/' + idPath(familyId) + '/heirlooms'); }
+function createHeirloom(familyId, payload) { return request.post(BASE + '/families/' + idPath(familyId) + '/heirlooms', payload); }
+function listCapsules(familyId) { return request.get(BASE + '/families/' + idPath(familyId) + '/capsules'); }
+function createCapsule(familyId, payload) { return request.post(BASE + '/families/' + idPath(familyId) + '/capsules', payload); }
+function listVoiceNotes(archiveId) { return request.get(BASE + '/archives/' + idPath(archiveId) + '/voice-notes'); }
+function createVoiceNote(archiveId, payload) { return request.post(BASE + '/archives/' + idPath(archiveId) + '/voice-notes', payload); }
+function listPrivateLetters(slug) { return request.get(BASE + '/memorials/' + encodeURIComponent(String(slug)) + '/private-letters'); }
+function createPrivateLetter(slug, payload) { return request.post(BASE + '/memorials/' + encodeURIComponent(String(slug)) + '/private-letters', payload); }
+
 module.exports = {
   // auth
   login: login,
@@ -268,4 +284,17 @@ module.exports = {
   listNotifications: listNotifications,
   readNotification: readNotification,
   readAllNotifications: readAllNotifications,
+  // v2.2.0 / v2.3.0
+  getUpcomingAnniversaries: getUpcomingAnniversaries,
+  getKinship: getKinship,
+  searchFamily: searchFamily,
+  getMigrationMap: getMigrationMap,
+  listHeirlooms: listHeirlooms,
+  createHeirloom: createHeirloom,
+  listCapsules: listCapsules,
+  createCapsule: createCapsule,
+  listVoiceNotes: listVoiceNotes,
+  createVoiceNote: createVoiceNote,
+  listPrivateLetters: listPrivateLetters,
+  createPrivateLetter: createPrivateLetter,
 };
