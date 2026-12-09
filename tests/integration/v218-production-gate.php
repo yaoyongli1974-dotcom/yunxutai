@@ -386,7 +386,8 @@ test('V218P-X：受控签发工具缺密钥/非法字段/重复证据必须拒�
     $registry = $dir . '/registry.jsonl';
     $outFile = $dir . '/evidence.json';
     $run = static function (string $prefix) use ($tool, $args, $outFile, $registry): array {
-        $command = $prefix . ' ' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($tool)
+        // 测试中显式构造主分支上下文，避免在 Tag 推送触发的 CI 中被宿主 GITHUB_REF=refs/tags/* 污染正向签发用例。
+        $command = 'GITHUB_REF=refs/heads/main ' . $prefix . ' ' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($tool)
             . ' ' . $args . ' --out=' . escapeshellarg($outFile) . ' --registry=' . escapeshellarg($registry) . ' 2>&1';
         $lines = [];
         $code = 1;
@@ -409,7 +410,7 @@ test('V218P-X：受控签发工具缺密钥/非法字段/重复证据必须拒�
         $duplicate = $run('PRODUCTION_EVIDENCE_HMAC_KEY=' . escapeshellarg($key));
         check($duplicate['code'] !== 0, '重复 evidence_id 必须拒绝：' . $duplicate['out']);
         unlink($outFile);
-        $badCommand = 'PRODUCTION_EVIDENCE_HMAC_KEY=' . escapeshellarg($key) . ' '
+        $badCommand = 'GITHUB_REF=refs/heads/main PRODUCTION_EVIDENCE_HMAC_KEY=' . escapeshellarg($key) . ' '
             . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($tool) . ' '
             . str_replace('--approval-status=approved', '--approval-status=pending', $args)
             . ' --out=' . escapeshellarg($outFile) . ' --registry=' . escapeshellarg($registry) . ' 2>&1';

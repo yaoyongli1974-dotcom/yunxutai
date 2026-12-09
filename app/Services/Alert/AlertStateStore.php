@@ -34,10 +34,12 @@ final class AlertStateStore
                 return $callback();
             } catch (\PDOException $e) {
                 $code = (int) ($e->errorInfo[1] ?? 0);
-                if (!in_array($code, [1205, 1213, 1020, 3572], true) || $attempt >= 20) {
+                $sqlState = (string) ($e->errorInfo[0] ?? '');
+                $retryable = in_array($code, [1205, 1213, 1020, 3572], true) || $sqlState === '40001';
+                if (!$retryable || $attempt >= 30) {
                     throw $e;
                 }
-                usleep(random_int(2000, 20000) * $attempt);
+                usleep(min(120000, random_int(3000, 20000) * $attempt));
             }
         }
     }
@@ -85,17 +87,22 @@ final class AlertStateStore
         $workerId = bin2hex(random_bytes(8));
         $stamp = date('Y-m-d H:i:s', $now);
         // Worker 崩溃恢复：租约过期的领取自动回到 pending，避免事件永久卡在 processing。
-        Db::query(
-            "UPDATE alert_outbox SET status = 'pending', locked_by = NULL, locked_until = NULL
-             WHERE status = 'processing' AND locked_until < ?",
-            [$stamp]
-        );
-        $rows = Db::fetchAll(
-            "SELECT * FROM alert_outbox
-             WHERE status = 'pending' AND next_retry_at <= ?
-             ORDER BY (type = 'firing') DESC, id ASC LIMIT 25",
-            [$stamp]
-        );
+        // 必须包裹在 withRetry 内，防止多进程并发投递/恢复时在 alert_outbox 上遭遇瞬态死锁（1213/1205/1020）。
+        self::withRetry(static function () use ($stamp): void {
+            Db::query(
+                "UPDATE alert_outbox SET status = 'pending', locked_by = NULL, locked_until = NULL
+                 WHERE status = 'processing' AND locked_until < ?",
+                [$stamp]
+            );
+        });
+        $rows = self::withRetry(static function () use ($stamp): array {
+            return Db::fetchAll(
+                "SELECT * FROM alert_outbox
+                 WHERE status = 'pending' AND next_retry_at <= ?
+                 ORDER BY (type = 'firing') DESC, id ASC LIMIT 25",
+                [$stamp]
+            );
+        });
         $results = [];
 
         foreach ($rows as $row) {
@@ -207,10 +214,10 @@ final class AlertStateStore
     /** 本地积压必须如实暴露，通道全不可用时不能显示为已送达。 */
     public static function backlog(): array
     {
-        $rows = Db::fetchAll(
+        $rows = self::withRetry(static fn (): array => Db::fetchAll(
             "SELECT status, COUNT(*) AS n FROM alert_outbox
              WHERE status IN ('pending','processing','dead') GROUP BY status"
-        );
+        ));
         $counts = ['pending' => 0, 'processing' => 0, 'dead' => 0];
         foreach ($rows as $row) {
             $status = (string) ($row['status'] ?? '');
@@ -400,6 +407,10 @@ final class AlertStateStore
             if ($status === 'FIRING' || $status === 'PENDING_DELIVERY') {
                 // 触发事件尚未完成投递，恢复事件必须等待，不能覆盖未完成任务。
                 Db::update('alert_states', ['pending_recovery' => 1], 'dedup_key = ?', [$key]);
+                continue;
+            }
+            if (!in_array($status, ['DELIVERED', 'DELIVERY_FAILED'], true)) {
+                // 已被并发进程完成恢复或人工关闭，直接跳过，避免重复写入 alert_outbox 与额外锁竞争。
                 continue;
             }
             $version = (int) ($row['version'] ?? 0) + 1;
