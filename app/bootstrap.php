@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 // v2.1.7：应用内置版本。发布门禁以 --expect-version 显式校验本常量、配置默认版本、
 // .env.example 与运行时 APP_VERSION 覆盖值；任何不一致都阻止正式放行，不静默覆盖。
-const APP_VERSION = 'v2.1.8';
+const APP_VERSION = 'v2.1.9';
 
 $envFile = BASE_PATH . '/.env';
 if (is_file($envFile)) {

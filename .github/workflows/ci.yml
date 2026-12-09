@@ -511,7 +511,7 @@ jobs:
           PRODUCTION_EVIDENCE_HMAC_KEY: ${{ secrets.PRODUCTION_EVIDENCE_HMAC_KEY }}
         run: |
           php bin/release-gate.php \
-            --expect-version=v2.1.8 \
+            --expect-version=v2.1.9 \
             --expected-run-id="$GITHUB_RUN_ID" \
             --expected-run-attempt="$GITHUB_RUN_ATTEMPT" \
             --expected-sha="$GITHUB_SHA" \
