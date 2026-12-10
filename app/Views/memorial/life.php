@@ -17,15 +17,15 @@
 
         <div class="section--tight" style="padding-bottom:3rem;">
             <?php if ($events !== []): ?>
-                <ol class="timeline" style="max-width:44rem;">
+                <ol class="timeline timeline--page">
                     <?php foreach ($events as $event): ?>
                         <li class="timeline__item">
-                            <p class="timeline__date" style="font-size:0.95rem;">
+                            <p class="timeline__date">
                                 <?= e((string) $event['year_label'] ?: (format_date((string) $event['event_date'], 'Y 年 n 月') ?: '时间待补充')) ?>
                             </p>
-                            <h2 style="font-size:1.1rem;margin-bottom:0.3rem;"><?= e($event['title']) ?></h2>
+                            <h2><?= e($event['title']) ?></h2>
                             <?php if ((string) $event['description'] !== ''): ?>
-                                <p class="timeline__desc" style="font-size:0.95rem;"><?= nl2br(e($event['description'])) ?></p>
+                                <p class="timeline__desc"><?= nl2br(e($event['description'])) ?></p>
                             <?php endif; ?>
                             <?php if ((string) $event['location'] !== ''): ?>
                                 <p class="timeline__place">地点：<?= e($event['location']) ?></p>

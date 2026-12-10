@@ -33,18 +33,20 @@
                     <p class="service-card__price">参考价 1500 元起/族卷，按人数、资料量与数字化工作量逐项列明。</p>
                 </article>
             </div>
-            <article class="card service-card" style="margin-top:1.3rem;">
-                <span class="service-card__glyph" aria-hidden="true">园</span>
-                <h3>机构版平台</h3>
-                <p>面向殡葬服务机构与纪念园区：品牌化的纪念页面、机构管理后台与数字档案服务。合作开始前会书面确认双方资质与边界。</p>
-                <p class="service-card__price">按机构规模与功能范围书面报价，不按“香火”或祭奠次数分成。</p>
-            </article>
-            <article class="card service-card" style="margin-top:1.3rem;">
-                <span class="service-card__glyph" aria-hidden="true">库</span>
-                <h3>存储扩容与账单中心</h3>
-                <p>默认赠送个人 500 MB 与家族 2 GB 空间；需要存放海量高清老照片与纪念视频的家庭，可随时在线透明扩容并查看账单。</p>
-                <p><a class="button button--small button--ghost" href="<?= e(url('/billing')) ?>">查看存储套餐与在线支付</a></p>
-            </article>
+            <div class="grid grid--2" style="margin-top:1.3rem;">
+                <article class="card service-card">
+                    <span class="service-card__glyph" aria-hidden="true">园</span>
+                    <h3>机构版平台</h3>
+                    <p>面向殡葬服务机构与纪念园区：品牌化的纪念页面、机构管理后台与数字档案服务。合作开始前会书面确认双方资质与边界。</p>
+                    <p class="service-card__price">按机构规模与功能范围书面报价，不按“香火”或祭奠次数分成。</p>
+                </article>
+                <article class="card service-card">
+                    <span class="service-card__glyph" aria-hidden="true">库</span>
+                    <h3>存储扩容与账单中心</h3>
+                    <p>默认赠送个人 500 MB 与家族 2 GB 空间；需要存放海量高清老照片与纪念视频的家庭，可随时在线透明扩容并查看账单。</p>
+                    <p><a class="button button--small button--ghost" href="<?= e(url('/billing')) ?>">查看存储套餐与在线支付</a></p>
+                </article>
+            </div>
         </div>
     </section>
 

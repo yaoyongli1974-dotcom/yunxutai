@@ -6,10 +6,10 @@
     </div>
 
     <section class="section section--tight" style="padding-bottom:3rem;">
-        <div class="shell report-shell">
+        <div class="shell report-shell" style="padding:0;">
             <div>
                 <h2>通过纪念馆页面提交（推荐）</h2>
-                <ol style="line-height:2;color:var(--ink-soft);font-size:0.95rem;">
+                <ol class="report-steps">
                     <li>前往<a class="text-link" href="<?= e(url('/memorials')) ?>">公开纪念馆列表</a>，或打开家人分享的具体纪念馆链接；</li>
                     <li>在纪念馆底部点击「投诉与举报」，或直接在某条留言、文章下方点击「举报」；</li>
                     <li>选择举报类型（如“活人被祭拜”“冒用身份”“侵犯隐私”等）并填写具体情况提交。</li>

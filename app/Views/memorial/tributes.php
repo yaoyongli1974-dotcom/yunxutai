@@ -24,7 +24,7 @@
 
         <div class="section--tight" style="padding-bottom:3rem;">
             <?php if ($tributes !== []): ?>
-                <div class="trib-list" style="max-width:44rem;">
+                <div class="trib-list trib-list--page">
                     <?php foreach ($tributes as $tribute): ?>
                         <div class="trib-card">
                             <?php App\Core\View::partial('partials/tribute-glyph', ['type' => (string) $tribute['type']]); ?>

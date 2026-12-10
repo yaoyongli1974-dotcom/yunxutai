@@ -14,6 +14,7 @@ final class ObjectStorage
 {
     public static function isEnabled(): bool
     {
+        Settings::load();
         if (strtolower(trim((string) config('storage.driver', 'local'))) !== 's3') {
             return false;
         }
@@ -23,6 +24,7 @@ final class ObjectStorage
 
     public static function objectKey(string $diskPath): string
     {
+        Settings::load();
         $prefix = trim((string) config('storage.s3.prefix', 'media'), '/');
         $clean = ltrim($diskPath, '/');
         return $prefix !== '' ? ($prefix . '/' . $clean) : $clean;
@@ -124,6 +126,9 @@ final class ObjectStorage
      */
     public static function presignedGetUrl(string $diskPath, int $ttlSeconds = 300, ?array $overrideCfg = null, ?int $timestamp = null): string
     {
+        if ($overrideCfg === null) {
+            Settings::load();
+        }
         $s3 = $overrideCfg ?? (array) config('storage.s3', []);
         $baseUrl = !empty($s3['public_cdn_base']) ? (string) $s3['public_cdn_base'] : (string) ($s3['endpoint'] ?? '');
         $endpoint = rtrim($baseUrl, '/');

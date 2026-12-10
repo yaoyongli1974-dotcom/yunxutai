@@ -24,6 +24,8 @@ $navGroups = [
     ],
     '系统' => [
         'site-settings' => ['/admin/site-settings', '站点基础信息'],
+        'space-settings' => ['/admin/space-settings', '空间容量设置'],
+        'oss-settings' => ['/admin/oss-settings', '对象存储（OSS）'],
         'auth-settings' => ['/admin/auth-settings', '注册与登录设置'],
         'wechat-settings' => ['/admin/wechat-settings', '小程序与公众号'],
         'governance' => ['/admin/governance', '运维治理'],

@@ -38,6 +38,11 @@ $sitePayload = static function (array $overrides = []): array {
         'operator_address' => '北京市东城区测试路 1 号',
         'operation_note' => '本站仅用于测试环境。',
         'copyright' => '© 2026 测试运营主体',
+        'theme' => 'paper',
+        'home_layout' => 'classic',
+        'hero_eyebrow' => '网络纪念 · 家族记忆',
+        'hero_title' => "记取来时路，\n安放未尽言。",
+        'hero_lead' => '为逝去的亲人留一座安静的纪念馆。把生平片段、老照片和亲友的回忆，小心地整理在一起；在思念来时，献一束花、写几句话，都安静地放在那里，随时可以回来看看。',
     ], $overrides);
 };
 
@@ -147,6 +152,145 @@ test('site-settings-2：保存后前台展示生效，Logo 可上传与移除', 
     } finally {
         $cleanupSiteSettings();
         @unlink($logoFile);
+        logout();
+    }
+});
+
+test('site-settings-3：外观模板保存并在前台生效，非法值被拦截', function () use ($cleanupSiteSettings, $sitePayload): void {
+    try {
+        login('admin@example.com', 'TestAdmin@123');
+
+        $home = http('GET', '/');
+        check($home['status'] === 200, '首页应可访问');
+        check_contains($home['body'], 'data-theme="paper"', '默认应使用宣纸墨主题');
+        check_contains($home['body'], 'data-layout="classic"', '默认应使用经典版式');
+        check_contains($home['body'], 'css/themes.css', '页面应加载主题样式');
+
+        $token = csrf_token('/admin/site-settings');
+        $saved = http('POST', '/admin/site-settings', $sitePayload([
+            '_token' => $token,
+            'theme' => 'celadon',
+            'home_layout' => 'gallery',
+        ]), [], false);
+        check($saved['status'] === 302, '保存外观模板应成功，实际 ' . $saved['status']);
+
+        Settings::reset();
+        check(Settings::get('site.theme') === 'celadon', '主题应已持久化');
+        check(Settings::get('site.home_layout') === 'gallery', '版式应已持久化');
+
+        $home = http('GET', '/');
+        check_contains($home['body'], 'data-theme="celadon"', '首页应切换为青瓷主题');
+        check_contains($home['body'], 'data-layout="gallery"', '首页应切换为影像版式');
+
+        // 深色「夜读」模板：白名单内、可保存、前台生效，并带深色地址栏。
+        $token = csrf_token('/admin/site-settings');
+        $night = http('POST', '/admin/site-settings', $sitePayload([
+            '_token' => $token,
+            'theme' => 'night',
+            'home_layout' => 'classic',
+        ]), [], false);
+        check($night['status'] === 302, '夜读模板应可保存，实际 ' . $night['status']);
+        Settings::reset();
+        check(Settings::get('site.theme') === 'night', '夜读主题应已持久化');
+        $home = http('GET', '/');
+        check_contains($home['body'], 'data-theme="night"', '首页应切换为夜读主题');
+        check_contains($home['body'], 'content="#14120e"', '深色模板应使用深色地址栏配色');
+
+        // 时间轴版式：以一位逝者的生平大事作首屏视觉主线。
+        $token = csrf_token('/admin/site-settings');
+        $timeline = http('POST', '/admin/site-settings', $sitePayload([
+            '_token' => $token,
+            'theme' => 'paper',
+            'home_layout' => 'timeline',
+        ]), [], false);
+        check($timeline['status'] === 302, '时间轴版式应可保存，实际 ' . $timeline['status']);
+        Settings::reset();
+        check(Settings::get('site.home_layout') === 'timeline', '时间轴版式应已持久化');
+        $home = http('GET', '/');
+        check_contains($home['body'], 'data-layout="timeline"', '首页应切换为时间轴版式');
+        check_contains($home['body'], 'hero-timeline__item', '首屏应渲染生平时间轴');
+        check_contains($home['body'], '/life', '时间轴应链接到生平页');
+        check($home['body'] === '' || !str_contains($home['body'], 'hero__aside'), '时间轴版式不显示右侧印记');
+
+        // 回到青瓷+影像，保证后续非法值断言仍以已存值为准。
+        $token = csrf_token('/admin/site-settings');
+        http('POST', '/admin/site-settings', $sitePayload([
+            '_token' => $token,
+            'theme' => 'celadon',
+            'home_layout' => 'gallery',
+        ]), [], false);
+        Settings::reset();
+
+        $token = csrf_token('/admin/site-settings');
+        $bad = http('POST', '/admin/site-settings', $sitePayload([
+            '_token' => $token,
+            'theme' => 'hacker',
+            'home_layout' => 'wide',
+        ]), [], false);
+        check($bad['status'] === 422, '非法模板应返回 422，实际 ' . $bad['status']);
+        check_contains($bad['body'], '请选择有效的外观模板', '应提示模板非法');
+        check_contains($bad['body'], '请选择有效的首页版式', '应提示版式非法');
+
+        Settings::reset();
+        check(Settings::get('site.theme') === 'celadon', '非法提交不应覆盖已存主题');
+    } finally {
+        $cleanupSiteSettings();
+        logout();
+    }
+});
+
+test('site-settings-4：首屏文案可后台修改、空标题被拦截', function () use ($cleanupSiteSettings, $sitePayload): void {
+    try {
+        login('admin@example.com', 'TestAdmin@123');
+
+        $home = http('GET', '/');
+        check_contains($home['body'], '网络纪念 · 家族记忆', '默认应展示预置小标题');
+        check_contains($home['body'], '记取来时路，<br>安放未尽言。', '默认主标题应按两行渲染');
+
+        $token = csrf_token('/admin/site-settings');
+        $saved = http('POST', '/admin/site-settings', $sitePayload([
+            '_token' => $token,
+            'hero_eyebrow' => '家族记忆',
+            'hero_title' => "一屋旧物，\n半生故事。",
+            'hero_lead' => '把父亲的书桌、母亲的信，一样一样放回原处。',
+        ]), [], false);
+        check($saved['status'] === 302, '保存首屏文案应成功，实际 ' . $saved['status']);
+
+        Settings::reset();
+        check(Settings::get('site.hero_eyebrow') === '家族记忆', '小标题应已持久化');
+        check(Settings::get('site.hero_title') === "一屋旧物，\n半生故事。", '主标题应保留换行');
+        check(Settings::get('site.hero_lead') === '把父亲的书桌、母亲的信，一样一样放回原处。', '引言应已持久化');
+
+        $home = http('GET', '/');
+        check_contains($home['body'], '>家族记忆</p>', '首页应展示自定义小标题');
+        check_contains($home['body'], '一屋旧物，<br>半生故事。', '首页主标题应按行渲染');
+        check_contains($home['body'], '把父亲的书桌、母亲的信，一样一样放回原处。', '首页应展示自定义引言');
+
+        // 清空小标题与引言应隐藏对应段落，标题仍必须保留。
+        $token = csrf_token('/admin/site-settings');
+        $saved = http('POST', '/admin/site-settings', $sitePayload([
+            '_token' => $token,
+            'hero_eyebrow' => '',
+            'hero_lead' => '',
+            'hero_title' => "一屋旧物，\n半生故事。",
+        ]), [], false);
+        check($saved['status'] === 302, '留空小标题与引言应可保存');
+        $home = http('GET', '/');
+        check(!str_contains($home['body'], '>家族记忆</p>'), '留空后不应再展示小标题');
+        check_contains($home['body'], '一屋旧物，<br>半生故事。', '标题应仍然保留');
+
+        $token = csrf_token('/admin/site-settings');
+        $bad = http('POST', '/admin/site-settings', $sitePayload([
+            '_token' => $token,
+            'hero_title' => '   ',
+        ]), [], false);
+        check($bad['status'] === 422, '空标题应返回 422，实际 ' . $bad['status']);
+        check_contains($bad['body'], '首屏主标题不能为空', '应提示标题不能为空');
+
+        Settings::reset();
+        check(Settings::get('site.hero_title') === "一屋旧物，\n半生故事。", '非法提交不应覆盖已存标题');
+    } finally {
+        $cleanupSiteSettings();
         logout();
     }
 });

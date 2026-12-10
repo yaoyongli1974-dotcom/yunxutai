@@ -13,9 +13,9 @@
             <p class="page-head__meta">文章经馆主与平台确认后公开展示，涉及他人隐私的内容不会出现。</p>
         </div>
 
-        <div class="section--tight" style="padding-bottom:3rem;max-width:44rem;">
+        <div class="section--tight" style="padding-bottom:3rem;">
             <?php if ($articles !== []): ?>
-                <div class="article-list">
+                <div class="article-list article-list--page">
                     <?php foreach ($articles as $item): ?>
                         <a class="article-teaser" href="<?= e(url('/m/' . $memorial['slug'] . '/articles/' . (int) $item['id'])) ?>">
                             <h3><?= e($item['title']) ?></h3>

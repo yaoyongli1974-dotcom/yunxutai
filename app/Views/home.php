@@ -1,26 +1,114 @@
-<section class="hero">
-    <div class="shell hero__inner">
-        <p class="eyebrow">网络纪念 · 家族记忆</p>
-
-        <h1 class="fade-rise">记取来时路，<br>安放未尽言。</h1>
-
-        <p class="hero__lead fade-rise fade-rise--2">
-            为逝去的亲人留一座安静的纪念馆。把生平片段、老照片和亲友的回忆，
-            小心地整理在一起；在思念来时，献一束花、写几句话，都安静地放在那里，
-            随时可以回来看看。
-        </p>
-
-        <div class="hero__actions fade-rise fade-rise--3">
-            <?php if (auth_user() !== null): ?>
-                <a class="button" href="<?= e(url('/manage/memorials/new')) ?>">为亲人创建纪念馆</a>
-                <a class="button button--ghost" href="<?= e(url('/dashboard')) ?>">我的纪念馆</a>
-            <?php else: ?>
-                <a class="button" href="<?= e(url('/register')) ?>">免费创建纪念馆</a>
-                <a class="button button--ghost button--quiet" href="<?= e(url('/memorials')) ?>">先看看别人的纪念馆</a>
+<?php
+/** @var array<int,array<string,mixed>> $memorials */
+$homeLayout = (string) config('site.home_layout', 'classic');
+$heroEyebrow = trim((string) config('site.hero_eyebrow', ''));
+$heroLead = trim((string) config('site.hero_lead', ''));
+$heroTitleRaw = trim((string) config('site.hero_title', ''));
+if ($heroTitleRaw === '') {
+    $heroTitleRaw = "记取来时路，\n安放未尽言。";
+}
+$heroTitleLines = array_values(array_filter(
+    array_map(static fn (string $line): string => trim($line), preg_split('/\R/u', $heroTitleRaw) ?: []),
+    static fn (string $line): bool => $line !== ''
+));
+$heroMemorial = null;
+if ($homeLayout === 'gallery') {
+    foreach (($memorials ?? []) as $candidate) {
+        if (!empty($candidate['cover_media_id'])) {
+            $heroMemorial = $candidate;
+            break;
+        }
+    }
+}
+/** @var array{memorial:array<string,mixed>,events:list<array<string,mixed>>}|null $heroTimeline */
+$heroTimeline = $heroTimeline ?? null;
+$heroEvents = is_array($heroTimeline) ? ($heroTimeline['events'] ?? []) : [];
+$heroTimelineMemorial = is_array($heroTimeline) && $heroEvents !== [] ? ($heroTimeline['memorial'] ?? null) : null;
+?>
+<section class="hero<?= $heroMemorial !== null ? ' hero--gallery' : '' ?><?= $heroTimelineMemorial !== null ? ' hero--timeline' : '' ?>">
+    <div class="shell<?= $heroMemorial !== null ? ' hero__grid' : ($heroTimelineMemorial !== null ? ' hero__grid hero__grid--timeline' : ' hero__split') ?>">
+        <div class="hero__inner">
+            <?php if ($heroEyebrow !== ''): ?>
+                <p class="eyebrow"><?= e($heroEyebrow) ?></p>
             <?php endif; ?>
-        </div>
 
-        <p class="hero__note muted fade-rise fade-rise--4">免费建馆 · 自主选择公开范围 · 没有香火排行榜，也没有诱导消费</p>
+            <h1 class="fade-rise"><?= implode('<br>', array_map(static fn (string $line): string => e($line), $heroTitleLines)) ?></h1>
+
+            <?php if ($heroLead !== ''): ?>
+                <p class="hero__lead fade-rise fade-rise--2"><?= e($heroLead) ?></p>
+            <?php endif; ?>
+
+            <div class="hero__actions fade-rise fade-rise--3">
+                <?php if (auth_user() !== null): ?>
+                    <a class="button" href="<?= e(url('/manage/memorials/new')) ?>">为亲人创建纪念馆</a>
+                    <a class="button button--ghost" href="<?= e(url('/dashboard')) ?>">我的纪念馆</a>
+                <?php else: ?>
+                    <a class="button" href="<?= e(url('/register')) ?>">免费创建纪念馆</a>
+                    <a class="button button--ghost button--quiet" href="<?= e(url('/memorials')) ?>">先看看别人的纪念馆</a>
+                <?php endif; ?>
+            </div>
+
+            <p class="hero__note muted fade-rise fade-rise--4">免费建馆 · 自主选择公开范围 · 没有香火排行榜，也没有诱导消费</p>
+        </div>
+        <?php if ($heroMemorial === null && $heroTimelineMemorial === null): ?>
+            <aside class="hero__aside fade-rise fade-rise--3" aria-hidden="true">
+                <ul class="hero__aside-list">
+                    <li>数字纪念馆</li>
+                    <li>家族谱系</li>
+                    <li>数字档案</li>
+                </ul>
+                <span class="seal seal--plain">叙</span>
+            </aside>
+        <?php endif; ?>
+        <?php if ($heroMemorial !== null): ?>
+            <?php $heroSlug = (string) ($heroMemorial['slug'] ?? ''); $heroName = (string) ($heroMemorial['full_name'] ?? ''); ?>
+            <figure class="hero__portrait fade-rise fade-rise--3">
+                <a href="<?= e(url('/m/' . $heroSlug)) ?>">
+                    <img src="<?= e(url('/media/' . (int) $heroMemorial['cover_media_id'])) ?>" alt="<?= e($heroName) ?>的纪念馆照片">
+                </a>
+                <figcaption>
+                    <a class="hero__portrait-name" href="<?= e(url('/m/' . $heroSlug)) ?>"><?= e($heroName) ?></a>
+                    <span class="hero__portrait-dates"><?= e(life_dates($heroMemorial)) ?></span>
+                    <?php $heroNote = trim((string) ($heroMemorial['summary'] ?? '')); ?>
+                    <?php if ($heroNote !== ''): ?>
+                        <span class="hero__portrait-note"><?= e(excerpt_text($heroNote, 48)) ?></span>
+                    <?php endif; ?>
+                </figcaption>
+            </figure>
+        <?php endif; ?>
+        <?php if ($heroTimelineMemorial !== null): ?>
+            <?php
+            $heroSlug = (string) ($heroTimelineMemorial['slug'] ?? '');
+            $heroName = (string) ($heroTimelineMemorial['full_name'] ?? '');
+            ?>
+            <div class="hero-timeline fade-rise fade-rise--3">
+                <p class="hero-timeline__head">
+                    <a href="<?= e(url('/m/' . $heroSlug . '/life')) ?>"><?= e($heroName) ?></a>
+                    <span><?= e(life_dates($heroTimelineMemorial)) ?></span>
+                </p>
+                <ol class="hero-timeline__list">
+                    <?php foreach ($heroEvents as $event): ?>
+                        <?php
+                        $eventYear = (string) ($event['year_label'] ?? '');
+                        if ($eventYear === '') {
+                            $eventYear = format_date((string) ($event['event_date'] ?? ''), 'Y 年') ?: '时间待补';
+                        }
+                        $eventPlace = trim((string) ($event['location'] ?? ''));
+                        ?>
+                        <li class="hero-timeline__item">
+                            <span class="hero-timeline__year"><?= e($eventYear) ?></span>
+                            <span class="hero-timeline__title"><?= e((string) ($event['title'] ?? '')) ?></span>
+                            <?php if ($eventPlace !== ''): ?>
+                                <span class="hero-timeline__place"><?= e($eventPlace) ?></span>
+                            <?php endif; ?>
+                        </li>
+                    <?php endforeach; ?>
+                </ol>
+                <p class="hero-timeline__foot">
+                    <a class="text-link" href="<?= e(url('/m/' . $heroSlug . '/life')) ?>">看完这一生 →</a>
+                </p>
+            </div>
+        <?php endif; ?>
     </div>
 </section>
 
@@ -126,7 +214,7 @@
             </div>
             <a class="text-link" href="<?= e(url('/memorials')) ?>">浏览全部</a>
         </div>
-        <div class="grid grid--4">
+        <div class="grid grid--4 memorial-rail">
             <?php foreach ($memorials as $memorial): ?>
                 <?php App\Core\View::partial('partials/memorial-card', ['memorial' => $memorial]); ?>
             <?php endforeach; ?>

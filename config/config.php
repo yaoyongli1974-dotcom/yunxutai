@@ -49,7 +49,7 @@ return [
         'name'        => getenv('APP_NAME') ?: '云叙台',
         // 默认与 APP_VERSION 常量/.env.example 一致；环境变量覆盖行为由 bin/release-gate.php 强校验，
         // 部署环境显式设置不同版本不会在这里被静默接受为发布版本。
-        'version'     => getenv('APP_VERSION') ?: 'v2.6.0',
+        'version'     => getenv('APP_VERSION') ?: 'v2.7.0',
         'tagline'     => '记取来时路，安放未尽言',
         'url'         => rtrim((string) (getenv('APP_URL') ?: ''), '/'),
         'env'         => $appEnv,
@@ -63,6 +63,15 @@ return [
         'icp_number'  => trim((string) (getenv('ICP_NUMBER') ?: '')),
         'psb_number'  => trim((string) (getenv('PSB_NUMBER') ?: '')),
         'psb_code'    => trim((string) (getenv('PSB_CODE') ?: '')),
+    ],
+    // 站点外观：后台「站点基础信息 → 外观模板」按 platform_settings 覆盖；此处仅为未设置时的默认值。
+    'site' => [
+        'theme'       => 'paper',
+        'home_layout' => 'classic',
+        // 首页首屏文案：后台可改，留空则按下方默认值渲染（标题必填）。
+        'hero_eyebrow' => '网络纪念 · 家族记忆',
+        'hero_title'   => "记取来时路，\n安放未尽言。",
+        'hero_lead'    => '为逝去的亲人留一座安静的纪念馆。把生平片段、老照片和亲友的回忆，小心地整理在一起；在思念来时，献一束花、写几句话，都安静地放在那里，随时可以回来看看。',
     ],
     'mail' => [
         // log=追加邮件文本到日志（默认，开发/兜底）；smtp=真实发信；none=停用。

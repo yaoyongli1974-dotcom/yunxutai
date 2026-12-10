@@ -1,0 +1,104 @@
+/* ==========================================================================
+   云叙台 · 外观模板
+   只覆盖设计 token，不复制结构样式；由 <html data-theme="..."> 切换。
+   新增模板：在此追加一组同名 token 覆盖，并在后台白名单中登记。
+   ========================================================================== */
+
+:root[data-theme] { color-scheme: light; }
+
+/* 青瓷：冷调灰绿，纸色偏清透 */
+:root[data-theme="celadon"] {
+    --paper: #f1f4f1;
+    --paper-deep: #e6ebe6;
+    --paper-card: #f8faf7;
+    --ink: #1e2a28;
+    --ink-soft: #45534f;
+    --muted: #7b8a84;
+    --line: #d3dcd4;
+    --line-strong: #b9c6bd;
+    --accent: #4a6b63;
+    --accent-deep: #34524b;
+    --accent-soft: #e2ece6;
+    --accent-wash: #eef3ef;
+    --accent-line: #b7c9c0;
+    --danger: #8a4238;
+    --danger-soft: #f2e6e2;
+    --seal: #8f3a30;
+    --grain-glow: rgba(255, 255, 255, 0.5);
+    --grain-line: rgba(70, 100, 90, 0.02);
+    --shadow-soft: 0 14px 34px rgba(30, 42, 40, 0.08);
+}
+
+/* 暮山：暖褐与赭石，偏黄昏 */
+:root[data-theme="dusk"] {
+    --paper: #f6efe4;
+    --paper-deep: #ecdfcc;
+    --paper-card: #fbf5ea;
+    --ink: #2b241c;
+    --ink-soft: #57493a;
+    --muted: #8b7a64;
+    --line: #e0cdb1;
+    --line-strong: #cbb08a;
+    --accent: #7a5a3f;
+    --accent-deep: #5c412c;
+    --accent-soft: #efe2d0;
+    --accent-wash: #f4ebdc;
+    --accent-line: #d6bda0;
+    --danger: #8c3f31;
+    --danger-soft: #f5e5de;
+    --seal: #a03a2c;
+    --grain-glow: rgba(255, 249, 238, 0.55);
+    --grain-line: rgba(120, 90, 55, 0.025);
+    --shadow-soft: 0 14px 34px rgba(43, 36, 28, 0.1);
+}
+
+/* 夜读：深色底、暖灰字，适合夜间与长文阅读 */
+:root[data-theme="night"] {
+    color-scheme: dark;
+    --paper: #14120e;
+    --paper-deep: #1b1813;
+    --paper-card: #201c16;
+    --ink: #ebe2d3;
+    --ink-soft: #cec2b0;
+    --muted: #a2957f;
+    --line: #322c23;
+    --line-strong: #463d31;
+    --accent: #93b585;
+    --accent-deep: #c3d6b6;
+    --accent-soft: #232a1e;
+    --accent-wash: #1b2017;
+    --accent-line: #3b4833;
+    --danger: #d98c7c;
+    --danger-soft: #2a1b17;
+    --seal: #b0402f;
+    --seal-ink: #f7efe0;
+    --button-ink: #14120e;
+    --initial-ink: #52493c;
+    --danger-line: #4e332c;
+    --warn-line: #4a3f26;
+    --warn-soft: #2a2415;
+    --warn-wash: #241f13;
+    --warn-ink: #d8c08c;
+    --ring: rgba(214, 200, 172, 0.16);
+    --field-bg: #1b1813;
+    --field-bg-focus: #221e17;
+    --tint-glow: rgba(255, 240, 214, 0.035);
+    --tint-glow-end: rgba(255, 240, 214, 0.012);
+    --grain-glow: rgba(255, 240, 214, 0.022);
+    --grain-line: rgba(255, 240, 214, 0.012);
+    --shadow-soft: 0 14px 34px rgba(0, 0, 0, 0.5);
+}
+
+/* 夜读：后台侧栏选中项改成低亮度色块。
+   浅色主题里 --ink 是深色、选中项为深底浅字；深色主题下 --ink 变纸白，
+   直接沿用会变成整页最亮的一块，抢走视线。 */
+:root[data-theme="night"] .admin-nav nav a[aria-current="page"],
+:root[data-theme="night"] .manage-nav a[aria-current="page"] {
+    background: var(--accent-soft);
+    color: var(--accent-deep);
+}
+:root[data-theme="night"] .admin-nav nav a[aria-current="page"]:hover,
+:root[data-theme="night"] .manage-nav a[aria-current="page"]:hover {
+    background: var(--accent-line);
+    color: var(--ink);
+}

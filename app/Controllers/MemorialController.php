@@ -185,6 +185,7 @@ final class MemorialController
             'bodyClass' => Theme::bodyClass($memorial['theme'] ?? null),
             'memorial' => $memorial,
             'article' => $article,
+            'articles' => Article::publishedFor((int) $memorial['id']),
             'isMember' => Policy::role($memorial, $user) !== null,
             'noindex' => !Policy::isIndexable($memorial) || $article['status'] !== 'published',
         ]);

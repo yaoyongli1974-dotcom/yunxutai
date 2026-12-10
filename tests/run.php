@@ -4342,6 +4342,15 @@ require __DIR__ . '/integration/v250_closure_batch5_test.php';
 echo "\n[后台站点基础信息设置集成测试]\n";
 require __DIR__ . '/integration/admin_site_settings_test.php';
 
+echo "\n[后台空间容量设置集成测试]\n";
+require __DIR__ . '/integration/admin_space_settings_test.php';
+
+echo "\n[后台对象存储设置集成测试]\n";
+require __DIR__ . '/integration/admin_oss_settings_test.php';
+
+echo "\n[纪念馆封面可见性回归测试]\n";
+require __DIR__ . '/integration/memorial_cover_visibility_test.php';
+
 echo "\n========== 结果 ==========\n";
 echo "通过：{$passed}，失败：{$failed}\n";
 if ($failed > 0) {

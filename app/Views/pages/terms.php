@@ -1,12 +1,6 @@
-<article>
-    <div class="shell page-head">
-        <p class="eyebrow">服务条款</p>
-        <h1>安静的约定</h1>
-        <p class="page-head__meta">这些条款界定你与平台如何共同看护这里的资料与记忆。</p>
-    </div>
-
-    <div class="section--tight" style="padding-bottom:3rem;">
-        <div class="shell prose prose--page prose--doc" style="font-size:0.96rem;color:var(--ink-soft);">
+<?php
+ob_start();
+?>
 
             <h2>1. 账号</h2>
             <ul>
@@ -46,8 +40,38 @@
                 <li>长期保存类付费服务到期前，平台会提醒你续期或导出，到期后保留一段时间供导出，不悄悄丢弃。</li>
             </ul>
 
-            <h2>8. 免责与适用</h2>
+<h2>8. 免责与适用</h2>
             <p>平台按「现状」提供服务，对不可抗力导致的临时中断不承担责任，但会尽快恢复。本条款未尽事宜按中华人民共和国既有的法律法规处理；如与法律冲突，以法律为准。</p>
-        </div>
+<?php
+$docBody = (string) ob_get_clean();
+/** @var array<string,string> $docToc 页内目录：锚点 => 章节标题 */
+$docToc = [];
+$docBody = (string) preg_replace_callback(
+    '~<h2>(.*?)</h2>~su',
+    static function (array $match) use (&$docToc): string {
+        $id = 'sec-' . (count($docToc) + 1);
+        $label = (string) preg_replace('/^\d+\.\s*/u', '', trim(strip_tags($match[1])));
+        $docToc[$id] = $label;
+        return '<h2 id="' . $id . '">' . $match[1] . '</h2>';
+    },
+    $docBody
+);
+?>
+<article class="shell doc">
+    <header class="page-head page-head--doc">
+        <p class="eyebrow">服务条款</p>
+        <h1>安静的约定</h1>
+        <p class="page-head__meta">这些条款界定你与平台如何共同看护这里的资料与记忆。</p>
+    </header>
+    <div class="doc__body">
+        <div class="prose prose--page prose--doc" style="font-size:0.96rem;color:var(--ink-soft);"><?= $docBody ?></div>
+        <aside class="doc__toc" aria-label="本页目录">
+            <p class="doc__toc-title">目录</p>
+            <ol>
+                <?php foreach ($docToc as $anchor => $label): ?>
+                    <li><a href="#<?= e($anchor) ?>"><?= e($label) ?></a></li>
+                <?php endforeach; ?>
+            </ol>
+        </aside>
     </div>
 </article>

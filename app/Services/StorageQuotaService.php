@@ -6,6 +6,7 @@ namespace App\Services;
 use App\Core\Audit;
 use App\Core\Db;
 use App\Core\HttpException;
+use App\Core\Settings;
 
 /**
  * 个人与家族存储空间配额与套餐服务。
@@ -16,8 +17,33 @@ final class StorageQuotaService
     /** @return array<string,array<string,mixed>> */
     public static function plans(): array
     {
+        Settings::load();
         $plans = config('quota.plans', []);
         return is_array($plans) ? $plans : [];
+    }
+
+    /** 基础免费额度（纪念馆个人空间 / 家族档案库），读取后台配置后的实时值。 */
+    public static function defaultQuotaBytes(string $ownerType): int
+    {
+        Settings::load();
+        $key = $ownerType === 'family' ? 'quota.default_family_bytes' : 'quota.default_user_bytes';
+        $fallback = $ownerType === 'family' ? 2147483648 : 524288000;
+        $bytes = (int) config($key, $fallback);
+        return $bytes > 0 ? $bytes : $fallback;
+    }
+
+    /** 指定套餐在某一空间类型下的容量；套餐缺失或非法时回退到已存额度。 */
+    public static function planQuotaBytes(string $ownerType, string $planSlug, int $fallback): int
+    {
+        $plan = self::plans()[$planSlug] ?? null;
+        if (!is_array($plan)) {
+            return $fallback;
+        }
+        $bytes = $ownerType === 'family'
+            ? ($plan['family_quota_bytes'] ?? $plan['quota_bytes'] ?? $fallback)
+            : ($plan['quota_bytes'] ?? $fallback);
+        $bytes = (int) $bytes;
+        return $bytes > 0 ? $bytes : $fallback;
     }
 
     /**
@@ -29,9 +55,7 @@ final class StorageQuotaService
     {
         $ownerType = $ownerType === 'family' ? 'family' : 'user';
         $used = self::computeActualUsedBytes($ownerType, $ownerId);
-        $defaultQuota = $ownerType === 'family'
-            ? (int) config('quota.default_family_bytes', 2147483648)
-            : (int) config('quota.default_user_bytes', 524288000);
+        $defaultQuota = self::defaultQuotaBytes($ownerType);
 
         try {
             $row = Db::fetch(
@@ -55,7 +79,11 @@ final class StorageQuotaService
         }
 
         $planSlug = (string) ($row['plan_slug'] ?? 'free');
-        $quotaBytes = (int) ($row['quota_bytes'] ?? $defaultQuota);
+        $storedBytes = (int) ($row['quota_bytes'] ?? $defaultQuota);
+        // 免费基础额度以配额行为准（后台保存时会同步刷新历史行）；付费套餐跟随当前套餐配置。
+        $quotaBytes = $planSlug === 'free'
+            ? ($storedBytes > 0 ? $storedBytes : $defaultQuota)
+            : self::planQuotaBytes($ownerType, $planSlug, $storedBytes);
         // 若付费套餐已过期，回退默认免费额度
         if (!empty($row['expires_at']) && strtotime((string) $row['expires_at']) < time()) {
             $planSlug = 'free';
@@ -103,9 +131,7 @@ final class StorageQuotaService
         }
         $ownerType = $ownerType === 'family' ? 'family' : 'user';
         $used = self::computeActualUsedBytes($ownerType, $ownerId);
-        $defaultQuota = $ownerType === 'family'
-            ? (int) config('quota.default_family_bytes', 2147483648)
-            : (int) config('quota.default_user_bytes', 524288000);
+        $defaultQuota = self::defaultQuotaBytes($ownerType);
         try {
             Db::query(
                 'INSERT INTO storage_quotas (owner_type, owner_id, plan_slug, quota_bytes, used_bytes)
@@ -126,9 +152,7 @@ final class StorageQuotaService
         }
         $ownerType = $ownerType === 'family' ? 'family' : 'user';
         $plan = $plans[$planSlug];
-        $newQuota = $ownerType === 'family'
-            ? (int) ($plan['family_quota_bytes'] ?? $plan['quota_bytes'])
-            : (int) $plan['quota_bytes'];
+        $newQuota = self::planQuotaBytes($ownerType, $planSlug, (int) ($plan['quota_bytes'] ?? 0));
         $days = (int) ($plan['duration_days'] ?? 365);
         $used = self::computeActualUsedBytes($ownerType, $ownerId);
 

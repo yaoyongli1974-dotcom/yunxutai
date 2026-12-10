@@ -182,6 +182,65 @@ $logoUrl = trim((string) ($cfg['logo_url'] ?? ''));
                         </label>
                     </fieldset>
 
+                    <fieldset class="field admin-subpanel">
+                        <legend class="field__label">五、外观模板</legend>
+                        <p class="muted small">模板只改变配色与质感，不影响内容与功能；保存后全站立即生效。</p>
+
+                        <div class="theme-options">
+                            <?php foreach (($themeOptions ?? []) as $themeId => $option): ?>
+                                <label class="theme-option">
+                                    <input type="radio" name="theme" value="<?= e((string) $themeId) ?>" <?= $val('theme', 'paper') === (string) $themeId ? 'checked' : '' ?>>
+                                    <span class="theme-option__swatch" aria-hidden="true">
+                                        <?php foreach ((array) ($option['swatch'] ?? []) as $color): ?>
+                                            <i style="background:<?= e((string) $color) ?>"></i>
+                                        <?php endforeach; ?>
+                                    </span>
+                                    <span class="theme-option__label"><?= e((string) ($option['label'] ?? $themeId)) ?></span>
+                                    <span class="theme-option__desc muted small"><?= e((string) ($option['desc'] ?? '')) ?></span>
+                                </label>
+                            <?php endforeach; ?>
+                        </div>
+                        <?= $err('theme') ?>
+
+                        <p class="field__label" style="margin:1.4rem 0 0.6rem;">首页版式</p>
+                        <div class="theme-options theme-options--layout">
+                            <?php foreach (($layoutOptions ?? []) as $layoutId => $option): ?>
+                                <label class="theme-option">
+                                    <input type="radio" name="home_layout" value="<?= e((string) $layoutId) ?>" <?= $val('home_layout', 'classic') === (string) $layoutId ? 'checked' : '' ?>>
+                                    <span class="theme-option__label"><?= e((string) ($option['label'] ?? $layoutId)) ?></span>
+                                    <span class="theme-option__desc muted small"><?= e((string) ($option['desc'] ?? '')) ?></span>
+                                </label>
+                            <?php endforeach; ?>
+                        </div>
+                        <?= $err('home_layout') ?>
+                    </fieldset>
+
+                    <fieldset class="field admin-subpanel">
+                        <legend class="field__label">六、首屏文案</legend>
+                        <p class="muted small">首页最上方那几句话。浏览器标题与分享卡片仍使用「网站名称」，这里只改首屏。</p>
+
+                        <label class="field">
+                            <span class="field__label">小标题</span>
+                            <input type="text" name="hero_eyebrow" maxlength="40" value="<?= e($val('hero_eyebrow')) ?>" placeholder="网络纪念 · 家族记忆">
+                            <span class="field__hint muted small">主标题上方的小字，起到分类或场景提示作用；留空则不显示。</span>
+                            <?= $err('hero_eyebrow') ?>
+                        </label>
+
+                        <label class="field">
+                            <span class="field__label">主标题</span>
+                            <textarea name="hero_title" rows="2" maxlength="80" placeholder="记取来时路，&#10;安放未尽言。"><?= e($val('hero_title')) ?></textarea>
+                            <span class="field__hint muted small">可以换行：每一行单独成行，窄屏时再自动折行。不能为空。</span>
+                            <?= $err('hero_title') ?>
+                        </label>
+
+                        <label class="field">
+                            <span class="field__label">首屏引言</span>
+                            <textarea name="hero_lead" rows="4" maxlength="400" placeholder="为逝去的亲人留一座安静的纪念馆。把生平片段、老照片和亲友的回忆，小心地整理在一起。"><?= e($val('hero_lead')) ?></textarea>
+                            <span class="field__hint muted small">最多 400 个字符；留空则不显示，首屏只保留标题与按钮。</span>
+                            <?= $err('hero_lead') ?>
+                        </label>
+                    </fieldset>
+
                     <div style="display:flex;gap:0.8rem;align-items:center;flex-wrap:wrap;">
                         <button class="button" type="submit">保存基础信息</button>
                         <span class="muted small">保存后立即生效，并记录操作日志。</span>

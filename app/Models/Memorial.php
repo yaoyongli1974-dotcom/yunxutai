@@ -128,8 +128,11 @@ final class Memorial
             $params = [$like, $like, $like];
         }
         return Db::fetchAll(
-            "SELECT m.*, d.full_name, d.birth_date, d.death_date, d.birth_place, d.cover_media_id
-             FROM memorials m JOIN deceased d ON d.id = m.deceased_id
+            "SELECT m.*, d.full_name, d.birth_date, d.death_date, d.birth_place,
+                    CASE WHEN pv.id IS NULL THEN NULL ELSE d.cover_media_id END AS cover_media_id
+             FROM memorials m
+             JOIN deceased d ON d.id = m.deceased_id
+             LEFT JOIN media pv ON pv.id = d.cover_media_id AND pv.visibility = 'visitors' AND pv.status = 'active'
              WHERE {$where}
              ORDER BY COALESCE(m.published_at, m.created_at) DESC
              LIMIT {$limit} OFFSET {$offset}",
@@ -140,8 +143,11 @@ final class Memorial
     public static function recentPublic(int $limit = 4): array
     {
         return Db::fetchAll(
-            "SELECT m.*, d.full_name, d.birth_date, d.death_date, d.cover_media_id
-             FROM memorials m JOIN deceased d ON d.id = m.deceased_id
+            "SELECT m.*, d.full_name, d.birth_date, d.death_date,
+                    CASE WHEN pv.id IS NULL THEN NULL ELSE d.cover_media_id END AS cover_media_id
+             FROM memorials m
+             JOIN deceased d ON d.id = m.deceased_id
+             LEFT JOIN media pv ON pv.id = d.cover_media_id AND pv.visibility = 'visitors' AND pv.status = 'active'
              WHERE m.status = 'active' AND m.visibility = 'public' AND m.verification_status = 'verified'
              ORDER BY COALESCE(m.published_at, m.created_at) DESC
              LIMIT {$limit}"

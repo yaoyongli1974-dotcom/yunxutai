@@ -7,6 +7,7 @@ use App\Core\Paginator;
 use App\Core\Request;
 use App\Core\Response;
 use App\Core\View;
+use App\Models\LifeEvent;
 use App\Models\Memorial;
 use App\Models\Stats;
 
@@ -14,13 +15,56 @@ final class HomeController
 {
     public function index(Request $request): Response
     {
+        $memorials = Memorial::recentPublic(4);
+        $heroTimeline = null;
+        if ((string) config('site.home_layout', 'classic') === 'timeline') {
+            foreach ($memorials as $candidate) {
+                $events = $this->timelineEvents((int) $candidate['id']);
+                if ($events !== []) {
+                    $heroTimeline = ['memorial' => $candidate, 'events' => $events];
+                    break;
+                }
+            }
+        }
+
         return View::render('home', [
             'title' => '',
             'fullTitle' => '云叙台 · 网上纪念馆｜为逝去的亲人建一座纪念馆',
             'metaDescription' => '云叙台是安静的网络纪念馆：为逝去的亲人建立纪念馆，记录生平、照片与亲友留言，经身份核验后公开供亲友追思。',
-            'memorials' => Memorial::recentPublic(4),
+            'memorials' => $memorials,
+            'heroTimeline' => $heroTimeline,
             'summary' => Stats::publicSummary(),
         ])->publicCache(30, 120);
+    }
+
+    /**
+     * 「时间轴」版式首屏：不只取最近的记录，而是从最早到最近均匀挑几件大事，
+     * 让首屏一眼看到一生的跨度。
+     *
+     * @return list<array<string,mixed>>
+     */
+    private function timelineEvents(int $memorialId): array
+    {
+        $events = array_values(array_filter(
+            LifeEvent::forMemorial($memorialId),
+            static fn (array $event): bool => trim((string) ($event['title'] ?? '')) !== ''
+        ));
+
+        $total = count($events);
+        $limit = 5;
+        if ($total === 0) {
+            return [];
+        }
+        if ($total <= $limit) {
+            return $events;
+        }
+
+        $picked = [];
+        for ($i = 0; $i < $limit; $i++) {
+            $picked[] = $events[(int) round($i * ($total - 1) / ($limit - 1))];
+        }
+
+        return $picked;
     }
 
     public function memorials(Request $request): Response

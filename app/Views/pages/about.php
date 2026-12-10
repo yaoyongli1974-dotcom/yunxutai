@@ -13,10 +13,20 @@ $copyright = trim((string) config('site.copyright', ''));
 $hasOperator = $operatorName !== '' || $operatorAddress !== '' || $operationNote !== '' || $copyright !== '';
 ?>
 <article>
-    <div class="shell page-head">
-        <p class="eyebrow">关于<?= e($siteName) ?></p>
-        <h1>一个安放记忆的地方，不是橱窗</h1>
-        <p class="page-head__meta">记取来时路，安放未尽言。</p>
+    <div class="shell page-head page-head--split">
+        <div class="page-head__main">
+            <p class="eyebrow">关于<?= e($siteName) ?></p>
+            <h1>一个安放记忆的地方，不是橱窗</h1>
+            <p class="page-head__meta">记取来时路，安放未尽言。</p>
+        </div>
+        <aside class="hero__aside" aria-hidden="true">
+            <ul class="hero__aside-list">
+                <li>长期保存</li>
+                <li>安静克制</li>
+                <li>家族协作</li>
+            </ul>
+            <span class="seal seal--plain">叙</span>
+        </aside>
     </div>
 
     <div class="section--tight" style="padding-bottom:1rem;">
@@ -79,7 +89,7 @@ $hasOperator = $operatorName !== '' || $operatorAddress !== '' || $operationNote
         <div class="shell">
             <p class="eyebrow">收费与免费</p>
             <h2>免费的部分，不设门槛</h2>
-            <div class="split">
+            <div class="split split--start">
                 <div>
                     <p class="muted small">创建纪念馆、上传照片、写文章、祭奠与留言，全部免费。收费的只有照片修复、纪念视频等需要人工完成的具体工作，明码标价，详见<a href="<?= e(url('/services')) ?>">纪念服务</a>。我们从不售卖虚拟祭品。</p>
                 </div>
@@ -107,14 +117,14 @@ $hasOperator = $operatorName !== '' || $operatorAddress !== '' || $operationNote
     <?php endif; ?>
 
     <section class="section" id="reporting">
-        <div class="shell report-shell" style="padding-top:1rem;">
+        <div class="shell report-shell" style="padding:1rem 0 0;">
             <div>
                 <p class="eyebrow">投诉与举报</p>
                 <h2>发现不当内容，这样告诉我们</h2>
                 <div class="prose prose--page">
                     <p>举报入口就在每个纪念馆页面的底部。打开链接后，我们先核实你的举报对象，再补写具体情况：</p>
                 </div>
-                <ol style="line-height:2;color:var(--ink-soft);font-size:0.94rem;">
+                <ol class="report-steps">
                     <li>进入涉及问题的<b>纪念馆页面</b>（可从「纪念馆」栏目或家人分享的链接进入）；</li>
                     <li>页面底部找到「投诉与举报」按钮并点开；</li>
                     <li>按提示选择举报类型、写下情况，填写称呼与联系方式后提交（需要回答一个简单的验证问题）。</li>

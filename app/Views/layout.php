@@ -9,9 +9,17 @@ $navCurrent = function (string $prefix): string {
     return $path === $prefix || str_starts_with($path, $prefix . '/') || ($prefix !== '/' && str_starts_with($path, $prefix)) ? ' aria-current="page"' : '';
 };
 $siteLogoUrl = trim((string) config('site.logo_path', '')) !== '' ? url('/site/logo') : '';
+// 外观模板：只允许预设值，脏数据回退默认，避免页面丢失样式。
+$siteTheme = (string) config('site.theme', 'paper');
+$siteTheme = in_array($siteTheme, ['paper', 'celadon', 'dusk', 'night'], true) ? $siteTheme : 'paper';
+$siteLayout = (string) config('site.home_layout', 'classic');
+$siteLayout = in_array($siteLayout, ['classic', 'gallery', 'timeline'], true) ? $siteLayout : 'classic';
+// 移动端地址栏配色跟随模板，避免深色页面顶着亮色顶栏。
+$themeColors = ['paper' => '#5d6f55', 'celadon' => '#4a6b63', 'dusk' => '#7a5a3f', 'night' => '#14120e'];
+$themeColor = $themeColors[$siteTheme] ?? '#5d6f55';
 ?>
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="<?= e($siteTheme) ?>" data-layout="<?= e($siteLayout) ?>">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -44,7 +52,7 @@ $canonicalUrl = $canonical ?? ($isNoindex ? null : canonical_url());
     <meta name="twitter:title" content="<?= e($shareTitle) ?>">
     <meta name="twitter:description" content="<?= e($shareDescription) ?>">
     <meta name="twitter:image" content="<?= e($shareImage) ?>">
-    <meta name="theme-color" content="#5d6f55">
+    <meta name="theme-color" content="<?= e($themeColor) ?>">
     <link rel="manifest" href="<?= e(url('/manifest.json')) ?>">
     <link rel="icon" type="image/svg+xml" href="<?= e(asset('favicon.svg')) ?>">
     <link rel="icon" href="<?= e(url('/favicon.ico')) ?>" sizes="32x32">
@@ -52,6 +60,7 @@ $canonicalUrl = $canonical ?? ($isNoindex ? null : canonical_url());
         <link rel="icon" href="<?= e($siteLogoUrl) ?>">
     <?php endif; ?>
     <link rel="stylesheet" href="<?= e(asset('css/app.css')) ?>">
+    <link rel="stylesheet" href="<?= e(asset('css/themes.css')) ?>">
 </head>
 <body class="<?= e($bodyClass ?? '') ?>">
 <a class="skip-link" href="#main">跳到正文</a>
@@ -143,7 +152,7 @@ $hasContact = $contactName !== '' || $contactEmail !== '' || $contactPhone !== '
 ?>
 <footer class="site-footer">
     <div class="shell site-footer__inner">
-        <div>
+        <div class="site-footer__brand-col">
             <p class="site-footer__brand">
                 <?php if ($siteLogoUrl !== ''): ?>
                     <img class="site-footer__logo" src="<?= e($siteLogoUrl) ?>" alt="<?= e((string) config('app.name')) ?>">
@@ -152,66 +161,70 @@ $hasContact = $contactName !== '' || $contactEmail !== '' || $contactPhone !== '
                 <?php endif; ?>
                 <?= e((string) config('app.name')) ?>
             </p>
-            <p class="muted small"><?= e((string) config('app.tagline')) ?></p>
+            <p class="site-footer__tagline"><?= e((string) config('app.tagline')) ?></p>
             <span class="site-footer__version">v<?= e(ltrim((string) config('app.version'), 'v')) ?></span>
         </div>
-        <nav aria-label="页脚导航">
-            <a href="<?= e(url('/about')) ?>">关于</a>
+        <nav class="site-footer__group" aria-label="站点导航">
+            <p class="site-footer__group-title">站点</p>
+            <a href="<?= e(url('/memorials')) ?>">纪念馆</a>
+            <a href="<?= e(url('/services')) ?>">纪念服务</a>
+            <a href="<?= e(url('/about')) ?>">关于我们</a>
+        </nav>
+        <nav class="site-footer__group" aria-label="条款与数据">
+            <p class="site-footer__group-title">条款与数据</p>
             <a href="<?= e(url('/privacy')) ?>">隐私与数据保护</a>
             <a href="<?= e(url('/terms')) ?>">服务条款</a>
             <a href="<?= e(url('/about')) ?>#reporting">投诉与举报</a>
         </nav>
-    </div>
-    <?php if ($hasContact || $operatorName !== '' || $operatorAddress !== ''): ?>
-        <div class="shell site-footer__contact">
+        <div class="site-footer__group">
             <?php if ($hasContact): ?>
-                <div>
-                    <p class="site-footer__contact-title">联系与客服</p>
-                    <p>
-                        <?php if ($contactName !== ''): ?><span>联系人：<?= e($contactName) ?></span><?php endif; ?>
-                        <?php if ($contactPhone !== ''): ?><span>电话：<a href="tel:<?= e((string) preg_replace('/[^0-9+]/', '', $contactPhone)) ?>"><?= e($contactPhone) ?></a></span><?php endif; ?>
-                        <?php if ($contactEmail !== ''): ?><span>邮箱：<a href="mailto:<?= e($contactEmail) ?>"><?= e($contactEmail) ?></a></span><?php endif; ?>
-                        <?php if ($serviceWechat !== ''): ?><span>客服微信：<?= e($serviceWechat) ?></span><?php endif; ?>
-                        <?php if ($serviceHours !== ''): ?><span>服务时间：<?= e($serviceHours) ?></span><?php endif; ?>
-                    </p>
-                </div>
+                <p class="site-footer__group-title">联系与客服</p>
+                <p class="site-footer__lines">
+                    <?php if ($contactName !== ''): ?><span>联系人：<?= e($contactName) ?></span><?php endif; ?>
+                    <?php if ($contactPhone !== ''): ?><span>电话：<a href="tel:<?= e((string) preg_replace('/[^0-9+]/', '', $contactPhone)) ?>"><?= e($contactPhone) ?></a></span><?php endif; ?>
+                    <?php if ($contactEmail !== ''): ?><span>邮箱：<a href="mailto:<?= e($contactEmail) ?>"><?= e($contactEmail) ?></a></span><?php endif; ?>
+                    <?php if ($serviceWechat !== ''): ?><span>客服微信：<?= e($serviceWechat) ?></span><?php endif; ?>
+                    <?php if ($serviceHours !== ''): ?><span>服务时间：<?= e($serviceHours) ?></span><?php endif; ?>
+                </p>
             <?php endif; ?>
             <?php if ($operatorName !== '' || $operatorAddress !== ''): ?>
-                <div>
-                    <p class="site-footer__contact-title">运营信息</p>
-                    <p>
-                        <?php if ($operatorName !== ''): ?><span>运营主体：<?= e($operatorName) ?></span><?php endif; ?>
-                        <?php if ($operatorAddress !== ''): ?><span>地址：<?= e($operatorAddress) ?></span><?php endif; ?>
-                    </p>
-                </div>
+                <p class="site-footer__group-title site-footer__group-title--sub">运营信息</p>
+                <p class="site-footer__lines">
+                    <?php if ($operatorName !== ''): ?><span>运营主体：<?= e($operatorName) ?></span><?php endif; ?>
+                    <?php if ($operatorAddress !== ''): ?><span>地址：<?= e($operatorAddress) ?></span><?php endif; ?>
+                </p>
             <?php endif; ?>
         </div>
-    <?php endif; ?>
+    </div>
     <div class="shell site-footer__note">
-        <?php if ($operationNote !== ''): ?>
-            <p class="site-footer__operation-note"><?= nl2br(e($operationNote)) ?></p>
-        <?php endif; ?>
-        <p>平台尊重逝者与亲属的隐私。纪念馆内容由创建者与协作者维护，公开范围由馆主选择；对不实或违规内容，各纪念馆页面均设有投诉举报入口。平台不设香火排行榜，不销售虚拟祭品。</p>
+        <div class="site-footer__note-main">
+            <?php if ($operationNote !== ''): ?>
+                <p class="site-footer__operation-note"><?= nl2br(e($operationNote)) ?></p>
+            <?php endif; ?>
+            <p>平台尊重逝者与亲属的隐私。纪念馆内容由创建者与协作者维护，公开范围由馆主选择；对不实或违规内容，各纪念馆页面均设有投诉举报入口。平台不设香火排行榜，不销售虚拟祭品。</p>
+        </div>
         <?php
         $icpNumber = trim((string) config('site.icp_number', config('app.icp_number', '')));
         $psbNumber = trim((string) config('site.psb_number', config('app.psb_number', '')));
         $psbCode = trim((string) config('site.psb_code', config('app.psb_code', '')));
         ?>
-        <?php if ($icpNumber !== '' || $psbNumber !== ''): ?>
-            <p class="site-footer__beian">
-                <?php if ($icpNumber !== ''): ?>
-                    <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer"><?= e($icpNumber) ?></a>
-                <?php endif; ?>
-                <?php if ($psbNumber !== ''): ?>
-                    <?php if ($psbCode !== ''): ?>
-                        <a href="https://beian.mps.gov.cn/#/query/webSearch?code=<?= e(rawurlencode($psbCode)) ?>" target="_blank" rel="noopener noreferrer"><?= e($psbNumber) ?></a>
-                    <?php else: ?>
-                        <span><?= e($psbNumber) ?></span>
+        <div class="site-footer__note-meta">
+            <?php if ($icpNumber !== '' || $psbNumber !== ''): ?>
+                <p class="site-footer__beian">
+                    <?php if ($icpNumber !== ''): ?>
+                        <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer"><?= e($icpNumber) ?></a>
                     <?php endif; ?>
-                <?php endif; ?>
-            </p>
-        <?php endif; ?>
-        <p class="site-footer__copyright"><?= e($copyright) ?></p>
+                    <?php if ($psbNumber !== ''): ?>
+                        <?php if ($psbCode !== ''): ?>
+                            <a href="https://beian.mps.gov.cn/#/query/webSearch?code=<?= e(rawurlencode($psbCode)) ?>" target="_blank" rel="noopener noreferrer"><?= e($psbNumber) ?></a>
+                        <?php else: ?>
+                            <span><?= e($psbNumber) ?></span>
+                        <?php endif; ?>
+                    <?php endif; ?>
+                </p>
+            <?php endif; ?>
+            <p class="site-footer__copyright"><?= e($copyright) ?></p>
+        </div>
     </div>
 </footer>
 

@@ -11,10 +11,18 @@
     <?php else: ?>
         <div class="grid grid--3">
             <?php foreach ($families as $family): ?>
-                <a class="card" href="<?= e(url('/families/' . (int) $family['id'])) ?>">
-                    <h2 style="margin-top:0;"><?= e($family['name']) ?></h2>
-                    <p class="muted small">角色：<?= e($family['member_role']) ?> · <?= e($family['privacy']) ?></p>
-                    <p class="small"><?= e(mb_substr((string) ($family['description'] ?? ''), 0, 90)) ?></p>
+                <?php $desc = trim((string) ($family['description'] ?? '')); ?>
+                <a class="card family-card" href="<?= e(url('/families/' . (int) $family['id'])) ?>">
+                    <h2 class="family-card__name"><?= e((string) $family['name']) ?></h2>
+                    <p class="family-card__meta">
+                        <?= e(role_label((string) $family['member_role'])) ?>
+                        <span aria-hidden="true">·</span>
+                        <?= e(visibility_label((string) $family['privacy'])) ?>
+                    </p>
+                    <?php if ($desc !== ''): ?>
+                        <p class="family-card__desc"><?= e(excerpt_text($desc, 90)) ?></p>
+                    <?php endif; ?>
+                    <span class="family-card__enter">进入家族 <span aria-hidden="true">→</span></span>
                 </a>
             <?php endforeach; ?>
         </div>

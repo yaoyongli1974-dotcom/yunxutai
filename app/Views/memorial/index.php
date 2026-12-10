@@ -27,7 +27,7 @@
 <section class="section section--tight" style="padding-top:0;">
     <div class="shell">
         <?php if ($memorials !== []): ?>
-            <div class="grid grid--4">
+            <div class="grid grid--4 memorial-rail">
                 <?php foreach ($memorials as $memorial): ?>
                     <?php App\Core\View::partial('partials/memorial-card', ['memorial' => $memorial]); ?>
                 <?php endforeach; ?>

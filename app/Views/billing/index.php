@@ -55,7 +55,8 @@
                     <select name="plan_slug">
                         <?php foreach ($plans as $slug => $p): ?>
                             <?php if ((int) ($p['price_cents'] ?? 0) > 0): ?>
-                                <option value="<?= e((string) $slug) ?>"><?= e((string) $p['name']) ?> · <?= e(format_price((int) $p['price_cents'])) ?>（<?= e((string) $p['summary']) ?>）</option>
+                                <?php $familyBytes = (int) ($p['family_quota_bytes'] ?? $p['quota_bytes'] ?? 0); ?>
+                                <option value="<?= e((string) $slug) ?>"><?= e((string) $p['name']) ?> · <?= e(format_price((int) $p['price_cents'])) ?>（纪念馆空间 <?= e(\App\Services\StorageQuotaService::formatBytes((int) ($p['quota_bytes'] ?? 0))) ?> / 家族档案库 <?= e(\App\Services\StorageQuotaService::formatBytes($familyBytes)) ?>）</option>
                             <?php endif; ?>
                         <?php endforeach; ?>
                     </select>

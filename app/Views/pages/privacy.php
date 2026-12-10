@@ -1,12 +1,6 @@
-<article>
-    <div class="shell page-head">
-        <p class="eyebrow">隐私与数据保护</p>
-        <h1>你交给这里的资料，应当先被尊重</h1>
-        <p class="page-head__meta">把每一项规则提前讲清楚，是我们理解「隐私」的方式。</p>
-    </div>
-
-    <div class="section--tight" style="padding-bottom:3rem;">
-        <div class="shell prose prose--page prose--doc" style="font-size:0.96rem;color:var(--ink-soft);">
+<?php
+ob_start();
+?>
 
             <h2>1. 我们收集什么、为什么收集</h2>
             <table class="table">
@@ -50,6 +44,36 @@
             <h2>8. 投诉渠道</h2>
             <?php $supportEmail = trim((string) config('app.support_email', '')); ?>
             <p>发现姓名与地址、逝者照片被冒用或存在其他隐私问题，可：<a href="<?= e(url('/about')) ?>#reporting">按步骤提交举报</a><?php if ($supportEmail !== ''): ?>，或直接写明情况发送至平台邮箱 <a class="text-link" href="mailto:<?= e($supportEmail) ?>"><?= e($supportEmail) ?></a><?php endif; ?>。所有举报进入后台处置流程，视需要涉及内容下架、暂停或永久关闭纪念馆。</p>
-        </div>
+<?php
+$docBody = (string) ob_get_clean();
+/** @var array<string,string> $docToc 页内目录：锚点 => 章节标题 */
+$docToc = [];
+$docBody = (string) preg_replace_callback(
+    '~<h2>(.*?)</h2>~su',
+    static function (array $match) use (&$docToc): string {
+        $id = 'sec-' . (count($docToc) + 1);
+        $label = (string) preg_replace('/^\d+\.\s*/u', '', trim(strip_tags($match[1])));
+        $docToc[$id] = $label;
+        return '<h2 id="' . $id . '">' . $match[1] . '</h2>';
+    },
+    $docBody
+);
+?>
+<article class="shell doc">
+    <header class="page-head page-head--doc">
+        <p class="eyebrow">隐私与数据保护</p>
+        <h1>你交给这里的资料，应当先被尊重</h1>
+        <p class="page-head__meta">把每一项规则提前讲清楚，是我们理解「隐私」的方式。</p>
+    </header>
+    <div class="doc__body">
+        <div class="prose prose--page prose--doc" style="font-size:0.96rem;color:var(--ink-soft);"><?= $docBody ?></div>
+        <aside class="doc__toc" aria-label="本页目录">
+            <p class="doc__toc-title">目录</p>
+            <ol>
+                <?php foreach ($docToc as $anchor => $label): ?>
+                    <li><a href="#<?= e($anchor) ?>"><?= e($label) ?></a></li>
+                <?php endforeach; ?>
+            </ol>
+        </aside>
     </div>
 </article>

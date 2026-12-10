@@ -68,8 +68,8 @@ $actionLabels = [
                     <?php endif; ?>
                     <?php foreach ($logs as $log): ?>
                         <tr>
-                            <td class="muted" style="white-space:nowrap;"><?= e(format_datetime($log['created_at'])) ?></td>
-                            <td><?= e($log['display_name'] ?: '系统 / 访客') ?></td>
+                            <td class="muted nowrap"><?= e(format_datetime($log['created_at'])) ?></td>
+                            <td class="nowrap"><?= e($log['display_name'] ?: '系统 / 访客') ?></td>
                             <td>
                                 <strong><?= e($actionLabels[$log['action']] ?? $log['action']) ?></strong>
                                 <p class="muted"><?= e($log['action']) ?></p>
@@ -95,7 +95,7 @@ $actionLabels = [
                                     <span class="muted">—</span>
                                 <?php endif; ?>
                             </td>
-                            <td class="muted"><?= e($log['ip_short'] ?: '—') ?></td>
+                            <td class="muted nowrap"><?= e($log['ip_short'] ?: '—') ?></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>

@@ -5,7 +5,22 @@ $minLen = max(8, min(32, (int) ($passwordMin ?? 10)));
 $phoneLoginEnabled = (bool) ($flags['phoneLoginEnabled'] ?? true);
 $wechatQrEnabled = (bool) ($flags['wechatQrEnabled'] ?? true);
 ?>
-<section class="auth-shell">
+<section class="auth-shell auth-shell--split">
+    <div class="auth-intro" aria-hidden="true">
+        <p class="eyebrow">开始纪念</p>
+        <h2>把来路，留给后来的人</h2>
+        <p class="auth-intro__lead">一座纪念馆，收拢生平、影像与亲友的留言。多年以后，仍能按姓名找到。</p>
+        <?php if ($registerEnabled): ?>
+            <ol class="auth-intro__steps">
+                <li><span>壹</span><strong>创建账号</strong><small>只需称呼与邮箱，不公开。</small></li>
+                <li><span>贰</span><strong>建立纪念馆</strong><small>填写生平，上传老照片。</small></li>
+                <li><span>叁</span><strong>邀请家人</strong><small>一起补充、订正与留言。</small></li>
+            </ol>
+        <?php else: ?>
+            <p class="auth-intro__lead">平台当前暂停开放邮箱注册；已有账号可直接登录。</p>
+        <?php endif; ?>
+        <span class="seal seal--plain">叙</span>
+    </div>
     <div class="auth-card">
         <p class="eyebrow">开始纪念</p>
         <h1>创建账号</h1>

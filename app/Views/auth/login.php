@@ -20,7 +20,14 @@ if ($passwordResetEnabled) {
     $footLinks[] = '<a href="' . e(url('/forgot-password')) . '">忘记密码？</a>';
 }
 ?>
-<section class="auth-shell">
+<section class="auth-shell auth-shell--split">
+    <div class="auth-intro" aria-hidden="true">
+        <p class="eyebrow">云叙台</p>
+        <h2>回来看看，他们还在那里</h2>
+        <p class="auth-intro__lead">纪念馆、留言与祭奠记录都留在原处；家人也许正等你一起补充一段旧事。</p>
+        <blockquote class="auth-intro__quote">记取来时路，安放未尽言。</blockquote>
+        <span class="seal seal--plain">叙</span>
+    </div>
     <div class="auth-card">
         <p class="eyebrow">欢迎回来</p>
         <h1>登录</h1>

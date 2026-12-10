@@ -22,9 +22,11 @@ use App\Controllers\Admin\InstitutionController as AdminInstitutionController;
 use App\Controllers\Admin\LogController as AdminLogController;
 use App\Controllers\Admin\MemorialController as AdminMemorialController;
 use App\Controllers\Admin\ModerationController as AdminModerationController;
+use App\Controllers\Admin\OssSettingsController as AdminOssSettingsController;
 use App\Controllers\Admin\ReportController as AdminReportController;
 use App\Controllers\Admin\ServiceController as AdminServiceController;
 use App\Controllers\Admin\SiteSettingsController as AdminSiteSettingsController;
+use App\Controllers\Admin\SpaceSettingsController as AdminSpaceSettingsController;
 use App\Controllers\Admin\UserController as AdminUserController;
 use App\Controllers\Admin\VerificationController as AdminVerificationController;
 use App\Controllers\AuthController;
@@ -399,6 +401,11 @@ $router->post('/admin/wechat-settings/test-miniapp', [AdminWechatSettingsControl
 $router->post('/admin/wechat-settings/test-oa', [AdminWechatSettingsController::class, 'testOa'], ['admin']);
 $router->get('/admin/site-settings', [AdminSiteSettingsController::class, 'index'], ['admin']);
 $router->post('/admin/site-settings', [AdminSiteSettingsController::class, 'save'], ['admin']);
+$router->get('/admin/space-settings', [AdminSpaceSettingsController::class, 'index'], ['admin']);
+$router->post('/admin/space-settings', [AdminSpaceSettingsController::class, 'save'], ['admin']);
+$router->get('/admin/oss-settings', [AdminOssSettingsController::class, 'index'], ['admin']);
+$router->post('/admin/oss-settings', [AdminOssSettingsController::class, 'save'], ['admin']);
+$router->post('/admin/oss-settings/test', [AdminOssSettingsController::class, 'test'], ['admin']);
 
 // 机构独立工作台与公开品牌页
 $router->get('/institution', [InstitutionPortalController::class, 'index'], ['auth']);

@@ -12,6 +12,8 @@ function config(string $key, mixed $default = null): mixed
         || $key === 'sms' || str_starts_with($key, 'sms.')
         || $key === 'wechat' || str_starts_with($key, 'wechat.')
         || $key === 'site' || str_starts_with($key, 'site.')
+        || $key === 'quota' || str_starts_with($key, 'quota.')
+        || $key === 'storage' || str_starts_with($key, 'storage.')
         || $key === 'security.password_min'
         || $key === 'security.login_max_attempts'
     )) {

@@ -86,6 +86,25 @@ final class Settings
         'wechat.oa_jsapi_enabled',
     ];
 
+    /** 空间容量：基础免费额度由后台统一维护，覆盖 .env 默认值。 */
+    private const QUOTA_BASE_KEYS = [
+        'quota.default_user_bytes',
+        'quota.default_family_bytes',
+    ];
+
+    /** 媒体对象存储（S3 / 阿里云 OSS / COS / R2 / MinIO）：后台配置覆盖 .env。 */
+    private const STORAGE_KEYS = [
+        'storage.driver',
+        'storage.s3.endpoint',
+        'storage.s3.bucket',
+        'storage.s3.region',
+        'storage.s3.access_key',
+        'storage.s3.secret_key',
+        'storage.s3.prefix',
+        'storage.s3.public_cdn_base',
+        'storage.s3.presign_ttl',
+    ];
+
     private const SITE_KEYS = [
         'site.name',
         'site.tagline',
@@ -103,6 +122,11 @@ final class Settings
         'site.operator_address',
         'site.operation_note',
         'site.copyright',
+        'site.theme',
+        'site.home_layout',
+        'site.hero_eyebrow',
+        'site.hero_title',
+        'site.hero_lead',
     ];
 
     private const WECHAT_KEYS = [
@@ -150,6 +174,21 @@ final class Settings
     }
 
     /** @return list<string> */
+    private static function quotaKeys(): array
+    {
+        $keys = self::QUOTA_BASE_KEYS;
+        $plans = $GLOBALS['config']['quota']['plans'] ?? [];
+        if (!is_array($plans)) {
+            return $keys;
+        }
+        foreach (array_keys($plans) as $slug) {
+            $keys[] = 'quota.plans.' . $slug . '.quota_bytes';
+            $keys[] = 'quota.plans.' . $slug . '.family_quota_bytes';
+        }
+        return $keys;
+    }
+
+    /** @return list<string> */
     private static function allowedKeys(): array
     {
         return array_merge(
@@ -158,7 +197,9 @@ final class Settings
             self::MAIL_KEYS,
             self::SMS_KEYS,
             self::WECHAT_KEYS,
-            self::SITE_KEYS
+            self::SITE_KEYS,
+            self::STORAGE_KEYS,
+            self::quotaKeys()
         );
     }
 
@@ -328,6 +369,54 @@ final class Settings
                 $key = 'site.' . $siteField;
                 if (array_key_exists($key, $values)) {
                     $config['app'][$appField] = $values[$key];
+                }
+            }
+        }
+
+        if (!isset($config['quota']) || !is_array($config['quota'])) {
+            $config['quota'] = [];
+        }
+        foreach (self::QUOTA_BASE_KEYS as $key) {
+            $raw = $values[$key] ?? null;
+            if ($raw === null) {
+                continue;
+            }
+            [, $field] = explode('.', $key, 2);
+            $config['quota'][$field] = max(1, (int) $raw);
+        }
+        if (isset($config['quota']['plans']) && is_array($config['quota']['plans'])) {
+            foreach ($config['quota']['plans'] as $slug => $plan) {
+                if (!is_array($plan)) {
+                    continue;
+                }
+                foreach (['quota_bytes', 'family_quota_bytes'] as $field) {
+                    $key = 'quota.plans.' . $slug . '.' . $field;
+                    $raw = $values[$key] ?? null;
+                    if ($raw === null) {
+                        continue;
+                    }
+                    $config['quota']['plans'][$slug][$field] = max(1, (int) $raw);
+                }
+            }
+        }
+
+        if (isset($config['storage']) && is_array($config['storage'])) {
+            foreach (self::STORAGE_KEYS as $key) {
+                $raw = $values[$key] ?? null;
+                if ($raw === null) {
+                    continue;
+                }
+                $segments = explode('.', $key);
+                if ($segments[1] === 's3') {
+                    if (!isset($config['storage']['s3']) || !is_array($config['storage']['s3'])) {
+                        $config['storage']['s3'] = [];
+                    }
+                    $field = $segments[2];
+                    $config['storage']['s3'][$field] = $field === 'presign_ttl'
+                        ? max(30, min(3600, (int) $raw))
+                        : $raw;
+                } else {
+                    $config['storage'][$segments[1]] = $raw;
                 }
             }
         }
