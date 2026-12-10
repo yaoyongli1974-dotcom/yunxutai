@@ -240,77 +240,17 @@ final class ArchiveService
     /** @return array{disk_path:string, original_name:string, mime:string, size_bytes:int, sha256:string, kind:string} */
     public static function addFile(?array $user, int $archiveId, array $upload): array
     {
-        $archive = self::getVisible($user, $archiveId);
-        if ($archive === null) {
-            throw new HttpException(404, '档案不存在');
-        }
-        Policy::require('archive.upload', self::context((int) $archive['family_id']), $user);
-        $incomingSize = (int) ($upload['size'] ?? 0);
-        if ($incomingSize > 0) {
-            StorageQuotaService::assertCanUpload('family', (int) $archive['family_id'], $incomingSize);
-        }
-        $stored = Storage::storeArchiveUpload($upload);
-        try {
-            $fileId = Db::transaction(function () use ($stored, $archiveId, $user): int {
-                $id = Db::insert('archive_files', [
-                    'archive_id' => $archiveId,
-                    'storage_key' => $stored['disk_path'],
-                    'original_filename' => $stored['original_name'],
-                    'mime_type' => $stored['mime'],
-                    'file_size' => $stored['size_bytes'],
-                    'sha256' => $stored['sha256'],
-                    'file_role' => 'original',
-                    'processing_status' => 'ready',
-                    'original_sha256' => $stored['original_sha256'],
-                    'original_size' => $stored['original_size_bytes'],
-                    'original_storage_key' => $stored['original_storage_key'],
-                    'processed_sha256' => $stored['processed_sha256'],
-                    'processing_method' => $stored['processing_method'],
-                    'processing_library' => $stored['processing_library'],
-                    'processing_params' => $stored['processing_params'],
-                    'processed_at' => date('Y-m-d H:i:s'),
-                    'original_kept' => $stored['original_kept'] ? 1 : 0,
-                    'verified' => 1,
-                ]);
-                Db::insert('archive_file_processing', [
-                    'archive_file_id' => $id,
-                    'original_sha256' => $stored['original_sha256'],
-                    'processed_sha256' => $stored['processed_sha256'],
-                    'original_size' => $stored['original_size_bytes'],
-                    'processed_size' => $stored['size_bytes'],
-                    'processing_method' => $stored['processing_method'],
-                    'processing_library' => $stored['processing_library'],
-                    'processing_params' => $stored['processing_params'],
-                    'worker_id' => PHP_SAPI === 'cli' ? 'cli' : 'web',
-                    'verified' => 1,
-                ]);
-                Audit::log('archive.file.upload', 'archive_file', $id, [
-                    'archive_id' => $archiveId,
-                    'sha256' => $stored['sha256'],
-                    'original_sha256' => $stored['original_sha256'],
-                    'processed_sha256' => $stored['processed_sha256'],
-                    'processing_method' => $stored['processing_method'],
-                ], $user === null ? 0 : (int) $user['id']);
-                return $id;
-            });
-        } catch (\Throwable $e) {
-            // 文件系统无法与 MySQL 共享事务：失败时补偿删除已落盘文件（含原始副本）。
-            Storage::delete((string) $stored['disk_path']);
-            if (!empty($stored['original_storage_key'])) {
-                Storage::delete((string) $stored['original_storage_key']);
-            }
-            throw $e;
-        }
-        return $stored + ['id' => $fileId];
+        // v2.7.1：普通上传与分片上传统一走 ArchiveStorageService，禁止各自拼接存储流程。
+        return ArchiveStorageService::storeUploaded($user, $archiveId, $upload);
     }
 
     public static function files(int $archiveId, ?string $role = null): array
     {
         $sql = 'SELECT id, archive_id, original_filename, mime_type, file_size, sha256,
                        original_sha256, original_size, processed_sha256, processing_method, processed_at,
-                       file_role, processing_status, created_at
-                FROM archive_files WHERE archive_id = ?';
-        $params = [$archiveId];
+                       file_role, processing_status, storage_driver, remote_sync_status, object_key, created_at
+                FROM archive_files WHERE archive_id = ? AND deletion_status = ?';
+        $params = [$archiveId, 'active'];
         if ($role !== null) {
             $sql .= ' AND file_role = ?';
             $params[] = $role;
@@ -322,7 +262,7 @@ final class ArchiveService
     /** 下载必须带资源级授权；调用方禁止自行拼接文件路径。 */
     public static function getFileVisible(?array $user, int $fileId): ?array
     {
-        $file = Db::fetch('SELECT * FROM archive_files WHERE id = ? LIMIT 1', [$fileId]);
+        $file = Db::fetch("SELECT * FROM archive_files WHERE id = ? AND deletion_status = 'active' LIMIT 1", [$fileId]);
         if ($file === null) {
             return null;
         }

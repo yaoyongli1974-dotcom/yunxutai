@@ -43,7 +43,7 @@ final class ChunkUploadService
         $originalName = mb_substr(basename(trim((string) ($input['filename'] ?? 'upload.bin'))), 0, 200) ?: 'upload.bin';
         $declaredMime = strtolower(trim((string) ($input['mime'] ?? 'application/octet-stream')));
 
-        self::authorizeTarget($user, $targetType, $targetId, $totalSize);
+        $owner = self::authorizeTarget($user, $targetType, $targetId, $totalSize);
 
         $chunkSize = max(65536, min(5242880, (int) ($input['chunk_size'] ?? self::DEFAULT_CHUNK_SIZE)));
         $totalChunks = max(1, (int) ceil($totalSize / $chunkSize));
@@ -52,6 +52,9 @@ final class ChunkUploadService
         }
 
         $uid = bin2hex(random_bytes(16));
+        // 上传开始即预留容量，会话过期/取消时释放，避免并发会话合计超出配额。
+        EntitlementService::assertCanWrite($owner['owner_type'], (int) $owner['owner_id'], $totalSize);
+        StorageQuotaService::reserve($owner['owner_type'], $owner['owner_id'], $totalSize, 'chunk:' . $uid, 'chunk', 86400, $targetId);
         $meta = [];
         if ($targetType === 'memorial_media') {
             $kind = (string) ($input['kind'] ?? 'video');
@@ -71,24 +74,30 @@ final class ChunkUploadService
 
         $dir = self::chunkDir($uid);
         if (!is_dir($dir) && !mkdir($dir, 0775, true) && !is_dir($dir)) {
+            StorageQuotaService::releaseReservation('chunk:' . $uid, 'init_failed');
             throw new RuntimeException('无法创建分片缓存目录');
         }
 
-        Db::insert('chunk_upload_sessions', [
-            'upload_uid' => $uid,
-            'user_id' => (int) $user['id'],
-            'target_type' => $targetType,
-            'target_id' => $targetId,
-            'original_name' => $originalName,
-            'mime' => mb_substr($declaredMime, 0, 120),
-            'total_size' => $totalSize,
-            'chunk_size' => $chunkSize,
-            'total_chunks' => $totalChunks,
-            'uploaded_chunks_json' => '[]',
-            'meta_json' => $meta === [] ? null : json_encode($meta, JSON_UNESCAPED_UNICODE),
-            'status' => 'uploading',
-            'expires_at' => date('Y-m-d H:i:s', time() + 86400),
-        ]);
+        try {
+            Db::insert('chunk_upload_sessions', [
+                'upload_uid' => $uid,
+                'user_id' => (int) $user['id'],
+                'target_type' => $targetType,
+                'target_id' => $targetId,
+                'original_name' => $originalName,
+                'mime' => mb_substr($declaredMime, 0, 120),
+                'total_size' => $totalSize,
+                'chunk_size' => $chunkSize,
+                'total_chunks' => $totalChunks,
+                'uploaded_chunks_json' => '[]',
+                'meta_json' => $meta === [] ? null : json_encode($meta, JSON_UNESCAPED_UNICODE),
+                'status' => 'uploading',
+                'expires_at' => date('Y-m-d H:i:s', time() + 86400),
+            ]);
+        } catch (\Throwable $e) {
+            StorageQuotaService::releaseReservation('chunk:' . $uid, 'init_failed');
+            throw $e;
+        }
 
         return [
             'upload_uid' => $uid,
@@ -173,15 +182,70 @@ final class ChunkUploadService
     }
 
     /**
+     * 幂等完成：原子领取会话，重复完成返回首次结果，失败恢复为可重试状态。
+     *
      * @param array<string,mixed> $user
      * @return array<string,mixed>
      */
     public static function complete(array $user, string $uid): array
     {
         $row = self::loadOwnedSession($user, $uid);
-        if ((string) $row['status'] !== 'uploading') {
+        $status = (string) $row['status'];
+        if ($status === 'completed') {
+            return [
+                'upload_uid' => $uid,
+                'target_type' => (string) $row['target_type'],
+                'target_id' => (int) $row['target_id'],
+                'record_id' => (int) ($row['result_id'] ?? 0),
+                'size_bytes' => (int) $row['total_size'],
+                'idempotent_replay' => true,
+            ];
+        }
+        if (!in_array($status, ['uploading', 'completing'], true)) {
             throw new HttpException(409, '上传会话不可合并');
         }
+
+        $claimed = Db::update('chunk_upload_sessions', [
+            'status' => 'completing',
+            'expires_at' => date('Y-m-d H:i:s', time() + 1800),
+        ], "upload_uid = ? AND status = 'uploading'", [$uid]);
+        if ($claimed === 0) {
+            // 进程崩溃留下的 completing 会话：超过 30 分钟可被安全接管，业务写入均有幂等键兜底。
+            $stale = Db::update('chunk_upload_sessions', [
+                'expires_at' => date('Y-m-d H:i:s', time() + 1800),
+            ], "upload_uid = ? AND status = 'completing' AND expires_at <= NOW()", [$uid]);
+            if ($stale === 0) {
+                throw new HttpException(409, '上传会话正在合并或已被处理，请稍后查询状态');
+            }
+        }
+
+        try {
+            $result = self::completeClaimed($user, $uid);
+        } catch (\Throwable $e) {
+            Db::update('chunk_upload_sessions', [
+                'status' => 'uploading',
+                'expires_at' => date('Y-m-d H:i:s', time() + 86400),
+            ], "upload_uid = ? AND status = 'completing'", [$uid]);
+            throw $e;
+        }
+
+        Db::update('chunk_upload_sessions', [
+            'status' => 'completed',
+            'result_id' => (int) $result['record_id'],
+            'completed_at' => date('Y-m-d H:i:s'),
+        ], 'upload_uid = ?', [$uid]);
+        self::removeDir(self::chunkDir($uid));
+
+        return $result;
+    }
+
+    /**
+     * @param array<string,mixed> $user
+     * @return array<string,mixed>
+     */
+    private static function completeClaimed(array $user, string $uid): array
+    {
+        $row = self::loadOwnedSession($user, $uid);
 
         $totalChunks = (int) $row['total_chunks'];
         $dir = self::chunkDir($uid);
@@ -239,13 +303,7 @@ final class ChunkUploadService
 
         $resultId = 0;
         if ($targetType === 'memorial_media') {
-            // 合并耗时可能跨越配额变化，落库前按真实合并大小再复核一次。
-            try {
-                StorageQuotaService::assertCanUpload('user', (int) $user['id'], $actualSize);
-            } catch (\Throwable $e) {
-                @unlink($mergedTmp);
-                throw $e;
-            }
+            // 容量已在 init 阶段预留；合并后的真实大小由预留覆盖，失败时保留 held 供重试。
             $ext = (string) $allowed[$mime];
             $subdir = date('Y/m');
             $finalDir = Storage::uploadsPath($subdir);
@@ -276,7 +334,8 @@ final class ChunkUploadService
                 $thumb = MediaProcessingService::extractVideoThumbnail($finalAbs);
                 $transcoded = MediaProcessingService::transcodeVideoForMobile($finalAbs);
             }
-            $driver = Storage::syncMediaToObjectStorage($diskPath, $mime);
+            $sync = Storage::syncMediaResult($diskPath, $mime);
+            $driver = $sync['driver'];
             $resultId = Media::create($targetId, (int) $user['id'], [
                 'disk_path' => $diskPath,
                 'storage_driver' => $driver,
@@ -287,83 +346,21 @@ final class ChunkUploadService
                 'mime' => $mime,
                 'size_bytes' => $actualSize,
             ], $kind, (string) ($meta['visibility'] ?? 'visitors'), (string) ($meta['caption'] ?? ''));
+            StorageQuotaService::commitReservation('chunk:' . $uid, $resultId);
             StorageQuotaService::refreshUsage('user', (int) $user['id']);
         } else {
-            $archive = ArchiveService::getVisible($user, $targetId);
-            if ($archive === null) {
-                @unlink($mergedTmp);
-                throw new HttpException(404, '档案不存在');
-            }
-            try {
-                StorageQuotaService::assertCanUpload('family', (int) $archive['family_id'], $actualSize);
-            } catch (\Throwable $e) {
-                @unlink($mergedTmp);
-                throw $e;
-            }
-
-            // 与普通档案上传共用同一套落盘、EXIF 清理、原始副本与签名校验流程。
-            $stored = Storage::storeArchiveFile($mergedTmp, (string) $row['original_name'], false);
-            try {
-                $driver = Storage::syncMediaToObjectStorage($stored['disk_path'], $stored['mime']);
-                $resultId = Db::transaction(static function () use ($stored, $targetId, $driver, $user, $uid): int {
-                    $id = Db::insert('archive_files', [
-                        'archive_id' => $targetId,
-                        'storage_key' => $stored['disk_path'],
-                        'storage_driver' => $driver,
-                        'original_filename' => $stored['original_name'],
-                        'mime_type' => $stored['mime'],
-                        'file_size' => $stored['size_bytes'],
-                        'sha256' => $stored['sha256'],
-                        'file_role' => 'original',
-                        'processing_status' => 'ready',
-                        'original_sha256' => $stored['original_sha256'],
-                        'original_size' => $stored['original_size_bytes'],
-                        'original_storage_key' => $stored['original_storage_key'],
-                        'processed_sha256' => $stored['processed_sha256'],
-                        'processing_method' => $stored['processing_method'],
-                        'processing_library' => $stored['processing_library'],
-                        'processing_params' => $stored['processing_params'],
-                        'processed_at' => date('Y-m-d H:i:s'),
-                        'original_kept' => $stored['original_kept'] ? 1 : 0,
-                        'verified' => 1,
-                    ]);
-                    Db::insert('archive_file_processing', [
-                        'archive_file_id' => $id,
-                        'original_sha256' => $stored['original_sha256'],
-                        'processed_sha256' => $stored['processed_sha256'],
-                        'original_size' => $stored['original_size_bytes'],
-                        'processed_size' => $stored['size_bytes'],
-                        'processing_method' => $stored['processing_method'],
-                        'processing_library' => $stored['processing_library'],
-                        'processing_params' => $stored['processing_params'],
-                        'worker_id' => PHP_SAPI === 'cli' ? 'cli' : 'web',
-                        'verified' => 1,
-                    ]);
-                    Audit::log('archive.file.upload', 'archive_file', $id, [
-                        'archive_id' => $targetId,
-                        'sha256' => $stored['sha256'],
-                        'original_sha256' => $stored['original_sha256'],
-                        'processed_sha256' => $stored['processed_sha256'],
-                        'processing_method' => $stored['processing_method'],
-                        'upload_uid' => $uid,
-                    ], (int) $user['id']);
-                    return $id;
-                });
-            } catch (\Throwable $e) {
-                Storage::delete((string) $stored['disk_path']);
-                if (!empty($stored['original_storage_key'])) {
-                    Storage::delete((string) $stored['original_storage_key']);
-                }
-                throw $e;
-            }
-            StorageQuotaService::refreshUsage('family', (int) $archive['family_id']);
+            // v2.7.1：分片合并结果与普通上传共用 ArchiveStorageService 的落盘、校验、
+            // 远端同步、容量预留提交与失败补偿流程。
+            $stored = ArchiveStorageService::storeFromPath(
+                $user,
+                $targetId,
+                $mergedTmp,
+                (string) $row['original_name'],
+                'chunk:' . $uid,
+                $actualSize
+            );
+            $resultId = (int) $stored['id'];
         }
-
-        Db::update('chunk_upload_sessions', [
-            'status' => 'completed',
-            'completed_at' => date('Y-m-d H:i:s'),
-        ], 'upload_uid = ?', [$uid]);
-        self::removeDir($dir);
 
         Audit::log('chunk_upload.completed', $targetType, $resultId, [
             'upload_uid' => $uid,
@@ -384,29 +381,32 @@ final class ChunkUploadService
     public static function abort(array $user, string $uid): void
     {
         $row = self::loadOwnedSession($user, $uid);
-        if ((string) $row['status'] === 'uploading') {
+        if (in_array((string) $row['status'], ['uploading', 'completing'], true)) {
             Db::update('chunk_upload_sessions', ['status' => 'aborted'], 'upload_uid = ?', [$uid]);
+            StorageQuotaService::releaseReservation('chunk:' . $uid, 'aborted');
             self::removeDir(self::chunkDir($uid));
         }
     }
 
-    /** @param array<string,mixed> $user */
-    private static function authorizeTarget(array $user, string $targetType, int $targetId, int $totalSize): void
+    /**
+     * @param array<string,mixed> $user
+     * @return array{owner_type:string,owner_id:int}
+     */
+    private static function authorizeTarget(array $user, string $targetType, int $targetId, int $totalSize): array
     {
         if ($targetType === 'memorial_media') {
             $memorial = Memorial::find($targetId);
             if ($memorial === null || !Policy::canView($memorial, $user) || !Policy::canEdit($memorial, $user)) {
                 throw new HttpException(404, '纪念馆不存在或无上传权限');
             }
-            StorageQuotaService::assertCanUpload('user', (int) $user['id'], $totalSize);
-            return;
+            return ['owner_type' => 'user', 'owner_id' => (int) $user['id']];
         }
         $archive = ArchiveService::getVisible($user, $targetId);
         if ($archive === null) {
             throw new HttpException(404, '档案不存在');
         }
         Policy::require('archive.upload', ['family_id' => (int) $archive['family_id']], $user);
-        StorageQuotaService::assertCanUpload('family', (int) $archive['family_id'], $totalSize);
+        return ['owner_type' => 'family', 'owner_id' => (int) $archive['family_id']];
     }
 
     /**

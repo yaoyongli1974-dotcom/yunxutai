@@ -403,9 +403,69 @@ final class Storage
         }
     }
 
+    public const MODE_LOCAL = 'local';
+    public const MODE_MIRROR = 'mirror';
+    public const MODE_OBJECT_PRIMARY = 'object_primary';
+
+    public const REMOTE_LOCAL_ONLY = 'local_only';
+    public const REMOTE_SYNCED = 'synced';
+    public const REMOTE_PENDING = 'pending';
+
+    /**
+     * 当前存储语义：
+     * - local：本地是唯一权威副本，不依赖 OSS；
+     * - mirror：本地与远端都是预期副本（当前默认的 s3 行为，本地保留）；
+     * - object_primary：对象存储为权威副本（v2.7.1 尚未完成读取/回收链路，配置即拒绝）。
+     */
+    public static function mode(): string
+    {
+        $configured = strtolower(trim((string) config('storage.mode', '')));
+        if ($configured !== '') {
+            return $configured;
+        }
+        return ObjectStorage::isEnabled() ? self::MODE_MIRROR : self::MODE_LOCAL;
+    }
+
+    /** @throws \RuntimeException 当配置了本版本尚未实现的存储语义时明确失败。 */
+    public static function assertSupportedMode(): string
+    {
+        return self::assertModeSupported(self::mode());
+    }
+
+    /** @throws \RuntimeException 校验任意候选模式（配置加载前的显式校验与测试入口）。 */
+    public static function assertModeSupported(string $mode): string
+    {
+        $mode = strtolower(trim($mode));
+        if (!in_array($mode, [self::MODE_LOCAL, self::MODE_MIRROR], true)) {
+            throw new \RuntimeException(
+                'E_STORAGE_MODE_UNSUPPORTED：当前版本只支持 local / mirror，object_primary 的对象读取、'
+                . '本地回收与故障降级链路尚未实现，拒绝以该模式启动上传'
+            );
+        }
+        return $mode;
+    }
+
     public static function mediaDriver(): string
     {
         return ObjectStorage::isEnabled() ? 's3' : 'local';
+    }
+
+    /**
+     * 本地删除结果，供统一删除编排区分“已删除 / 本就不存在 / 非法路径”。
+     *
+     * @return array{status:string,error:string} status: deleted|missing|invalid
+     */
+    public static function localDeleteResult(string $relative): array
+    {
+        if ($relative === '') {
+            return ['status' => 'missing', 'error' => ''];
+        }
+        try {
+            $removed = FilePathPolicy::deleteExisting(self::uploadsPath(), $relative);
+            return ['status' => $removed ? 'deleted' : 'missing', 'error' => ''];
+        } catch (HttpException $e) {
+            return ['status' => 'invalid', 'error' => 'E_PATH_INVALID'];
+        }
     }
 
     public static function syncMediaToObjectStorage(string $diskPath, string $mime): string
@@ -419,6 +479,36 @@ final class Storage
         }
         ObjectStorage::putObject($diskPath, $abs, $mime);
         return 's3';
+    }
+
+    /**
+     * 统一媒体同步结果：mirror 模式远端失败不阻断本地权威副本，但必须留下可追踪状态。
+     *
+     * @return array{driver:string,remote_sync_status:string,object_key:?string,error:?string}
+     */
+    public static function syncMediaResult(string $diskPath, string $mime): array
+    {
+        $mode = self::assertSupportedMode();
+        if ($mode !== self::MODE_MIRROR || !ObjectStorage::isEnabled()) {
+            return ['driver' => 'local', 'remote_sync_status' => self::REMOTE_LOCAL_ONLY, 'object_key' => null, 'error' => null];
+        }
+        try {
+            self::syncMediaToObjectStorage($diskPath, $mime);
+            return [
+                'driver' => 's3',
+                'remote_sync_status' => 'synced',
+                'object_key' => ObjectStorage::objectKey($diskPath),
+                'error' => null,
+            ];
+        } catch (\Throwable $e) {
+            error_log('object storage mirror sync failed [' . $diskPath . ']: ' . $e->getMessage());
+            return [
+                'driver' => 'local',
+                'remote_sync_status' => 'pending',
+                'object_key' => null,
+                'error' => mb_substr($e->getMessage(), 0, 200),
+            ];
+        }
     }
 
     public static function serveMediaResponse(
