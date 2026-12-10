@@ -363,6 +363,19 @@ final class ReleaseIdentity
         $sha = (string) ($report['git_commit'] ?? '');
         if ($sha === '' || ((string) ($context['expected_sha'] ?? '') !== '' && $sha !== (string) $context['expected_sha'])) {
             $reasons[] = '容量报告 git_commit 缺失或与当前源码不一致';
+        } elseif (preg_match('/^[0-9a-f]{40}$/i', $sha) !== 1) {
+            $reasons[] = '容量报告 git_commit 不是完整 40 位 SHA';
+        }
+        // v2.7.1：报告必须绑定同一次 CI 运行，并处于有效期内，历史报告不得复用。
+        $expectedRunId = (string) ($context['expected_run_id'] ?? '');
+        if ($expectedRunId !== '' && (string) ($report['run_id'] ?? '') !== $expectedRunId) {
+            $reasons[] = '容量报告 run_id 与当前 CI 运行不一致';
+        }
+        $generated = strtotime((string) ($report['generated_at'] ?? ''));
+        $now = (int) ($context['now'] ?? time());
+        $maxAge = (int) ($context['max_age_seconds'] ?? 86400);
+        if ($generated === false || $generated < $now - $maxAge || $generated > $now + 300) {
+            $reasons[] = '容量报告时间超出有效期（历史报告不可复用）';
         }
         if ((int) ($report['tasks_per_round'] ?? 0) < 1000) {
             $reasons[] = '任务数不足 1000';

@@ -394,22 +394,28 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: load-matrix-*
-          path: storage/logs/v218/ci-load-evidence
-          merge-multiple: true
+          path: storage/logs/v218/ci-load-raw
       - name: Normalize load evidence layout
         run: |
           set -e
-          # upload-artifact 保留 ci-load-evidence/ 前缀；merge-multiple 后报告落在双层目录。
-          for entry in storage/logs/v218/ci-load-evidence/ci-load-evidence/*; do
-            [ -e "$entry" ] || continue
-            cp -R "$entry" storage/logs/v218/ci-load-evidence/
+          # 每个矩阵产物必须落在独立目录：同名报告不得相互覆盖（v2.7.1 容量门禁缺陷根因）。
+          rm -rf storage/logs/v218/ci-load-evidence
+          mkdir -p storage/logs/v218/ci-load-evidence
+          count=0
+          for dir in storage/logs/v218/ci-load-raw/*; do
+            [ -d "$dir" ] || continue
+            report=$(find "$dir" -name 'long-running-report.json' -type f | sort | head -1)
+            [ -n "$report" ] || continue
+            name=$(basename "$dir")
+            mkdir -p "storage/logs/v218/ci-load-evidence/$name"
+            cp "$report" "storage/logs/v218/ci-load-evidence/$name/long-running-report.json"
+            count=$((count + 1))
           done
-          count=$(find storage/logs/v218/ci-load-evidence -name 'long-running-report.json' -type f | wc -l)
-          if [ "$count" -lt 1 ]; then
-            echo "缺少容量长跑报告，禁止发布" >&2
+          if [ "$count" -lt 2 ]; then
+            echo "容量矩阵证据不完整：仅 $count 份长跑报告，禁止发布" >&2
             exit 1
           fi
-          echo "容量长跑报告归位完成：$count 份"
+          echo "容量长跑报告归位完成：$count 份（独立目录，禁止相互覆盖）"
       - name: Normalize matrix evidence layout
         run: |
           set -e
@@ -493,9 +499,11 @@ jobs:
           if [ -n "$RESTORE_REPORT" ]; then
             echo "RESTORE_REPORT=$(realpath "$RESTORE_REPORT")" >> "$GITHUB_ENV"
           fi
-          LOAD_REPORT=$(find storage/logs/v218/ci-load-evidence -name 'long-running-report.json' -print -quit 2>/dev/null || true)
+          LOAD_REPORT_DIR=storage/logs/v218/ci-load-evidence
+          LOAD_REPORT=$(find "$LOAD_REPORT_DIR" -name 'long-running-report.json' -type f | sort | head -1)
           if [ -n "$LOAD_REPORT" ]; then
             echo "LOAD_REPORT=$(realpath "$LOAD_REPORT")" >> "$GITHUB_ENV"
+            echo "LOAD_REPORT_DIR=$(realpath "$LOAD_REPORT_DIR")" >> "$GITHUB_ENV"
           fi
           # 旧的非空变更单号/时间字符串不再是放行依据；普通运行不提供签名证据，门禁保持 NOT_VERIFIED。
           if [ -s storage/logs/v218/production-drill-evidence.json ]; then
@@ -521,6 +529,7 @@ jobs:
             --expected-run-attempt="$GITHUB_RUN_ATTEMPT" \
             --expected-sha="$GITHUB_SHA" \
             --evidence-dir=storage/logs/v218/ci \
+            --load-report-dir="$LOAD_REPORT_DIR" \
             --out=storage/logs/v218/release-gate.json
       - uses: actions/upload-artifact@v4
         if: always()
