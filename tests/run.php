@@ -983,7 +983,7 @@ test('非法文件类型被拒绝', function (): void {
         'caption' => 'bad',
     ], ['file' => $badFile]);
     @unlink($badFile);
-    check($response['status'] === 200, '请求应返回页面');
+    check($response['status'] === 200, '请求应返回页面，实际 ' . $response['status']);
     check(db_count('media') === $before, '非法文件不应入库');
 });
 
@@ -4296,6 +4296,7 @@ require __DIR__ . '/integration/v218-release-reliability.php';
 
 echo "\n[v2.1.8 生产门禁专项测试]\n";
 require __DIR__ . '/integration/v218-production-gate.php';
+require __DIR__ . '/integration/v271-storage-lifecycle.php';
 
 echo "\n[Web 2.0 入口与找回密码回归测试]\n";
 require __DIR__ . '/integration/web-v2-entry-and-password-reset.php';
