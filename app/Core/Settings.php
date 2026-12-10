@@ -406,6 +406,7 @@ final class Settings
                 if ($raw === null) {
                     continue;
                 }
+                $raw = self::decodeSensitive($key, (string) $raw);
                 $segments = explode('.', $key);
                 if ($segments[1] === 's3') {
                     if (!isset($config['storage']['s3']) || !is_array($config['storage']['s3'])) {
@@ -434,19 +435,27 @@ final class Settings
     {
         self::load();
         if (array_key_exists($name, self::$overrides)) {
-            return self::$overrides[$name];
+            $raw = self::$overrides[$name];
+        } else {
+            $raw = self::$cache !== null ? (self::$cache[$name] ?? null) : null;
         }
-        $raw = self::$cache !== null ? (self::$cache[$name] ?? null) : null;
-        return $raw !== null ? $raw : $default;
+        if ($raw === null) {
+            return $default;
+        }
+        return SecretBox::isSensitive($name) ? self::decodeSensitive($name, (string) $raw) : $raw;
     }
 
     /**
      * 写入或删除（$value=null）。命名必须命中白名单；成功返回 true。
+     * 对象存储凭据在落库前强制加密，数据库中不出现明文 Secret。
      */
     public static function set(string $name, ?string $value): bool
     {
         if (!in_array($name, self::allowedKeys(), true)) {
             return false;
+        }
+        if ($value !== null && SecretBox::isSensitive($name) && $value !== '') {
+            $value = SecretBox::encrypt($value);
         }
         if ($value === null) {
             Db::query('DELETE FROM platform_settings WHERE name = ?', [$name]);
@@ -475,7 +484,33 @@ final class Settings
     public static function all(): array
     {
         self::load();
-        return self::$cache ?? [];
+        $values = self::$cache ?? [];
+        foreach (SecretBox::SENSITIVE_KEYS as $key) {
+            if (isset($values[$key]) && $values[$key] !== '') {
+                $values[$key] = self::decodeSensitive($key, (string) $values[$key]);
+            }
+        }
+        return $values;
+    }
+
+    /**
+     * 解密敏感配置；生产环境拒绝继续使用历史明文值，避免静默降级。
+     */
+    private static function decodeSensitive(string $name, string $raw): string
+    {
+        if (!SecretBox::isSensitive($name) || $raw === '') {
+            return $raw;
+        }
+        if (SecretBox::isEncrypted($raw)) {
+            return SecretBox::decrypt($raw);
+        }
+        $env = (string) (getenv('APP_ENV') ?: (config('app.env', 'production')));
+        if ($env === 'production') {
+            throw new \RuntimeException(
+                'E_SECRET_PLAINTEXT：' . $name . ' 仍以明文保存，已拒绝启动；请配置 SETTINGS_ENCRYPTION_KEY 并运行 php bin/settings-reencrypt.php'
+            );
+        }
+        return $raw;
     }
 
     /** 重置缓存与覆盖（测试用）；调用方随后可自行注入 overrides。 */
