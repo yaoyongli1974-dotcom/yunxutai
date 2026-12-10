@@ -10,6 +10,7 @@ use App\Core\Flash;
 use App\Core\RateLimiter;
 use App\Core\Request;
 use App\Core\Response;
+use App\Core\Storage;
 use App\Core\View;
 use App\Models\ServiceRequest;
 use App\Models\AiService;
@@ -22,6 +23,28 @@ final class PageController
             'title' => '关于我们',
             'metaDescription' => '了解云叙台的克制原则、逝者身份核验流程、免费基础纪念与投诉举报处理机制。',
         ])->publicCache(300, 600);
+    }
+
+    public function logo(Request $request): Response
+    {
+        $relative = trim((string) config('site.logo_path', ''));
+        if ($relative === '') {
+            return new Response('', 404);
+        }
+        $absolute = Storage::absolute($relative);
+        if ($absolute === null) {
+            return new Response('', 404);
+        }
+        $mime = trim((string) config('site.logo_mime', ''));
+        if ($mime === '' || !str_starts_with($mime, 'image/')) {
+            $mime = 'image/png';
+        }
+
+        return Response::file($absolute, $mime, 200, [
+            'Content-Disposition' => 'inline',
+            'Cache-Control' => 'public, max-age=3600',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
     }
 
     public function privacy(Request $request): Response

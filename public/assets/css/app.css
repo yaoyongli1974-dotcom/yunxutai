@@ -240,6 +240,14 @@ button, input, textarea, select { font: inherit; color: inherit; }
     letter-spacing: 0.28em;
     line-height: 1.2;
 }
+.brand__logo {
+    display: block;
+    max-width: 190px;
+    max-height: 52px;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+}
 .brand__tagline {
     display: block;
     font-size: 0.66rem;
@@ -1444,6 +1452,14 @@ fieldset.field { border: 0; margin: 0; }
     align-items: center;
     gap: 0.55rem;
 }
+.site-footer__logo {
+    display: block;
+    max-width: 170px;
+    max-height: 44px;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+}
 .site-footer nav {
     display: flex;
     gap: 1.2rem;
@@ -1458,6 +1474,34 @@ fieldset.field { border: 0; margin: 0; }
     color: var(--muted);
     border-top: 1px solid var(--line);
     padding-top: 1.1rem;
+}
+.site-footer__contact {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.5rem 3rem;
+    margin-top: 1.5rem;
+    padding-top: 1.2rem;
+    border-top: 1px solid var(--line);
+    font-size: 0.82rem;
+    color: var(--ink-soft);
+}
+.site-footer__contact p {
+    margin: 0.35rem 0 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem 1.2rem;
+}
+.site-footer__contact-title {
+    margin: 0 !important;
+    font-weight: 600;
+    color: var(--ink);
+}
+.site-footer__copyright {
+    margin-top: 0.65rem !important;
+    color: var(--muted);
+}
+.site-footer__operation-note {
+    margin-bottom: 0.65rem !important;
 }
 .site-footer__note p { margin: 0; }
 .site-footer__beian {

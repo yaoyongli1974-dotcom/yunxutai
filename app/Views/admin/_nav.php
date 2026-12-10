@@ -23,6 +23,7 @@ $navGroups = [
         'ai-jobs' => ['/admin/ai-jobs', 'AI 任务'],
     ],
     '系统' => [
+        'site-settings' => ['/admin/site-settings', '站点基础信息'],
         'auth-settings' => ['/admin/auth-settings', '注册与登录设置'],
         'wechat-settings' => ['/admin/wechat-settings', '小程序与公众号'],
         'governance' => ['/admin/governance', '运维治理'],

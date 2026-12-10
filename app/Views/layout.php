@@ -8,6 +8,7 @@ $navCurrent = function (string $prefix): string {
     $path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
     return $path === $prefix || str_starts_with($path, $prefix . '/') || ($prefix !== '/' && str_starts_with($path, $prefix)) ? ' aria-current="page"' : '';
 };
+$siteLogoUrl = trim((string) config('site.logo_path', '')) !== '' ? url('/site/logo') : '';
 ?>
 <!doctype html>
 <html lang="zh-CN">
@@ -30,7 +31,7 @@ $canonicalUrl = $canonical ?? ($isNoindex ? null : canonical_url());
     $shareUrl = $canonicalUrl ?? canonical_url();
     $shareTitle = (string) ($ogTitle ?? $pageTitle);
     $shareDescription = (string) ($ogDescription ?? $metaDescription ?? '云叙台——为逝去的亲人建立一座安静的纪念馆。记取来时路，安放未尽言。');
-    $shareImage = (string) ($ogImage ?? url('assets/og-cover.png'));
+    $shareImage = (string) ($ogImage ?? ($siteLogoUrl !== '' ? $siteLogoUrl : url('assets/og-cover.png')));
     ?>
     <meta property="og:site_name" content="<?= e((string) config('app.name')) ?>">
     <meta property="og:type" content="<?= e($ogType ?? 'website') ?>">
@@ -47,6 +48,9 @@ $canonicalUrl = $canonical ?? ($isNoindex ? null : canonical_url());
     <link rel="manifest" href="<?= e(url('/manifest.json')) ?>">
     <link rel="icon" type="image/svg+xml" href="<?= e(asset('favicon.svg')) ?>">
     <link rel="icon" href="<?= e(url('/favicon.ico')) ?>" sizes="32x32">
+    <?php if ($siteLogoUrl !== ''): ?>
+        <link rel="icon" href="<?= e($siteLogoUrl) ?>">
+    <?php endif; ?>
     <link rel="stylesheet" href="<?= e(asset('css/app.css')) ?>">
 </head>
 <body class="<?= e($bodyClass ?? '') ?>">
@@ -55,7 +59,11 @@ $canonicalUrl = $canonical ?? ($isNoindex ? null : canonical_url());
 <header class="site-header">
     <div class="shell site-header__inner">
         <a class="brand" href="<?= e(url('/')) ?>">
-            <span class="seal seal--small" aria-hidden="true">叙</span>
+            <?php if ($siteLogoUrl !== ''): ?>
+                <img class="brand__logo" src="<?= e($siteLogoUrl) ?>" alt="<?= e((string) config('app.name')) ?>">
+            <?php else: ?>
+                <span class="seal seal--small" aria-hidden="true">叙</span>
+            <?php endif; ?>
             <span>
                 <span class="brand__name"><?= e((string) config('app.name')) ?></span>
                 <span class="brand__tagline"><?= e((string) config('app.tagline')) ?></span>
@@ -118,10 +126,32 @@ $canonicalUrl = $canonical ?? ($isNoindex ? null : canonical_url());
     <?= $content ?>
 </main>
 
+<?php
+$contactName = trim((string) config('site.contact_name', ''));
+$contactEmail = trim((string) config('site.contact_email', config('app.support_email', '')));
+$contactPhone = trim((string) config('site.contact_phone', ''));
+$serviceWechat = trim((string) config('site.service_wechat', ''));
+$serviceHours = trim((string) config('site.service_hours', ''));
+$operatorName = trim((string) config('site.operator_name', ''));
+$operatorAddress = trim((string) config('site.operator_address', ''));
+$operationNote = trim((string) config('site.operation_note', ''));
+$copyright = trim((string) config('site.copyright', ''));
+if ($copyright === '') {
+    $copyright = '© ' . date('Y') . ' ' . (string) config('app.name');
+}
+$hasContact = $contactName !== '' || $contactEmail !== '' || $contactPhone !== '' || $serviceWechat !== '' || $serviceHours !== '';
+?>
 <footer class="site-footer">
     <div class="shell site-footer__inner">
         <div>
-            <p class="site-footer__brand"><span class="seal seal--small" aria-hidden="true">叙</span><?= e((string) config('app.name')) ?></p>
+            <p class="site-footer__brand">
+                <?php if ($siteLogoUrl !== ''): ?>
+                    <img class="site-footer__logo" src="<?= e($siteLogoUrl) ?>" alt="<?= e((string) config('app.name')) ?>">
+                <?php else: ?>
+                    <span class="seal seal--small" aria-hidden="true">叙</span>
+                <?php endif; ?>
+                <?= e((string) config('app.name')) ?>
+            </p>
             <p class="muted small"><?= e((string) config('app.tagline')) ?></p>
             <span class="site-footer__version">v<?= e(ltrim((string) config('app.version'), 'v')) ?></span>
         </div>
@@ -132,12 +162,40 @@ $canonicalUrl = $canonical ?? ($isNoindex ? null : canonical_url());
             <a href="<?= e(url('/about')) ?>#reporting">投诉与举报</a>
         </nav>
     </div>
+    <?php if ($hasContact || $operatorName !== '' || $operatorAddress !== ''): ?>
+        <div class="shell site-footer__contact">
+            <?php if ($hasContact): ?>
+                <div>
+                    <p class="site-footer__contact-title">联系与客服</p>
+                    <p>
+                        <?php if ($contactName !== ''): ?><span>联系人：<?= e($contactName) ?></span><?php endif; ?>
+                        <?php if ($contactPhone !== ''): ?><span>电话：<a href="tel:<?= e((string) preg_replace('/[^0-9+]/', '', $contactPhone)) ?>"><?= e($contactPhone) ?></a></span><?php endif; ?>
+                        <?php if ($contactEmail !== ''): ?><span>邮箱：<a href="mailto:<?= e($contactEmail) ?>"><?= e($contactEmail) ?></a></span><?php endif; ?>
+                        <?php if ($serviceWechat !== ''): ?><span>客服微信：<?= e($serviceWechat) ?></span><?php endif; ?>
+                        <?php if ($serviceHours !== ''): ?><span>服务时间：<?= e($serviceHours) ?></span><?php endif; ?>
+                    </p>
+                </div>
+            <?php endif; ?>
+            <?php if ($operatorName !== '' || $operatorAddress !== ''): ?>
+                <div>
+                    <p class="site-footer__contact-title">运营信息</p>
+                    <p>
+                        <?php if ($operatorName !== ''): ?><span>运营主体：<?= e($operatorName) ?></span><?php endif; ?>
+                        <?php if ($operatorAddress !== ''): ?><span>地址：<?= e($operatorAddress) ?></span><?php endif; ?>
+                    </p>
+                </div>
+            <?php endif; ?>
+        </div>
+    <?php endif; ?>
     <div class="shell site-footer__note">
+        <?php if ($operationNote !== ''): ?>
+            <p class="site-footer__operation-note"><?= nl2br(e($operationNote)) ?></p>
+        <?php endif; ?>
         <p>平台尊重逝者与亲属的隐私。纪念馆内容由创建者与协作者维护，公开范围由馆主选择；对不实或违规内容，各纪念馆页面均设有投诉举报入口。平台不设香火排行榜，不销售虚拟祭品。</p>
         <?php
-        $icpNumber = trim((string) config('app.icp_number', ''));
-        $psbNumber = trim((string) config('app.psb_number', ''));
-        $psbCode = trim((string) config('app.psb_code', ''));
+        $icpNumber = trim((string) config('site.icp_number', config('app.icp_number', '')));
+        $psbNumber = trim((string) config('site.psb_number', config('app.psb_number', '')));
+        $psbCode = trim((string) config('site.psb_code', config('app.psb_code', '')));
         ?>
         <?php if ($icpNumber !== '' || $psbNumber !== ''): ?>
             <p class="site-footer__beian">
@@ -153,6 +211,7 @@ $canonicalUrl = $canonical ?? ($isNoindex ? null : canonical_url());
                 <?php endif; ?>
             </p>
         <?php endif; ?>
+        <p class="site-footer__copyright"><?= e($copyright) ?></p>
     </div>
 </footer>
 

@@ -1,6 +1,20 @@
+<?php
+$siteName = trim((string) config('app.name', '云叙台'));
+$contactName = trim((string) config('site.contact_name', ''));
+$contactEmail = trim((string) config('site.contact_email', config('app.support_email', '')));
+$contactPhone = trim((string) config('site.contact_phone', ''));
+$serviceWechat = trim((string) config('site.service_wechat', ''));
+$serviceHours = trim((string) config('site.service_hours', ''));
+$hasContact = $contactName !== '' || $contactEmail !== '' || $contactPhone !== '' || $serviceWechat !== '' || $serviceHours !== '';
+$operatorName = trim((string) config('site.operator_name', ''));
+$operatorAddress = trim((string) config('site.operator_address', ''));
+$operationNote = trim((string) config('site.operation_note', ''));
+$copyright = trim((string) config('site.copyright', ''));
+$hasOperator = $operatorName !== '' || $operatorAddress !== '' || $operationNote !== '' || $copyright !== '';
+?>
 <article>
     <div class="shell page-head">
-        <p class="eyebrow">关于云叙台</p>
+        <p class="eyebrow">关于<?= e($siteName) ?></p>
         <h1>一个安放记忆的地方，不是橱窗</h1>
         <p class="page-head__meta">记取来时路，安放未尽言。</p>
     </div>
@@ -8,7 +22,7 @@
     <div class="section--tight" style="padding-bottom:1rem;">
         <div class="shell">
             <div class="prose prose--page" style="font-size:0.98rem;">
-                <p>云叙台是一家面向普通家庭的网络纪念平台。我们为逝去的亲人提供长期保存的纪念馆：生平与影像、家族的故事、亲友的祭奠与留言，都放在同一处。</p>
+                <p><?= e($siteName) ?>是一家面向普通家庭的网络纪念平台。我们为逝去的亲人提供长期保存的纪念馆：生平与影像、家族的故事、亲友的祭奠与留言，都放在同一处。</p>
                 <p>我们相信纪念这件事有自己的分量——它应当安静、具体、经得起岁月。所以这里没有香火排行榜，没有积分与徽章，不推送广告，也不引诱你充值更多。祭奠是免费的，想写多长写多短都随你。</p>
             </div>
         </div>
@@ -77,6 +91,21 @@
         </div>
     </section>
 
+    <?php if ($hasOperator): ?>
+        <section class="section section--tint" id="operator">
+            <div class="shell">
+                <p class="eyebrow">运营信息</p>
+                <h2>谁在维护云叙台</h2>
+                <div class="prose prose--page">
+                    <?php if ($operatorName !== ''): ?><p><strong>运营主体：</strong><?= e($operatorName) ?></p><?php endif; ?>
+                    <?php if ($operatorAddress !== ''): ?><p><strong>联系地址：</strong><?= e($operatorAddress) ?></p><?php endif; ?>
+                    <?php if ($operationNote !== ''): ?><p><?= nl2br(e($operationNote)) ?></p><?php endif; ?>
+                    <?php if ($copyright !== ''): ?><p class="muted small"><?= e($copyright) ?></p><?php endif; ?>
+                </div>
+            </div>
+        </section>
+    <?php endif; ?>
+
     <section class="section" id="reporting">
         <div class="shell report-shell" style="padding-top:1rem;">
             <div>
@@ -97,10 +126,15 @@
                 <p>涉及人身安全或正在发生的违法行为，请先联系警方（110）并向平台提供参考信息。内容类问题，我们会按流程核查。</p>
                 <h3>争议处理</h3>
                 <p>如果举报影响到了你的亲属与照片，可以在申诉时写清缘由，平台会重新核查，不凭单方陈述直接处理。</p>
-                <?php $supportEmail = trim((string) config('app.support_email', '')); ?>
-                <?php if ($supportEmail !== ''): ?>
-                    <h3>平台联系邮箱</h3>
-                    <p>如无法定位具体纪念馆页面或需进一步沟通，可发邮件至 <a class="text-link" href="mailto:<?= e($supportEmail) ?>"><?= e($supportEmail) ?></a>。</p>
+                <?php if ($hasContact): ?>
+                    <h3>平台联系与客服</h3>
+                    <p>
+                        <?php if ($contactName !== ''): ?>联系人：<?= e($contactName) ?><br><?php endif; ?>
+                        <?php if ($contactPhone !== ''): ?>电话：<a class="text-link" href="tel:<?= e((string) preg_replace('/[^0-9+]/', '', $contactPhone)) ?>"><?= e($contactPhone) ?></a><br><?php endif; ?>
+                        <?php if ($contactEmail !== ''): ?>邮箱：<a class="text-link" href="mailto:<?= e($contactEmail) ?>"><?= e($contactEmail) ?></a><br><?php endif; ?>
+                        <?php if ($serviceWechat !== ''): ?>客服微信：<?= e($serviceWechat) ?><br><?php endif; ?>
+                        <?php if ($serviceHours !== ''): ?>服务时间：<?= e($serviceHours) ?><?php endif; ?>
+                    </p>
                 <?php endif; ?>
             </aside>
         </div>

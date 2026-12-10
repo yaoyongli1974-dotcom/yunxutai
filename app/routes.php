@@ -24,6 +24,7 @@ use App\Controllers\Admin\MemorialController as AdminMemorialController;
 use App\Controllers\Admin\ModerationController as AdminModerationController;
 use App\Controllers\Admin\ReportController as AdminReportController;
 use App\Controllers\Admin\ServiceController as AdminServiceController;
+use App\Controllers\Admin\SiteSettingsController as AdminSiteSettingsController;
 use App\Controllers\Admin\UserController as AdminUserController;
 use App\Controllers\Admin\VerificationController as AdminVerificationController;
 use App\Controllers\AuthController;
@@ -88,6 +89,7 @@ $router->get('/media/{id}/thumb', [MediaController::class, 'thumb']);
 $router->get('/sitemap.xml', [HomeController::class, 'sitemap']);
 $router->get('/robots.txt', [HomeController::class, 'robots']);
 
+$router->get('/site/logo', [PageController::class, 'logo']);
 $router->get('/about', [PageController::class, 'about']);
 $router->get('/privacy', [PageController::class, 'privacy']);
 $router->get('/terms', [PageController::class, 'terms']);
@@ -395,6 +397,8 @@ $router->get('/admin/wechat-settings', [AdminWechatSettingsController::class, 'i
 $router->post('/admin/wechat-settings', [AdminWechatSettingsController::class, 'save'], ['admin']);
 $router->post('/admin/wechat-settings/test-miniapp', [AdminWechatSettingsController::class, 'testMiniapp'], ['admin']);
 $router->post('/admin/wechat-settings/test-oa', [AdminWechatSettingsController::class, 'testOa'], ['admin']);
+$router->get('/admin/site-settings', [AdminSiteSettingsController::class, 'index'], ['admin']);
+$router->post('/admin/site-settings', [AdminSiteSettingsController::class, 'save'], ['admin']);
 
 // 机构独立工作台与公开品牌页
 $router->get('/institution', [InstitutionPortalController::class, 'index'], ['auth']);

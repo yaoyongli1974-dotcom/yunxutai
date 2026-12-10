@@ -7,7 +7,8 @@ namespace App\Core;
  * 后台平台设置：DB 键值（platform_settings）按白名单合并到 $GLOBALS['config']。
  *
  * 语义：后台设置覆盖 .env 默认值；未写过的键保持 env 原值。
- * 支持 AI（ai.*）、账号认证策略（auth.*）、邮件（mail.*）、短信（sms.*）、微信（wechat.*）。
+ * 支持 AI（ai.*）、账号认证策略（auth.*）、邮件（mail.*）、短信（sms.*）、微信（wechat.*）
+ * 与站点基础信息（site.*）。
  */
 final class Settings
 {
@@ -85,6 +86,25 @@ final class Settings
         'wechat.oa_jsapi_enabled',
     ];
 
+    private const SITE_KEYS = [
+        'site.name',
+        'site.tagline',
+        'site.logo_path',
+        'site.logo_mime',
+        'site.icp_number',
+        'site.psb_number',
+        'site.psb_code',
+        'site.contact_name',
+        'site.contact_email',
+        'site.contact_phone',
+        'site.service_wechat',
+        'site.service_hours',
+        'site.operator_name',
+        'site.operator_address',
+        'site.operation_note',
+        'site.copyright',
+    ];
+
     private const WECHAT_KEYS = [
         'wechat.appid',
         'wechat.secret',
@@ -137,7 +157,8 @@ final class Settings
             self::AUTH_KEYS,
             self::MAIL_KEYS,
             self::SMS_KEYS,
-            self::WECHAT_KEYS
+            self::WECHAT_KEYS,
+            self::SITE_KEYS
         );
     }
 
@@ -278,6 +299,35 @@ final class Settings
                     $config['wechat'][$field] = filter_var($raw, FILTER_VALIDATE_BOOL);
                 } else {
                     $config['wechat'][$field] = $raw;
+                }
+            }
+        }
+
+        if (!isset($config['site']) || !is_array($config['site'])) {
+            $config['site'] = [];
+        }
+        foreach (self::SITE_KEYS as $key) {
+            $raw = $values[$key] ?? null;
+            if ($raw === null) {
+                continue;
+            }
+            [, $field] = explode('.', $key, 2);
+            $config['site'][$field] = $raw;
+        }
+        // 品牌与备案继续复用既有 app.* 读取点，后台设置后全站即时生效。
+        if (isset($config['app']) && is_array($config['app'])) {
+            $siteAppMap = [
+                'name' => 'name',
+                'tagline' => 'tagline',
+                'icp_number' => 'icp_number',
+                'psb_number' => 'psb_number',
+                'psb_code' => 'psb_code',
+                'contact_email' => 'support_email',
+            ];
+            foreach ($siteAppMap as $siteField => $appField) {
+                $key = 'site.' . $siteField;
+                if (array_key_exists($key, $values)) {
+                    $config['app'][$appField] = $values[$key];
                 }
             }
         }

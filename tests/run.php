@@ -4339,6 +4339,9 @@ require __DIR__ . '/integration/v250_closure_batch4b_test.php';
 echo "\n[v2.5.0 闭环修复 Batch 5 回归测试]\n";
 require __DIR__ . '/integration/v250_closure_batch5_test.php';
 
+echo "\n[后台站点基础信息设置集成测试]\n";
+require __DIR__ . '/integration/admin_site_settings_test.php';
+
 echo "\n========== 结果 ==========\n";
 echo "通过：{$passed}，失败：{$failed}\n";
 if ($failed > 0) {
