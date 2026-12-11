@@ -120,9 +120,14 @@ php -l <每个改动/新增 PHP 文件>
 | --- | --- |
 | 真实 OSS/S3 PUT/GET/DELETE/HEAD、超时、权限拒绝 | 无 MinIO/Docker/凭据 |
 | 大文件与多并发内存峰值 | 同上 |
-| 真实 GitHub Actions CI 矩阵 | 无推送授权 |
-| 真实 Release Gate（GO 判定） | 依赖真实 CI Run |
 | MySQL 8.4 升级实测 | 本地仅 MariaDB 11.8.9 |
 | 生产库快照升级与回滚 | 无生产访问权限 |
+
+真实 CI 与 Release Gate 已执行，不再列为未验证：
+
+- Gate run `48734419105`（SHA `3772c046...`）：6/6 job 成功，`verdict=GO`。
+- 四矩阵集成测试：`passed=439 failed=0 skipped=0`（每套）。
+- 长跑容量：2 份报告 PASS；崩溃恢复 PASS；备份恢复 RPO 1s、RTO 2s。
+- 授权工作流 run `48739179379` 成功，Release `v2.7.1` 已创建。
 
 以上均不得以本地 Mock 或静态阅读替代结论。

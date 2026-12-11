@@ -68,8 +68,8 @@
 | 修复 | 每 artifact 独立目录归一化、Gate 要求并逐份校验全部矩阵报告、错误码区分、报告绑定 run_id/40 位 SHA/generated_at 时效；`ReleaseIdentity` 强化校验；新增授权发布工作流（仅 `workflow_dispatch` 且 Gate GO）与 `release[published]` 违规审计。 |
 | 关键文件 | `.github/workflows/ci.yml`、`.github/workflows/release-authorization.yml`、`bin/release-gate.php`、`app/Release/ReleaseIdentity.php` |
 | 测试 | v271 容量报告负向：status FAIL、run_id 空/不匹配、generated_at 过期、SHA 不匹配/非 40 位、故障证据缺失均 FAIL；合法报告 PASS。既有 `v217-release-evidence.php` 通过。 |
-| 验收 | 本地负向用例通过；真实 CI/Gate 未执行（无推送权限）。**不得宣称 Gate PASS。** |
-| 关闭 | 部分：代码闭环，运行证据未验证 |
+| 验收 | 本地负向用例通过；真实 Gate 已在 `3772c046...` 执行：run `48734419105`，`verdict=GO`、`production_ready=true`、`release_authorized=true`，四矩阵 439/0/0。授权工作流 run `48739179379` 成功后创建正式 Release。 |
+| 关闭 | 是（真实 GO 与授权 Release 证据齐全） |
 
 ## P1
 

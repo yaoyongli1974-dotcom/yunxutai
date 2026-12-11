@@ -9,7 +9,7 @@
 | 基线 tag | v2.7.0 |
 | 专项分支 | `fix/v2.7.1-production-consistency` |
 | 分支基点 | `bf99d08`（main） |
-| 最终 commit | 本地提交，见 `git log`；未推送 |
+| 最终 commit | `3772c046a7fea07b94b240dd230f7dc36ab0f686`（tag `v2.7.1`） |
 | 工作树 | 全部改动已纳入本地提交，未 push/tag/release |
 
 基线与远程 main 一致；专项分支从上述 commit 创建。任务书要求不直接在 main 开发，本分支满足该约束。
