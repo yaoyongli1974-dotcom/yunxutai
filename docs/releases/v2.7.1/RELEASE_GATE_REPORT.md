@@ -81,27 +81,56 @@
 
 既有 `tests/integration/v217-release-evidence.php` 同步补齐 `generated_at`，保持通过。
 
-## 5. 本轮 Gate 判定
+## 5. 本轮 Gate 判定（正式）
 
 | 项 | 值 |
 | --- | --- |
-| 本轮最终 commit | 本地提交（未推送） |
-| 真实 Workflow Run ID | **未产生**（无推送授权） |
-| CI 状态 | 未运行 |
-| Capacity | 未运行（代码与负向测试完成） |
-| Restore | 未运行 |
-| Code | 本地 phpstan / php -l 通过；CI 未运行 |
-| 安全测试 | 本地覆盖（路径穿越、越权、Secret 泄漏、幂等） |
-| OSS 验证 | **未验证**（无 MinIO/凭据） |
-| production_ready | `false` |
-| release_authorized | `false` |
-| 最终 Gate 判定 | **NO_GO** |
+| 发布 Commit | `3772c046a7fea07b94b240dd230f7dc36ab0f686` |
+| Tag | `v2.7.1` |
+| Gate Workflow Run ID | `48734419105` |
+| 触发方式 | `workflow_dispatch`（`profile=full`、`release_tag=v2.7.1`） |
+| Conclusion | `success` |
+| Gate 状态 | `PASS` |
+| verdict | `GO` |
+| production_ready | `true` |
+| release_authorized | `true` |
+| failure_reasons | `[]` |
+| CI（tests ×4） | PASS（php 8.4/8.5 × mysql 8.4/mariadb 11，各 `passed=439 failed=0 skipped=0`） |
+| Capacity | PASS（2 份矩阵报告，run/SHA 绑定一致） |
+| Restore | PASS（RPO 1s / 86400s，RTO 2s / 14400s） |
+| Code | PASS |
+| 生产预检 | PASS（15 项，`git_commit=3772c046...`） |
+| 变更单 | `CR-OPS-2026-001`，审批 `2026-12-11T10:08:00+08:00` |
+| 演练窗口 | `2026-12-11T15:10:49+08:00`–`15:10:54+08:00`，落在窗口 `14:15–15:20` 内 |
+| OSS 验证 | **未验证**（无 MinIO/真实凭据），代码与负向测试通过 |
+| 最终 Gate 判定 | **GO** |
 
-## 6. 达成 PASS 所需外部条件
+### 5.1 首轮 Gate 失败与修复（run `48727772373`）
 
-1. 授权推送分支并创建 PR，触发真实 CI（tests 矩阵 + load-matrix 长跑）。
-2. 提供 S3 兼容测试环境（MinIO）与只读/上传/删除分权凭据，执行真实 PUT/GET/DELETE/HEAD、超时与权限拒绝测试。
-3. 在目标 commit 上运行 Gate，确认 `verdict=GO`、`production_ready=true`、`release_authorized=true` 且全部证据绑定同一 SHA/Run。
-4. 修复或明确处置 v2.7.0 违规 Release（删除/标记为 pre-release/保留并记录），并由仓库管理员配置分支保护与 Release 权限。
+首轮 `workflow_dispatch` 的 6 个 job 全部成功，仅 `release_gate` 失败，`verdict=NO_GO`：
 
-在上述条件满足前，**不得**将本版本标记为生产就绪或创建正式 Release。
+- `four_matrix_ci=FAIL`：`gitIdentity()` 在 Actions 下返回 `refs/heads/main`，证据写入 `GITHUB_REF_NAME=main`，字符串比较不一致。
+- `drill_evidence=FAIL`：`production-evidence.php` 先校验后登记，Gate 二次校验时把本次运行自己的登记条目判为“重复提交”。
+
+修复（commit `39887f0`，PR #7）：分支引用统一归一化为短名后比较；登记簿条目增加 `stage=signed`，仅允许当前证据恰好一条自引用，其他重复仍拒绝。修复后四矩阵全部通过，登记簿负向用例继续失败。
+
+## 6. 正式发布
+
+| 项 | 值 |
+| --- | --- |
+| 授权工作流 Run | `48739179379`（`release-authorization.yml`，`workflow_dispatch`） |
+| 授权结果 | `success` |
+| Release | https://github.com/yaoyongli1974-dotcom/yunxutai/releases/tag/v2.7.1 |
+| Release 名称 | 云叙台 YunXuTai v2.7.1 |
+| 创建时间 | `2026-12-11T07:46:49Z` |
+| Draft / Prerelease | 否 / 否 |
+
+Release 仅经 `release-authorization.yml` 在 Gate `GO` 且 Tag/SHA/Run 全部一致后创建；未使用 `gh release create` 旁路。
+
+## 7. 剩余风险与未验证项
+
+1. 真实 OSS/S3 未联调：流式 PUT/GET/DELETE/HEAD、超时、权限拒绝、内存峰值均无真实环境证据。
+2. `object_primary` 明确不支持，代码层拒绝；未实现对象存储权威读取与缓存回收。
+3. 生产 `ai_provider=demo`，预检仅验证 TCP 连通，未验证真实模型调用。
+4. 基线 v2.7.0 的违规 Release 仍保留，未删除、未改写历史。
+5. Tag 推送会触发一次 tag 上下文的 CI；该运行按设计不得授权生产（`tag_context` 拒绝生产放行），授权以 main 上的 dispatch Run `48734419105` 为准。
