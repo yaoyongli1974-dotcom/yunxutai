@@ -458,3 +458,30 @@ test('Provider：能力声明不得把协议仿真当作真实云验证', functi
     check($providers['oss']['code_supported'] === false, 'OSS4 签名未实现，不得标记代码支持');
     check($providers['minio']['unit_tested'] === true, 'MinIO 协议路径应有仿真单测覆盖');
 });
+
+test('v2.8 夹具清理：不把测试媒体留给备份恢复校验', function (): void {
+    $archives = Db::fetchAll("SELECT id FROM archives WHERE title LIKE 'v280-archive-%'");
+    foreach ($archives as $archive) {
+        Db::query('DELETE FROM archive_files WHERE archive_id = ?', [(int) $archive['id']]);
+        Db::query('DELETE FROM archives WHERE id = ?', [(int) $archive['id']]);
+    }
+    Db::query("DELETE FROM media WHERE disk_path LIKE 'v280/%'");
+    $backends = Db::fetchAll("SELECT id FROM storage_backends WHERE name LIKE 'v280-%'");
+    foreach ($backends as $backend) {
+        $id = (int) $backend['id'];
+        Db::query('DELETE FROM storage_object_migrations WHERE source_backend_id = ? OR target_backend_id = ?', [$id, $id]);
+        Db::query('DELETE FROM storage_probe_objects WHERE backend_id = ?', [$id]);
+        Db::query('DELETE FROM storage_reservations WHERE backend_id = ?', [$id]);
+        Db::query('DELETE FROM storage_backends WHERE id = ?', [$id]);
+    }
+    Db::query("DELETE FROM families WHERE name LIKE 'v280-family-%'");
+    $dir = Storage::uploadsPath() . '/v280';
+    if (is_dir($dir)) {
+        foreach (glob($dir . '/*') ?: [] as $file) {
+            @unlink($file);
+        }
+        @rmdir($dir);
+    }
+    check(Db::value("SELECT COUNT(*) FROM media WHERE disk_path LIKE 'v280/%'") === 0, '测试媒体必须清理');
+    check(Db::value("SELECT COUNT(*) FROM storage_backends WHERE name LIKE 'v280-%'") === 0, '测试后端必须清理');
+});
