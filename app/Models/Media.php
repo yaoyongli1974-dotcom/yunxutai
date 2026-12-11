@@ -3,8 +3,10 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Core\Audit;
 use App\Core\Db;
 use App\Core\Storage;
+use App\Services\ArchiveDeletionService;
 
 final class Media
 {
@@ -89,19 +91,53 @@ final class Media
         Db::update('media', ['visibility' => $visibility], 'id = ?', [$id]);
     }
 
-    public static function delete(int $id): void
+    /**
+     * 删除媒体：本地与远端对象使用与档案一致的幂等删除语义。
+     * 远端结果未知/失败时保留数据库行并置 hidden，绝不误报“已彻底删除”。
+     *
+     * @return array{status:string,error_code?:?string,remote?:array<string,string>}
+     */
+    public static function delete(int $id): array
     {
         $media = self::find($id);
-        if ($media) {
-            Storage::delete($media['disk_path']);
-            if (!empty($media['thumbnail_disk_path'])) {
-                Storage::delete((string) $media['thumbnail_disk_path']);
-            }
-            if (!empty($media['transcoded_disk_path'])) {
-                Storage::delete((string) $media['transcoded_disk_path']);
-            }
-            Db::query('DELETE FROM media WHERE id = ?', [$id]);
+        if (!$media) {
+            return ['status' => 'already'];
         }
+        $paths = array_values(array_filter([
+            (string) ($media['disk_path'] ?? ''),
+            (string) ($media['thumbnail_disk_path'] ?? ''),
+            (string) ($media['transcoded_disk_path'] ?? ''),
+        ], static fn(string $p): bool => $p !== ''));
+
+        foreach ($paths as $path) {
+            $local = Storage::localDeleteResult($path);
+            if ($local['status'] === 'invalid') {
+                self::hide($id);
+                Audit::log('media.delete_incomplete', 'media', $id, [
+                    'error_code' => 'E_PATH_INVALID', 'path' => mb_substr($path, 0, 200),
+                ]);
+                return ['status' => 'failed', 'error_code' => 'E_PATH_INVALID'];
+            }
+        }
+
+        $remote = ArchiveDeletionService::deleteRemoteObjects($paths);
+        foreach ($remote as $remoteStatus) {
+            if ($remoteStatus === 'failed' || $remoteStatus === 'unknown') {
+                self::hide($id);
+                Audit::log('media.delete_incomplete', 'media', $id, [
+                    'error_code' => $remoteStatus === 'unknown' ? 'E_REMOTE_UNKNOWN' : 'E_REMOTE_FAILED',
+                    'remote' => $remote,
+                ]);
+                return [
+                    'status' => $remoteStatus === 'unknown' ? 'remote_pending' : 'failed',
+                    'error_code' => $remoteStatus === 'unknown' ? 'E_REMOTE_UNKNOWN' : 'E_REMOTE_FAILED',
+                    'remote' => $remote,
+                ];
+            }
+        }
+
+        Db::query('DELETE FROM media WHERE id = ?', [$id]);
+        return ['status' => 'deleted', 'remote' => $remote];
     }
 
     public static function setCover(int $memorialId, int $mediaId): void

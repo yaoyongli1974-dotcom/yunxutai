@@ -59,31 +59,51 @@ final class ObjectStorage
         $headersMap['Content-Type'] = $mime;
         $headersMap['Content-Length'] = (string) filesize($localFile);
 
+        $maxBytes = (int) config('storage.s3.max_upload_bytes', 536870912);
+        $size = (int) filesize($localFile);
+        if ($maxBytes > 0 && $size > $maxBytes) {
+            throw new RuntimeException('E_OBJECT_TOO_LARGE：对象超过允许的最大上传大小');
+        }
+
         $headerLines = [];
         foreach ($headersMap as $k => $v) {
             $headerLines[] = $k . ': ' . $v;
         }
-        $bytes = (string) file_get_contents($localFile);
-        $ctx = stream_context_create([
-            'http' => [
-                'method' => 'PUT',
-                'timeout' => 30,
-                'ignore_errors' => true,
-                'header' => implode("\r\n", $headerLines) . "\r\n",
-                'content' => $bytes,
-            ],
-        ]);
-        $res = @file_get_contents($url, false, $ctx);
-        $statusLine = $http_response_header[0] ?? '';
-        if ($res === false || preg_match('#\s(2\d\d)\s#', $statusLine) !== 1) {
-            throw new RuntimeException('对象存储上传失败：' . ($statusLine ?: '网络不可达'));
+        // 流式上传：不把整个文件读入 PHP 内存，避免大文件/高并发下的内存放大。
+        $handle = fopen($localFile, 'rb');
+        if ($handle === false) {
+            throw new RuntimeException('待上传本地文件不可读');
+        }
+        try {
+            $ctx = stream_context_create([
+                'http' => [
+                    'method' => 'PUT',
+                    'timeout' => max(5, (int) config('storage.s3.upload_timeout', 60)),
+                    'ignore_errors' => true,
+                    'header' => implode("\r\n", $headerLines) . "\r\n",
+                    'content' => $handle,
+                ],
+            ]);
+            $res = @file_get_contents($url, false, $ctx);
+            $statusLine = $http_response_header[0] ?? '';
+            if ($res === false || preg_match('#\s(2\d\d)\s#', $statusLine) !== 1) {
+                throw new RuntimeException('对象存储上传失败：' . ($statusLine ?: '网络不可达'));
+            }
+        } finally {
+            fclose($handle);
         }
     }
 
-    public static function deleteObject(string $diskPath): void
+    /**
+     * 删除远端对象并返回可判定结果。
+     *
+     * @return array{status:string,http_code:int,error:string}
+     *   status: deleted | not_found | failed | unknown | disabled
+     */
+    public static function deleteObjectResult(string $diskPath): array
     {
         if (!self::isEnabled()) {
-            return;
+            return ['status' => 'disabled', 'http_code' => 0, 'error' => ''];
         }
         $s3 = config('storage.s3', []);
         $endpoint = rtrim((string) $s3['endpoint'], '/');
@@ -111,12 +131,101 @@ final class ObjectStorage
         $ctx = stream_context_create([
             'http' => [
                 'method' => 'DELETE',
-                'timeout' => 15,
+                'timeout' => max(5, (int) config('storage.s3.delete_timeout', 20)),
                 'ignore_errors' => true,
                 'header' => implode("\r\n", $headerLines) . "\r\n",
             ],
         ]);
-        @file_get_contents($url, false, $ctx);
+        $res = @file_get_contents($url, false, $ctx);
+        $statusLine = $http_response_header[0] ?? '';
+        if ($res === false) {
+            // 结果未知：可能是已删除、超时或网络断开，必须交给重试任务再次确认。
+            return ['status' => 'unknown', 'http_code' => 0, 'error' => 'network_or_timeout'];
+        }
+        if (preg_match('#\s(\d{3})\s#', $statusLine, $m) !== 1) {
+            return ['status' => 'unknown', 'http_code' => 0, 'error' => 'invalid_status_line'];
+        }
+        $code = (int) $m[1];
+        if ($code >= 200 && $code < 300) {
+            return ['status' => 'deleted', 'http_code' => $code, 'error' => ''];
+        }
+        if ($code === 404) {
+            return ['status' => 'not_found', 'http_code' => $code, 'error' => ''];
+        }
+        return ['status' => 'failed', 'http_code' => $code, 'error' => mb_substr(trim((string) $res), 0, 200)];
+    }
+
+    public static function deleteObject(string $diskPath): void
+    {
+        $result = self::deleteObjectResult($diskPath);
+        if (in_array($result['status'], ['failed'], true)) {
+            throw new RuntimeException('对象存储删除失败，HTTP ' . $result['http_code']);
+        }
+    }
+
+    /**
+     * HEAD 对象以核对迁移/删除结果。
+     *
+     * @return array{status:string,http_code:int,size:?int,etag:?string}
+     */
+    public static function headObject(string $diskPath): array
+    {
+        if (!self::isEnabled()) {
+            return ['status' => 'disabled', 'http_code' => 0, 'size' => null, 'etag' => null];
+        }
+        $s3 = config('storage.s3', []);
+        $endpoint = rtrim((string) $s3['endpoint'], '/');
+        $bucket = (string) $s3['bucket'];
+        $region = (string) ($s3['region'] ?? 'us-east-1');
+        $accessKey = (string) $s3['access_key'];
+        $secretKey = (string) $s3['secret_key'];
+        $host = (string) parse_url($endpoint, PHP_URL_HOST);
+        $port = parse_url($endpoint, PHP_URL_PORT);
+        if ($port !== null) {
+            $host .= ':' . $port;
+        }
+        $key = self::objectKey($diskPath);
+        $encodedKey = implode('/', array_map('rawurlencode', explode('/', ltrim($key, '/'))));
+        $canonicalUri = '/' . rawurlencode($bucket) . '/' . $encodedKey;
+        $emptyHash = hash('sha256', '');
+        $headersMap = S3SyncClient::buildSignedHeaders('HEAD', $host, $canonicalUri, $emptyHash, $accessKey, $secretKey, $region);
+        // HEAD 的签名载荷固定为空哈希；显式声明避免部分兼容实现回退为 GET 语义。
+        $headersMap['X-Amz-Content-Sha256'] = $emptyHash;
+        $headerLines = [];
+        foreach ($headersMap as $k => $v) {
+            $headerLines[] = $k . ': ' . $v;
+        }
+        $ctx = stream_context_create([
+            'http' => [
+                'method' => 'HEAD',
+                'timeout' => max(5, (int) config('storage.s3.head_timeout', 10)),
+                'ignore_errors' => true,
+                'header' => implode("\r\n", $headerLines) . "\r\n",
+            ],
+        ]);
+        $res = @file_get_contents($endpoint . $canonicalUri, false, $ctx);
+        $statusLine = $http_response_header[0] ?? '';
+        if ($res === false || preg_match('#\s(\d{3})\s#', $statusLine, $m) !== 1) {
+            return ['status' => 'unknown', 'http_code' => 0, 'size' => null, 'etag' => null];
+        }
+        $code = (int) $m[1];
+        if ($code >= 200 && $code < 300) {
+            $size = null;
+            $etag = null;
+            foreach ($http_response_header as $line) {
+                if (stripos($line, 'Content-Length:') === 0) {
+                    $size = (int) trim(substr($line, 15));
+                }
+                if (stripos($line, 'ETag:') === 0) {
+                    $etag = trim(substr($line, 5), " \t\"");
+                }
+            }
+            return ['status' => 'exists', 'http_code' => $code, 'size' => $size, 'etag' => $etag];
+        }
+        if ($code === 404) {
+            return ['status' => 'missing', 'http_code' => $code, 'size' => null, 'etag' => null];
+        }
+        return ['status' => 'failed', 'http_code' => $code, 'size' => null, 'etag' => null];
     }
 
     /**

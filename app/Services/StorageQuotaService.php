@@ -112,12 +112,20 @@ final class StorageQuotaService
             return;
         }
         $q = self::getQuota($ownerType, $ownerId);
-        if ($q['used_bytes'] + $incomingBytes > $q['quota_bytes']) {
+        $ownerType = $ownerType === 'family' ? 'family' : 'user';
+        $held = (int) (Db::value(
+            "SELECT COALESCE(SUM(bytes), 0) FROM storage_reservations
+             WHERE owner_type = ? AND owner_id = ? AND status = 'held'
+               AND (expires_at IS NULL OR expires_at > NOW())",
+            [$ownerType, $ownerId]
+        ) ?? 0);
+        if ($q['used_bytes'] + $held + $incomingBytes > $q['quota_bytes']) {
             throw new HttpException(
                 413,
                 sprintf(
-                    '存储空间已满（已用 %s / 上限 %s），请清理旧文件或前往“账号与账单”扩容。',
+                    '存储空间已满（已用 %s + 处理中 %s / 上限 %s），请清理旧文件或前往“账号与账单”扩容。',
                     self::formatBytes($q['used_bytes']),
+                    self::formatBytes($held),
                     self::formatBytes($q['quota_bytes'])
                 )
             );
@@ -142,6 +150,184 @@ final class StorageQuotaService
         } catch (\Throwable) {
             // 配额表未就绪时忽略
         }
+    }
+
+    public static function reservation(string $key): ?array
+    {
+        if ($key === '') {
+            return null;
+        }
+        return Db::fetch('SELECT * FROM storage_reservations WHERE reservation_key = ? LIMIT 1', [$key]);
+    }
+
+    /**
+     * 并发安全的容量预留：配额行 SELECT ... FOR UPDATE + 有效预留汇总 + 唯一幂等键。
+     *
+     * @return array{key:string,status:string,bytes:int,owner_type:string,owner_id:int,reused:bool}
+     */
+    public static function reserve(
+        string $ownerType,
+        int $ownerId,
+        int $bytes,
+        string $key,
+        string $scope = 'space',
+        int $ttlSeconds = 3600,
+        ?int $resourceId = null
+    ): array {
+        if ($ownerId <= 0 || $bytes <= 0 || $key === '') {
+            return ['key' => $key, 'status' => 'skipped', 'bytes' => max(0, $bytes),
+                'owner_type' => $ownerType, 'owner_id' => $ownerId, 'reused' => false];
+        }
+        $ownerType = $ownerType === 'family' ? 'family' : 'user';
+        $ttlSeconds = max(60, $ttlSeconds);
+
+        return Db::transaction(static function () use ($ownerType, $ownerId, $bytes, $key, $scope, $ttlSeconds, $resourceId): array {
+            // 先保证配额行存在，再锁定该行，所有并发上传在同一行上串行化。
+            Db::query(
+                'INSERT IGNORE INTO storage_quotas (owner_type, owner_id, plan_slug, quota_bytes, used_bytes)
+                 VALUES (?, ?, \'free\', ?, 0)',
+                [$ownerType, $ownerId, self::defaultQuotaBytes($ownerType)]
+            );
+            $quota = Db::fetch(
+                'SELECT * FROM storage_quotas WHERE owner_type = ? AND owner_id = ? LIMIT 1 FOR UPDATE',
+                [$ownerType, $ownerId]
+            );
+            if ($quota === null) {
+                throw new HttpException(500, '容量配额行不可用，已阻止上传');
+            }
+
+            $existing = Db::fetch(
+                'SELECT * FROM storage_reservations WHERE reservation_key = ? LIMIT 1 FOR UPDATE',
+                [$key]
+            );
+            if ($existing !== null) {
+                $existingStatus = (string) $existing['status'];
+                if ($existingStatus === 'committed') {
+                    return ['key' => $key, 'status' => $existingStatus, 'bytes' => (int) $existing['bytes'],
+                        'owner_type' => $ownerType, 'owner_id' => $ownerId, 'reused' => true];
+                }
+                if ($existingStatus === 'held') {
+                    if ((int) $existing['bytes'] !== $bytes) {
+                        throw new HttpException(409, '同一上传任务的容量预留大小不一致，已拒绝');
+                    }
+                    // 会话已预留后再降低额度/变更套餐时，合并阶段必须重新校验，禁止超额落库。
+                    $usedNow = self::computeActualUsedBytes($ownerType, $ownerId);
+                    $heldNow = (int) (Db::value(
+                        "SELECT COALESCE(SUM(bytes), 0) FROM storage_reservations
+                         WHERE owner_type = ? AND owner_id = ? AND status = 'held'
+                           AND (expires_at IS NULL OR expires_at > NOW()) FOR UPDATE",
+                        [$ownerType, $ownerId]
+                    ) ?? 0);
+                    $limitNow = max(1, (int) $quota['quota_bytes']);
+                    if (!empty($quota['expires_at']) && strtotime((string) $quota['expires_at']) < time()) {
+                        $limitNow = self::defaultQuotaBytes($ownerType);
+                    }
+                    if ($usedNow + $heldNow > $limitNow) {
+                        throw new HttpException(413, sprintf(
+                            '存储空间不足（已用 %s + 处理中 %s / 上限 %s），请清理旧文件或扩容。',
+                            self::formatBytes($usedNow),
+                            self::formatBytes($heldNow),
+                            self::formatBytes($limitNow)
+                        ));
+                    }
+                    return ['key' => $key, 'status' => $existingStatus, 'bytes' => (int) $existing['bytes'],
+                        'owner_type' => $ownerType, 'owner_id' => $ownerId, 'reused' => true];
+                }
+                throw new HttpException(409, '上传预留已结束，请重新发起上传');
+            }
+
+            $used = self::computeActualUsedBytes($ownerType, $ownerId);
+            $held = (int) (Db::value(
+                "SELECT COALESCE(SUM(bytes), 0) FROM storage_reservations
+                 WHERE owner_type = ? AND owner_id = ? AND status = 'held'
+                   AND (expires_at IS NULL OR expires_at > NOW()) FOR UPDATE",
+                [$ownerType, $ownerId]
+            ) ?? 0);
+            $quotaBytes = max(1, (int) $quota['quota_bytes']);
+            // 已过期套餐回退到免费基础额度（与 getQuota 的展示口径一致）。
+            if (!empty($quota['expires_at']) && strtotime((string) $quota['expires_at']) < time()) {
+                $quotaBytes = self::defaultQuotaBytes($ownerType);
+            }
+            if ($used + $held + $bytes > $quotaBytes) {
+                throw new HttpException(413, sprintf(
+                    '存储空间不足（已用 %s + 处理中 %s / 上限 %s），请清理旧文件或扩容。',
+                    self::formatBytes($used),
+                    self::formatBytes($held),
+                    self::formatBytes($quotaBytes)
+                ));
+            }
+
+            Db::insert('storage_reservations', [
+                'reservation_key' => $key,
+                'owner_type' => $ownerType,
+                'owner_id' => $ownerId,
+                'resource_scope' => mb_substr($scope, 0, 32),
+                'resource_id' => $resourceId,
+                'bytes' => $bytes,
+                'status' => 'held',
+                'expires_at' => date('Y-m-d H:i:s', time() + $ttlSeconds),
+            ]);
+
+            return ['key' => $key, 'status' => 'held', 'bytes' => $bytes,
+                'owner_type' => $ownerType, 'owner_id' => $ownerId, 'reused' => false];
+        });
+    }
+
+    /** 上传成功后把预留转为正式占用；幂等。 */
+    public static function commitReservation(string $key, ?int $resourceId = null): bool
+    {
+        if ($key === '') {
+            return false;
+        }
+        $updated = Db::update('storage_reservations', [
+            'status' => 'committed',
+            'resource_id' => $resourceId,
+            'committed_at' => date('Y-m-d H:i:s'),
+        ], "reservation_key = ? AND status = 'held'", [$key]);
+        if ($updated === 0) {
+            $status = Db::value('SELECT status FROM storage_reservations WHERE reservation_key = ? LIMIT 1', [$key]);
+            return (string) $status === 'committed';
+        }
+        $row = Db::fetch('SELECT owner_type, owner_id FROM storage_reservations WHERE reservation_key = ? LIMIT 1', [$key]);
+        if ($row !== null) {
+            self::refreshUsage((string) $row['owner_type'], (int) $row['owner_id']);
+        }
+        return true;
+    }
+
+    /** 上传失败/取消/过期释放预留；幂等，不会重复扣减。 */
+    public static function releaseReservation(string $key, string $reason = 'cancelled'): bool
+    {
+        if ($key === '') {
+            return true;
+        }
+        $updated = Db::update('storage_reservations', [
+            'status' => 'released',
+            'released_at' => date('Y-m-d H:i:s'),
+        ], "reservation_key = ? AND status = 'held'", [$key]);
+        if ($updated > 0) {
+            Audit::log('quota.reservation_released', 'storage_reservation', null, [
+                'reservation_key' => $key,
+                'reason' => mb_substr($reason, 0, 120),
+            ]);
+        }
+        return true;
+    }
+
+    /** 回收过期预留（分片会话超时/进程退出）。 */
+    public static function releaseExpiredReservations(): int
+    {
+        $rows = Db::fetchAll(
+            "SELECT reservation_key FROM storage_reservations
+             WHERE status = 'held' AND expires_at IS NOT NULL AND expires_at <= NOW() LIMIT 500"
+        );
+        $count = 0;
+        foreach ($rows as $row) {
+            if (self::releaseReservation((string) $row['reservation_key'], 'expired')) {
+                $count++;
+            }
+        }
+        return $count;
     }
 
     public static function applyPlan(string $ownerType, int $ownerId, string $planSlug): void

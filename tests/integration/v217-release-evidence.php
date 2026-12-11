@@ -273,6 +273,7 @@ $validLoad = [
     'target_version' => APP_VERSION,
     'git_commit' => $sha,
     'status' => 'PASS',
+    'generated_at' => gmdate('c'),
     'tasks_per_round' => 1000,
     'workers_per_round' => 8,
     'requested_duration_seconds' => 1800,

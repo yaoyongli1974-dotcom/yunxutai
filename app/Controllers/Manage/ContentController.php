@@ -229,14 +229,17 @@ final class ContentController
             ], 422);
         }
 
+        $reservationKey = 'media:' . (int) Auth::user()['id'] . ':' . bin2hex(random_bytes(12));
         try {
             $incomingBytes = (int) ($file['size'] ?? 0);
-            StorageQuotaService::assertCanUpload('user', (int) Auth::user()['id'], $incomingBytes);
+            StorageQuotaService::reserve('user', (int) Auth::user()['id'], max(1, $incomingBytes), $reservationKey, 'media');
             $stored = Storage::storeUpload($file, $kind);
         } catch (HttpException $e) {
+            StorageQuotaService::releaseReservation($reservationKey, 'upload_failed');
             Flash::error('上传未完成：' . $e->getMessage());
             return Response::redirect('/manage/memorials/' . (int) $memorial['id'] . '/media');
         } catch (\Throwable $e) {
+            StorageQuotaService::releaseReservation($reservationKey, 'upload_failed');
             error_log('media upload failed: ' . $e->getMessage());
             Flash::error('上传未完成，请稍后重试。');
             return Response::redirect('/manage/memorials/' . (int) $memorial['id'] . '/media');
@@ -250,7 +253,20 @@ final class ContentController
                 $stored['transcoded_disk_path'] = MediaProcessingService::transcodeVideoForMobile($abs);
             }
         }
-        $stored['storage_driver'] = Storage::syncMediaToObjectStorage($stored['disk_path'], (string) $stored['mime']);
+        try {
+            $sync = Storage::syncMediaResult($stored['disk_path'], (string) $stored['mime']);
+            $stored['storage_driver'] = $sync['driver'];
+        } catch (\Throwable $e) {
+            Storage::delete($stored['disk_path']);
+            if (!empty($stored['thumbnail_disk_path'])) {
+                Storage::delete((string) $stored['thumbnail_disk_path']);
+            }
+            if (!empty($stored['transcoded_disk_path'])) {
+                Storage::delete((string) $stored['transcoded_disk_path']);
+            }
+            StorageQuotaService::releaseReservation($reservationKey, 'mode_invalid');
+            throw $e;
+        }
 
         try {
             $mediaId = Media::create(
@@ -261,6 +277,7 @@ final class ContentController
                 $visibility,
                 $caption
             );
+            StorageQuotaService::commitReservation($reservationKey, $mediaId);
             StorageQuotaService::refreshUsage('user', (int) Auth::user()['id']);
         } catch (\Throwable $e) {
             Storage::delete($stored['disk_path']);
@@ -270,6 +287,7 @@ final class ContentController
             if (!empty($stored['transcoded_disk_path'])) {
                 Storage::delete((string) $stored['transcoded_disk_path']);
             }
+            StorageQuotaService::releaseReservation($reservationKey, 'db_failed');
             throw $e;
         }
 
@@ -342,13 +360,19 @@ final class ContentController
             Memorial::updateDeceased((int) $memorial['deceased_id'], ['cover_media_id' => null]);
         }
 
-        Media::delete((int) $media['id']);
+        $deleted = Media::delete((int) $media['id']);
         Audit::log('media.delete', 'media', (int) $media['id'], [
             'memorial_id' => (int) $memorial['id'],
             'kind' => $media['kind'],
+            'result' => $deleted['status'],
+            'error_code' => $deleted['error_code'] ?? null,
         ]);
 
-        Flash::success('文件已删除。');
+        if ($deleted['status'] === 'deleted' || $deleted['status'] === 'already') {
+            Flash::success('文件已删除。');
+        } else {
+            Flash::error('文件已从本地移除，但对象存储清理未完成，已暂时隐藏并等待后台重试。');
+        }
         return Response::redirect('/manage/memorials/' . (int) $memorial['id'] . '/media');
     }
 

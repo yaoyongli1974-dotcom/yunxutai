@@ -24,7 +24,7 @@ if (PHP_SAPI !== 'cli') {
 }
 
 $options = getopt('', [
-    'evidence-dir::', 'load-report::', 'restore-report::', 'expect-version::', 'out::',
+    'evidence-dir::', 'load-report::', 'load-report-dir::', 'restore-report::', 'expect-version::', 'out::',
     'expected-run-id::', 'expected-sha::', 'expected-run-attempt::',
     'expected-repository::', 'expected-workflow::', 'expected-environment::',
     'evidence-max-age-hours::', 'crash-injection::',
@@ -35,6 +35,7 @@ $loadReport = (string) ($options['load-report'] ?? '');
 if ($loadReport === '') {
     $loadReport = (string) (getenv('LOAD_REPORT') ?: '');
 }
+$loadReportDir = (string) ($options['load-report-dir'] ?? (getenv('LOAD_REPORT_DIR') ?: ''));
 $restoreReport = (string) ($options['restore-report'] ?? '');
 if ($restoreReport === '') {
     $restoreReport = (string) (getenv('RESTORE_REPORT') ?: '');
@@ -91,10 +92,29 @@ function resolveEvidencePath(string $path): string
 /** @return array<string,mixed>|null */
 function readJson(string $path): ?array
 {
+    return readJsonDetailed($path)['data'];
+}
+
+/**
+ * 区分“文件不存在/无法读取”与“JSON 非法”，避免把证据管线故障误报为缺少报告。
+ *
+ * @return array{data:?array<string,mixed>,error:?string,resolved:string}
+ */
+function readJsonDetailed(string $path): array
+{
     $full = resolveEvidencePath($path);
-    $raw = is_file($full) ? file_get_contents($full) : false;
-    $data = is_string($raw) ? json_decode($raw, true) : null;
-    return is_array($data) ? $data : null;
+    if (!is_file($full)) {
+        return ['data' => null, 'error' => 'E_LOAD_REPORT_MISSING', 'resolved' => $full];
+    }
+    $raw = @file_get_contents($full);
+    if (!is_string($raw)) {
+        return ['data' => null, 'error' => 'E_LOAD_REPORT_UNREADABLE', 'resolved' => $full];
+    }
+    $data = json_decode($raw, true);
+    if (!is_array($data)) {
+        return ['data' => null, 'error' => 'E_LOAD_REPORT_INVALID_JSON', 'resolved' => $full];
+    }
+    return ['data' => $data, 'error' => null, 'resolved' => $full];
 }
 
 /** @return array{code:int,out:string} */
@@ -233,9 +253,68 @@ if ($expectedRunId === '') {
         str_starts_with($evidenceDir, '/') ? $evidenceDir : BASE_PATH . '/' . $evidenceDir, $context));
 }
 
-// 9/10. 容量与故障注入：同一份长跑报告，分层记录两个检查项。
-$load = readJson($loadReport);
-$loadResult = ReleaseIdentity::validateLoadReport($load, $context);
+// 9/10. 容量与故障注入：必须覆盖全部矩阵报告，且每份报告都绑定当前 Run/SHA 且在有效期内。
+$loadReports = [];
+$primaryLoad = null;
+$loadResult = ['status' => 'FAIL', 'detail' => '未提供容量报告路径', 'reasons' => ['E_LOAD_REPORT_MISSING']];
+if ($loadReportDir !== '') {
+    $dir = str_starts_with($loadReportDir, '/') ? $loadReportDir : BASE_PATH . '/' . $loadReportDir;
+    $files = glob(rtrim($dir, '/') . '/*/long-running-report.json') ?: [];
+    sort($files);
+    if (count($files) < 2) {
+        $loadResult = [
+            'status' => 'FAIL',
+            'detail' => '容量矩阵证据不完整：期望至少 2 份报告，实际 ' . count($files) . ' 份（禁止用单份报告代表全矩阵）',
+            'reasons' => ['E_LOAD_MATRIX_INCOMPLETE'],
+        ];
+    } else {
+        $reasons = [];
+        foreach ($files as $file) {
+            $detailed = readJsonDetailed($file);
+            $single = ReleaseIdentity::validateLoadReport($detailed['data'], $context);
+            if ($detailed['error'] !== null) {
+                $reasons[] = basename(dirname($file)) . '：' . $detailed['error'];
+            }
+            if ($single['status'] !== 'PASS') {
+                $reasons[] = basename(dirname($file)) . '：' . implode('；', (array) ($single['reasons'] ?? [$single['detail']]));
+            }
+            $loadReports[] = [
+                'path' => str_replace(BASE_PATH . '/', '', $file),
+                'run_id' => (string) ($detailed['data']['run_id'] ?? ''),
+                'git_commit' => (string) ($detailed['data']['git_commit'] ?? ''),
+                'status' => $detailed['error'] === null ? (string) $single['status'] : 'FAIL',
+                'reasons' => $single['reasons'] ?? [],
+            ];
+            if ($primaryLoad === null && $detailed['data'] !== null) {
+                $primaryLoad = $detailed['data'];
+            }
+        }
+        $loadResult = [
+            'status' => $reasons === [] ? 'PASS' : 'FAIL',
+            'detail' => $reasons === []
+                ? '已校验 ' . count($files) . ' 份矩阵报告，全部绑定 run ' . ($expectedRunId === '' ? '未指定' : $expectedRunId) . ' / SHA ' . ($git['git_commit'] ?? '')
+                : implode('；', array_slice($reasons, 0, 6)),
+            'reasons' => $reasons,
+        ];
+    }
+} else {
+    $detailed = readJsonDetailed($loadReport);
+    $loadResult = ReleaseIdentity::validateLoadReport($detailed['data'], $context);
+    if ($detailed['error'] !== null) {
+        $loadResult['status'] = 'FAIL';
+        $loadResult['reasons'] = array_merge([$detailed['error']], (array) ($loadResult['reasons'] ?? []));
+        $loadResult['detail'] = $detailed['error'] . '：' . ($loadResult['detail'] ?? '');
+    }
+    $primaryLoad = $detailed['data'];
+    $loadReports[] = [
+        'path' => str_replace(BASE_PATH . '/', '', $detailed['resolved']),
+        'run_id' => (string) ($detailed['data']['run_id'] ?? ''),
+        'git_commit' => (string) ($detailed['data']['git_commit'] ?? ''),
+        'status' => (string) $loadResult['status'],
+        'reasons' => $loadResult['reasons'] ?? [],
+    ];
+}
+$load = is_array($primaryLoad) ? $primaryLoad : null;
 $fromResult('capacity_long_running', $loadResult);
 if ($crashInjectionRequired) {
     $crash = is_array($load['worker_crash_injection'] ?? null) ? $load['worker_crash_injection'] : [];
@@ -354,8 +433,10 @@ $summary = [
     'ci_run_id' => $expectedRunId,
     'tag' => (string) (getenv('GITHUB_REF_NAME') ?: ''),
     'load_report_path' => $loadReport,
+    'load_report_dir' => $loadReportDir,
     'load_report_resolved' => resolveEvidencePath($loadReport),
     'load_report_exists' => is_file(resolveEvidencePath($loadReport)),
+    'load_reports' => $loadReports,
     'test_duration' => round(microtime(true) - $gateStartedAt, 3),
     'status' => $gateStatus,
     'failure_reasons' => $blockingFailures,

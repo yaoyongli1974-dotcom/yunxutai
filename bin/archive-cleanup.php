@@ -19,6 +19,8 @@ require BASE_PATH . '/app/bootstrap.php';
 use App\Core\Audit;
 use App\Core\Db;
 use App\Core\Storage;
+use App\Services\ArchiveDeletionService;
+use App\Services\StorageQuotaService;
 
 if (PHP_SAPI !== 'cli') {
     fwrite(STDERR, "仅限命令行运行\n");
@@ -99,26 +101,57 @@ $process = static function (array $row) use ($maxAttempts, &$stats): void {
             return;
         }
 
-        // 文件系统与 MySQL 无法共享事务：先删物理文件（幂等、缺失即成功），再收尾数据库记录。
-        // 原始副本与处理后文件同生命周期，必须一起清理，避免残留可恢复的隐私数据。
-        $originalKey = null;
-        if ($fileId !== null) {
-            $originalKey = Db::value('SELECT original_storage_key FROM archive_files WHERE id = ? LIMIT 1', [$fileId]);
+        // 统一删除编排：本地 + 对象存储 + 数据库记录 + 容量账本在同一状态机内推进。
+        // 远端失败/超时时不把队列项标记为 done，交给队列与服务任务双重退避重试，避免误报“已彻底删除”。
+        if ($fileId === null) {
+            // 兼容历史队列项：没有 archive_files 行可依赖，仍按同一远端语义校验结果。
+            $local = Storage::localDeleteResult($storageKey)['status'];
+            if ($local === 'invalid') {
+                throw new RuntimeException('E_PATH_INVALID');
+            }
+            $remote = ArchiveDeletionService::deleteRemoteObjects([$storageKey]);
+            foreach ($remote as $remoteStatus) {
+                if ($remoteStatus === 'failed' || $remoteStatus === 'unknown') {
+                    throw new RuntimeException('E_REMOTE_' . strtoupper($remoteStatus));
+                }
+            }
+            Db::update('archive_cleanup_queue', ['status' => 'done', 'last_error' => null], 'id = ?', [$queueId]);
+            Audit::log('archive.file_cleanup', 'archive', $archiveId, [
+                'queue_id' => $queueId, 'file_id' => null, 'result' => 'cleaned', 'legacy_queue_item' => true,
+                'local' => $local, 'remote' => $remote,
+            ]);
+            $stats['cleaned']++;
+            echo "  已清理（历史队列项）：queue={$queueId} archive={$archiveId}\n";
+            return;
         }
-        Storage::delete($storageKey);
-        if ($originalKey !== null && $originalKey !== '') {
-            Storage::delete((string) $originalKey);
+
+        $result = ArchiveDeletionService::purgeArchiveFile($fileId, $storageKey, null, 'archive_cleanup');
+        $deletionStatus = (string) $result['status'];
+        if ($deletionStatus === 'completed' || $deletionStatus === 'already') {
+            Db::update('archive_cleanup_queue', ['status' => 'done', 'last_error' => null], 'id = ?', [$queueId]);
+            Audit::log('archive.file_cleanup', 'archive', $archiveId, [
+                'queue_id' => $queueId, 'file_id' => $fileId, 'result' => 'cleaned',
+                'deletion_task' => $deletionStatus, 'remote' => $result['remote'],
+            ]);
+            $stats['cleaned']++;
+            echo "  已清理：queue={$queueId} archive={$archiveId}\n";
+            return;
         }
-        if ($fileId !== null) {
-            Db::query('DELETE FROM archive_files WHERE id = ? AND archive_id = ?', [$fileId, $archiveId]);
-        }
-        Db::update('archive_cleanup_queue', ['status' => 'done', 'last_error' => null], 'id = ?', [$queueId]);
+
+        $terminal = $deletionStatus === 'failed' || $row['attempts'] >= $maxAttempts;
+        Db::update('archive_cleanup_queue', [
+            'status' => $terminal ? 'failed' : 'pending',
+            'last_error' => (string) ($result['error_code'] ?? 'E_DELETE_INCOMPLETE'),
+        ], 'id = ?', [$queueId]);
         Audit::log('archive.file_cleanup', 'archive', $archiveId, [
-            'queue_id' => $queueId, 'file_id' => $fileId, 'result' => 'cleaned',
-            'original_removed' => $originalKey !== null && $originalKey !== '',
+            'queue_id' => $queueId, 'file_id' => $fileId,
+            'result' => $terminal ? 'failed' : 'retry',
+            'deletion_status' => $deletionStatus,
+            'error_code' => $result['error_code'] ?? null,
+            'attempts' => $row['attempts'],
         ]);
-        $stats['cleaned']++;
-        echo "  已清理：queue={$queueId} archive={$archiveId}\n";
+        $stats['failed']++;
+        echo "  清理未完成：queue={$queueId} archive={$archiveId} status={$deletionStatus}\n";
     } catch (Throwable $e) {
         $error = mb_substr($e->getMessage(), 0, 500);
         // attempts 已在领取时原子递增；此处不重复计数，仅决定重试或终止。
@@ -139,7 +172,9 @@ $process = static function (array $row) use ($maxAttempts, &$stats): void {
 
 try {
     Db::value('SELECT 1'); // 启动自检：数据库不可用时以退出码 1 报错。
-    echo "archive-cleanup 启动：limit={$limit} max_attempts={$maxAttempts} once=" . ($once ? '1' : '0') . "\n";
+    $released = StorageQuotaService::releaseExpiredReservations();
+    echo "archive-cleanup 启动：limit={$limit} max_attempts={$maxAttempts} once=" . ($once ? '1' : '0')
+        . " expired_reservations_released={$released}\n";
     while (true) {
         $claimed = $claim($limit);
         foreach ($claimed as $row) {

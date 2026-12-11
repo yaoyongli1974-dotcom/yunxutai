@@ -1,0 +1,112 @@
+name: release-authorization
+
+# v2.7.1 / YXT-275：正式 Release 只能由绑定同一 Commit、同一 Tag、同一次 Gate 运行且
+# verdict=GO、production_ready=true、release_authorized=true 的报告授权创建。
+# 任何已发布 Release 若无法通过同样的校验，由 audit 任务标记为违规并以失败退出。
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 要发布的 tag（必须已存在并指向受保护的发布 Commit）
+        required: true
+      gate_run_id:
+        description: 生成该 Commit Gate 报告的 GitHub Actions Run ID
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  audit-published-release:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.release.tag_name }}
+      - name: Verify release was authorized by a GO gate bound to this commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          TAG="${{ github.event.release.tag_name }}"
+          SHA="$(git rev-parse HEAD)"
+          echo "audit release tag=$TAG sha=$SHA"
+          RUN_ID=$(gh api "repos/${{ github.repository }}/actions/runs?event=push&per_page=100" \
+            --jq ".workflow_runs[] | select(.head_sha==\"$SHA\") | .id" | sort -r | head -1)
+          if [ -z "$RUN_ID" ]; then
+            echo "::error::未找到该 Commit 的 Gate 运行，Release 属于未授权发布（违规）"
+            exit 1
+          fi
+          rm -rf gate && mkdir -p gate
+          gh run download "$RUN_ID" -n release-gate-report-v218 -D gate || {
+            echo "::error::该 Commit 的 Gate 报告缺失，Release 属于未授权发布（违规）"; exit 1; }
+          export SHA RUN_ID
+          php -r '
+          $g = json_decode(file_get_contents("gate/release-gate.json"), true);
+          $tag = getenv("TAG"); $sha = getenv("SHA"); $run = getenv("RUN_ID");
+          $errors = [];
+          if (!is_array($g)) { fwrite(STDERR, "Gate 报告不可解析\n"); exit(1); }
+          if (($g["verdict"] ?? "") !== "GO") $errors[] = "verdict != GO";
+          if (($g["production_ready"] ?? false) !== true) $errors[] = "production_ready != true";
+          if (($g["release_authorized"] ?? false) !== true) $errors[] = "release_authorized != true";
+          if (($g["git_commit"] ?? "") !== $sha) $errors[] = "git_commit 与发布 Commit 不一致";
+          if (($g["tag"] ?? "") !== $tag) $errors[] = "tag 与 Release tag 不一致";
+          if ((string) ($g["run_id"] ?? "") !== $run) $errors[] = "run_id 与 Gate 运行不一致";
+          if ($errors) { fwrite(STDERR, "未授权 Release：" . implode("；", $errors) . "\n"); exit(1); }
+          echo "Release 授权校验通过\n";
+          ' 
+
+  create-authorized-release:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Checkout and verify tag commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git fetch --tags --force origin
+          SHA="$(git rev-list -n 1 "refs/tags/${{ github.event.inputs.tag }}")"
+          echo "SHA=$SHA" >> "$GITHUB_ENV"
+          echo "tag=${{ github.event.inputs.tag }} commit=$SHA"
+      - name: Download and verify gate report (same commit, same tag, same run)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.inputs.tag }}
+          RUN_ID: ${{ github.event.inputs.gate_run_id }}
+        run: |
+          set -euo pipefail
+          rm -rf gate && mkdir -p gate
+          gh run download "${{ github.event.inputs.gate_run_id }}" -n release-gate-report-v218 -D gate
+          php -r '
+          $g = json_decode(file_get_contents("gate/release-gate.json"), true);
+          $tag = getenv("TAG"); $sha = getenv("SHA"); $run = getenv("RUN_ID");
+          $errors = [];
+          if (!is_array($g)) { fwrite(STDERR, "Gate 报告不可解析\n"); exit(1); }
+          if (($g["verdict"] ?? "") !== "GO") $errors[] = "verdict != GO";
+          if (($g["production_ready"] ?? false) !== true) $errors[] = "production_ready != true";
+          if (($g["release_authorized"] ?? false) !== true) $errors[] = "release_authorized != true";
+          if (($g["git_commit"] ?? "") !== $sha) $errors[] = "git_commit 与发布 Commit 不一致";
+          if (($g["tag"] ?? "") !== $tag) $errors[] = "tag 与待发布 tag 不一致";
+          if ((string) ($g["run_id"] ?? "") !== $run) $errors[] = "run_id 与 Gate 运行不一致";
+          if ($errors) { fwrite(STDERR, "拒绝发布：" . implode("；", $errors) . "\n"); exit(1); }
+          echo "发布授权校验通过\n";
+          '
+      - name: Create GitHub Release (only after authorization)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release create "${{ github.event.inputs.tag }}" \
+            --title "云叙台 YunXuTai ${{ github.event.inputs.tag }}" \
+            --notes "由 release-authorization 工作流基于 GO Gate 报告自动创建（SHA=$SHA，run=${{ github.event.inputs.gate_run_id }}）。" \
+            --verify-tag
