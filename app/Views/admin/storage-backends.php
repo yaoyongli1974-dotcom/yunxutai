@@ -1,0 +1,195 @@
+<?php
+/**
+ * 管理后台 · 存储池。
+ *
+ * @var list<array<string,mixed>> $backends
+ * @var array<string,mixed>|null $edit
+ * @var list<string> $providers
+ * @var bool $legacyReady
+ * @var bool $poolActive
+ */
+
+use App\Core\Csrf;
+
+$e = static fn (mixed $v): string => e((string) $v);
+$bytes = static function (?int $n): string {
+    if ($n === null) {
+        return '不限';
+    }
+    $units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    $i = 0;
+    $v = (float) $n;
+    while ($v >= 1024 && $i < count($units) - 1) {
+        $v /= 1024;
+        $i++;
+    }
+    return round($v, 2) . ' ' . $units[$i];
+};
+?>
+<section class="section">
+    <div class="shell admin-shell">
+        <?php App\Core\View::partial('admin/_nav', ['active' => 'storage-backends']); ?>
+        <div class="admin-main">
+            <div class="admin-page-head">
+                <div>
+                    <p class="eyebrow">系统设置</p>
+                    <h1>存储池</h1>
+                    <p class="muted small">
+                        可加入任意数量的 S3 兼容对象存储（腾讯云 COS、阿里云 OSS、AWS S3、Cloudflare R2、MinIO 等）。
+                        按优先级从 1 开始依次写满，再自动切换到下一个；停用或 draining 的后端不再接收新文件，但仍可读取和删除。
+                    </p>
+                </div>
+                <span class="badge">
+                    <?= $poolActive ? '存储池已启用' : ($legacyReady ? '当前使用单存储配置' : '当前使用本地存储') ?>
+                </span>
+            </div>
+
+            <?php if ($backends === []): ?>
+                <div class="admin-alert">存储池为空。新增第一个后端后，新上传文件将开始写入存储池。</div>
+            <?php else: ?>
+                <div class="admin-panel">
+                    <table class="table">
+                        <thead>
+                            <tr>
+                                <th>优先级</th>
+                                <th>名称</th>
+                                <th>厂商</th>
+                                <th>Endpoint / Bucket</th>
+                                <th>已用 / 容量</th>
+                                <th>状态</th>
+                                <th>健康</th>
+                                <th>操作</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                        <?php foreach ($backends as $b): ?>
+                            <tr>
+                                <td><?= (int) $b['priority'] ?></td>
+                                <td>
+                                    <strong><?= $e($b['name']) ?></strong><br>
+                                    <span class="muted small">前缀 <?= $e($b['object_prefix']) ?> · <?= $e($b['addressing_style']) ?></span>
+                                </td>
+                                <td><?= $e(strtoupper((string) $b['provider'])) ?></td>
+                                <td class="small">
+                                    <?= $e($b['endpoint']) ?><br><?= $e($b['bucket']) ?><?= $b['region'] !== '' ? ' · ' . $e($b['region']) : '' ?>
+                                </td>
+                                <td class="small"><?= $bytes((int) $b['used_bytes']) ?> / <?= $bytes($b['capacity_bytes'] !== null ? (int) $b['capacity_bytes'] : null) ?></td>
+                                <td>
+                                    <?php
+                                    $statusLabel = ['active' => '启用', 'draining' => '迁移中', 'disabled' => '停用'][$b['status']] ?? (string) $b['status'];
+                                    ?>
+                                    <?= $e($statusLabel) ?>
+                                </td>
+                                <td class="small">
+                                    <?= $e($b['last_health_status']) ?>
+                                    <?php if (!empty($b['last_error'])): ?><br><span class="muted"><?= $e(mb_substr((string) $b['last_error'], 0, 60)) ?></span><?php endif; ?>
+                                </td>
+                                <td class="small">
+                                    <a href="<?= e(url('/admin/storage-backends?edit=' . (int) $b['id'])) ?>">编辑</a>
+                                    <form method="post" action="<?= e(url('/admin/storage-backends/test/' . (int) $b['id'])) ?>" style="display:inline">
+                                        <input type="hidden" name="_token" value="<?= e(Csrf::token()) ?>">
+                                        <button type="submit" class="link-button">测试</button>
+                                    </form>
+                                    <form method="post" action="<?= e(url('/admin/storage-backends/status/' . (int) $b['id'])) ?>" style="display:inline">
+                                        <input type="hidden" name="_token" value="<?= e(Csrf::token()) ?>">
+                                        <input type="hidden" name="status" value="<?= $b['status'] === 'disabled' ? 'active' : 'disabled' ?>">
+                                        <button type="submit" class="link-button"><?= $b['status'] === 'disabled' ? '启用' : '停用' ?></button>
+                                    </form>
+                                    <form method="post" action="<?= e(url('/admin/storage-backends/delete/' . (int) $b['id'])) ?>" style="display:inline" onsubmit="return confirm('确认移除该存储？仍有文件引用时会被拒绝。')">
+                                        <input type="hidden" name="_token" value="<?= e(Csrf::token()) ?>">
+                                        <button type="submit" class="link-button">移除</button>
+                                    </form>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php endif; ?>
+
+            <form method="post" action="<?= e(url('/admin/storage-backends')) ?>" class="admin-panel" novalidate>
+                <input type="hidden" name="_token" value="<?= e(Csrf::token()) ?>">
+                <input type="hidden" name="id" value="<?= $edit !== null ? (int) $edit['id'] : 0 ?>">
+                <h2><?= $edit !== null ? '编辑存储' : '新增存储' ?><?= $edit !== null ? ' · ' . $e($edit['name']) : '' ?></h2>
+
+                <div class="field">
+                    <label class="field__label" for="name">名称</label>
+                    <input class="field__input" id="name" name="name" required maxlength="80" value="<?= $edit !== null ? $e($edit['name']) : '' ?>" placeholder="例如：COS 广州主存储">
+                </div>
+
+                <div class="field">
+                    <label class="field__label" for="provider">厂商</label>
+                    <select class="field__input" id="provider" name="provider">
+                        <?php foreach ($providers as $p): ?>
+                            <option value="<?= $e($p) ?>" <?= $edit !== null && $edit['provider'] === $p ? 'selected' : '' ?>><?= $e(strtoupper($p)) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+
+                <div class="field">
+                    <label class="field__label" for="endpoint">Endpoint（服务域名，不是桶域名）</label>
+                    <input class="field__input" id="endpoint" name="endpoint" required maxlength="255" value="<?= $edit !== null ? $e($edit['endpoint']) : '' ?>" placeholder="https://cos.ap-guangzhou.myqcloud.com">
+                </div>
+
+                <div class="field">
+                    <label class="field__label" for="bucket">Bucket</label>
+                    <input class="field__input" id="bucket" name="bucket" required maxlength="160" value="<?= $edit !== null ? $e($edit['bucket']) : '' ?>">
+                </div>
+
+                <div class="field">
+                    <label class="field__label" for="region">Region</label>
+                    <input class="field__input" id="region" name="region" maxlength="80" value="<?= $edit !== null ? $e($edit['region']) : '' ?>" placeholder="ap-guangzhou">
+                </div>
+
+                <div class="field">
+                    <label class="field__label" for="object_prefix">对象前缀</label>
+                    <input class="field__input" id="object_prefix" name="object_prefix" maxlength="120" value="<?= $edit !== null ? $e($edit['object_prefix']) : 'media' ?>">
+                </div>
+
+                <div class="field">
+                    <label class="field__label" for="addressing_style">寻址方式</label>
+                    <select class="field__input" id="addressing_style" name="addressing_style">
+                        <?php foreach (['auto' => '自动（推荐）', 'virtual' => 'virtual-hosted', 'path' => 'path-style'] as $k => $label): ?>
+                            <option value="<?= $e($k) ?>" <?= $edit !== null && $edit['addressing_style'] === $k ? 'selected' : '' ?>><?= $e($label) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+
+                <div class="field">
+                    <label class="field__label" for="access_key">AccessKey<?= $edit !== null ? '（留空保持不变）' : '' ?></label>
+                    <input class="field__input" id="access_key" name="access_key" autocomplete="new-password" <?= $edit !== null ? '' : 'required' ?>>
+                </div>
+
+                <div class="field">
+                    <label class="field__label" for="secret_key">SecretKey<?= $edit !== null ? '（留空保持不变）' : '' ?></label>
+                    <input class="field__input" id="secret_key" name="secret_key" type="password" autocomplete="new-password" <?= $edit !== null ? '' : 'required' ?>>
+                </div>
+
+                <div class="field">
+                    <label class="field__label" for="capacity_bytes">容量上限（字节，留空不限）</label>
+                    <input class="field__input" id="capacity_bytes" name="capacity_bytes" type="number" min="0" value="<?= $edit !== null && $edit['capacity_bytes'] !== null ? (int) $edit['capacity_bytes'] : '' ?>">
+                    <p class="muted small">按优先级写满该容量后自动切换下一个后端。</p>
+                </div>
+
+                <div class="field">
+                    <label class="field__label" for="priority">优先级（数字越小越先写）</label>
+                    <input class="field__input" id="priority" name="priority" type="number" value="<?= $edit !== null ? (int) $edit['priority'] : 100 ?>">
+                </div>
+
+                <div class="field">
+                    <label class="field__label" for="status">状态</label>
+                    <select class="field__input" id="status" name="status">
+                        <?php foreach (['active' => '启用', 'draining' => '迁移中（不进新文件）', 'disabled' => '停用'] as $k => $label): ?>
+                            <option value="<?= $e($k) ?>" <?= $edit !== null && $edit['status'] === $k ? 'selected' : '' ?>><?= $e($label) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+
+                <button type="submit" class="button"><?= $edit !== null ? '保存修改' : '加入存储池' ?></button>
+                <?php if ($edit !== null): ?>
+                    <a class="button button--ghost" href="<?= e(url('/admin/storage-backends')) ?>">取消编辑</a>
+                <?php endif; ?>
+            </form>
+        </div>
+    </div>
+</section>

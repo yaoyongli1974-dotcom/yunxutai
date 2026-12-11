@@ -39,12 +39,16 @@ final class MediaController
         $disposition = $media['kind'] === 'document'
             ? 'attachment'
             : 'inline';
+        $backend = $storageDriver === 's3' && !empty($media['storage_backend_id'])
+            ? \App\Services\StorageBackendService::find((int) $media['storage_backend_id'])
+            : null;
         return Storage::serveMediaResponse(
             $diskPath,
             $storageDriver,
             (string) $media['mime'],
             (string) $media['original_name'],
-            $disposition
+            $disposition,
+            $backend
         );
     }
 

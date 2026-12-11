@@ -253,9 +253,19 @@ final class ContentController
                 $stored['transcoded_disk_path'] = MediaProcessingService::transcodeVideoForMobile($abs);
             }
         }
+        $backend = null;
+        if (\App\Services\StorageRouter::hasPool()) {
+            $backend = \App\Services\StorageRouter::pick(max(1, $incomingBytes));
+            if ($backend === null) {
+                Storage::delete($stored['disk_path']);
+                StorageQuotaService::releaseReservation($reservationKey, 'pool_full');
+                throw new \App\Core\HttpException(413, '存储池容量不足，请联系管理员扩容');
+            }
+        }
         try {
-            $sync = Storage::syncMediaResult($stored['disk_path'], (string) $stored['mime']);
+            $sync = Storage::syncMediaResult($stored['disk_path'], (string) $stored['mime'], $backend);
             $stored['storage_driver'] = $sync['driver'];
+            $stored['storage_backend_id'] = $sync['backend_id'] ?? null;
         } catch (\Throwable $e) {
             Storage::delete($stored['disk_path']);
             if (!empty($stored['thumbnail_disk_path'])) {

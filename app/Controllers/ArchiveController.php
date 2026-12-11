@@ -178,7 +178,10 @@ final class ArchiveController
             $storageDriver,
             (string) $file['mime_type'],
             (string) $file['original_filename'],
-            'attachment'
+            'attachment',
+            !empty($file['storage_backend_id'])
+                ? \App\Services\StorageBackendService::find((int) $file['storage_backend_id'])
+                : null
         );
     }
 

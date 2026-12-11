@@ -162,18 +162,49 @@ final class ArchiveStorageService
             throw new RuntimeException('E_STORAGE_VERIFY：文件校验和不一致');
         }
 
-        $sync = Storage::syncMediaResult($diskPath, (string) $stored['mime']);
+        $size = (int) $stored['size_bytes'];
+        $backend = null;
+        $sync = null;
+        if (StorageRouter::hasPool()) {
+            $candidates = StorageRouter::candidates($size);
+            if ($candidates === []) {
+                self::compensate($stored, null);
+                throw new RuntimeException('E_STORAGE_POOL_FULL：存储池没有可容纳该文件的容量');
+            }
+            $fallback = null;
+            $fallbackSync = null;
+            foreach ($candidates as $candidate) {
+                $attempt = Storage::syncMediaResult($diskPath, (string) $stored['mime'], $candidate);
+                if ($attempt['remote_sync_status'] !== Storage::REMOTE_PENDING) {
+                    $backend = $candidate;
+                    $sync = $attempt;
+                    break;
+                }
+                if ($fallbackSync === null) {
+                    $fallback = $candidate;
+                    $fallbackSync = $attempt;
+                }
+            }
+            if ($sync === null) {
+                $backend = $fallback;
+                $sync = $fallbackSync;
+            }
+        } else {
+            $sync = Storage::syncMediaResult($diskPath, (string) $stored['mime']);
+        }
         $driver = $sync['driver'];
         $remoteStatus = $sync['remote_sync_status'];
         $objectKey = $sync['object_key'];
         $syncError = $sync['error'];
+        $backendId = $backend !== null ? (int) $backend['id'] : null;
 
         try {
-            $fileId = Db::transaction(static function () use ($stored, $archiveId, $user, $driver, $remoteStatus, $objectKey): int {
+            $fileId = Db::transaction(static function () use ($stored, $archiveId, $user, $driver, $remoteStatus, $objectKey, $backendId): int {
                 $id = Db::insert('archive_files', [
                     'archive_id' => $archiveId,
                     'storage_key' => $stored['disk_path'],
                     'storage_driver' => $driver,
+                    'storage_backend_id' => $backendId,
                     'remote_sync_status' => $remoteStatus,
                     'object_key' => $objectKey,
                     'deletion_status' => 'active',
@@ -219,7 +250,7 @@ final class ArchiveStorageService
             });
         } catch (\Throwable $e) {
             // 数据库失败：回收本地与远端，释放预留，禁止“用户看到成功但文件丢失”。
-            self::compensate($stored, $remoteStatus === self::MIRROR_SYNCED ? $diskPath : null);
+            self::compensate($stored, $remoteStatus === self::MIRROR_SYNCED ? $diskPath : null, $backend);
             throw $e;
         }
 
@@ -241,20 +272,21 @@ final class ArchiveStorageService
             'storage_driver' => $driver,
             'remote_sync_status' => $remoteStatus,
             'object_key' => $objectKey,
+            'storage_backend_id' => $backendId,
             'remote_sync_error' => $syncError,
         ];
     }
 
     /** @param array<string,mixed> $stored */
-    private static function compensate(array $stored, ?string $remoteDiskPath): void
+    private static function compensate(array $stored, ?string $remoteDiskPath, ?array $backend = null): void
     {
         Storage::delete((string) $stored['disk_path']);
         if (!empty($stored['original_storage_key'])) {
             Storage::delete((string) $stored['original_storage_key']);
         }
-        if ($remoteDiskPath !== null && ObjectStorage::isEnabled()) {
+        if ($remoteDiskPath !== null && ObjectStorage::isEnabled($backend)) {
             try {
-                $result = ObjectStorage::deleteObjectResult($remoteDiskPath);
+                $result = ObjectStorage::deleteObjectResult($remoteDiskPath, $backend);
                 if (in_array($result['status'], ['failed', 'unknown'], true)) {
                     error_log('object storage compensation pending [' . $remoteDiskPath . ']: ' . $result['status']);
                 }

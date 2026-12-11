@@ -468,36 +468,44 @@ final class Storage
         }
     }
 
-    public static function syncMediaToObjectStorage(string $diskPath, string $mime): string
+    /** @param array<string,mixed>|null $backend */
+    public static function syncMediaToObjectStorage(string $diskPath, string $mime, ?array $backend = null): string
     {
-        if (!ObjectStorage::isEnabled()) {
+        if (!ObjectStorage::isEnabled($backend)) {
             return 'local';
         }
         $abs = self::absolute($diskPath);
         if ($abs === null) {
             return 'local';
         }
-        ObjectStorage::putObject($diskPath, $abs, $mime);
+        ObjectStorage::putObject($diskPath, $abs, $mime, $backend);
         return 's3';
     }
 
     /**
      * 统一媒体同步结果：mirror 模式远端失败不阻断本地权威副本，但必须留下可追踪状态。
      *
-     * @return array{driver:string,remote_sync_status:string,object_key:?string,error:?string}
+     * @return array{driver:string,remote_sync_status:string,object_key:?string,backend_id:?int,error:?string}
      */
-    public static function syncMediaResult(string $diskPath, string $mime): array
+    public static function syncMediaResult(string $diskPath, string $mime, ?array $backend = null): array
     {
         $mode = self::assertSupportedMode();
-        if ($mode !== self::MODE_MIRROR || !ObjectStorage::isEnabled()) {
-            return ['driver' => 'local', 'remote_sync_status' => self::REMOTE_LOCAL_ONLY, 'object_key' => null, 'error' => null];
+        if ($mode !== self::MODE_MIRROR || !ObjectStorage::isEnabled($backend)) {
+            return [
+                'driver' => 'local',
+                'remote_sync_status' => self::REMOTE_LOCAL_ONLY,
+                'object_key' => null,
+                'backend_id' => $backend !== null ? (int) $backend['id'] : null,
+                'error' => null,
+            ];
         }
         try {
-            self::syncMediaToObjectStorage($diskPath, $mime);
+            self::syncMediaToObjectStorage($diskPath, $mime, $backend);
             return [
                 'driver' => 's3',
                 'remote_sync_status' => 'synced',
-                'object_key' => ObjectStorage::objectKey($diskPath),
+                'object_key' => ObjectStorage::objectKey($diskPath, $backend),
+                'backend_id' => $backend !== null ? (int) $backend['id'] : null,
                 'error' => null,
             ];
         } catch (\Throwable $e) {
@@ -506,6 +514,7 @@ final class Storage
                 'driver' => 'local',
                 'remote_sync_status' => 'pending',
                 'object_key' => null,
+                'backend_id' => $backend !== null ? (int) $backend['id'] : null,
                 'error' => mb_substr($e->getMessage(), 0, 200),
             ];
         }
@@ -516,11 +525,12 @@ final class Storage
         string $storageDriver,
         string $mime,
         string $originalName,
-        string $disposition = 'inline'
+        string $disposition = 'inline',
+        ?array $backend = null
     ): Response {
-        if ($storageDriver === 's3' && ObjectStorage::isEnabled()) {
+        if ($storageDriver === 's3' && ObjectStorage::isEnabled($backend)) {
             $ttl = (int) config('storage.s3.presign_ttl', 300);
-            $signed = ObjectStorage::presignedGetUrl($diskPath, $ttl);
+            $signed = ObjectStorage::presignedGetUrl($diskPath, $ttl, null, null, $backend);
             return Response::redirect($signed, 302)
                 ->withHeader('Cache-Control', 'private, no-store')
                 ->withHeader('X-Content-Type-Options', 'nosniff');
