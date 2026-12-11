@@ -4,7 +4,7 @@
  *
  * @var list<array<string,mixed>> $backends
  * @var array<string,mixed>|null $edit
- * @var list<string> $providers
+ * @var array<string,array{label:string,verified:bool,note:string}> $providers
  * @var bool $legacyReady
  * @var bool $poolActive
  */
@@ -120,10 +120,13 @@ $bytes = static function (?int $n): string {
                 <div class="field">
                     <label class="field__label" for="provider">厂商</label>
                     <select class="field__input" id="provider" name="provider">
-                        <?php foreach ($providers as $p): ?>
-                            <option value="<?= $e($p) ?>" <?= $edit !== null && $edit['provider'] === $p ? 'selected' : '' ?>><?= $e(strtoupper($p)) ?></option>
+                        <?php foreach ($providers as $id => $meta): ?>
+                            <option value="<?= $e($id) ?>" <?= $edit !== null && $edit['provider'] === $id ? 'selected' : '' ?>>
+                                <?= $e($meta['label']) ?><?= $meta['verified'] ? '' : '（未验证）' ?>
+                            </option>
                         <?php endforeach; ?>
                     </select>
+                    <p class="muted small">COS / S3 / MinIO 已验证 AWS SigV4；阿里云 OSS 使用 OSS4 签名，当前会拒绝写入；R2 与其他兼容存储可试，但未实测。</p>
                 </div>
 
                 <div class="field">
@@ -153,6 +156,12 @@ $bytes = static function (?int $n): string {
                             <option value="<?= $e($k) ?>" <?= $edit !== null && $edit['addressing_style'] === $k ? 'selected' : '' ?>><?= $e($label) ?></option>
                         <?php endforeach; ?>
                     </select>
+                </div>
+
+                <div class="field">
+                    <label class="field__label" for="public_cdn_base">CDN / 公共访问域名（可选）</label>
+                    <input class="field__input" id="public_cdn_base" name="public_cdn_base" maxlength="255" value="<?= $edit !== null ? $e($edit['public_cdn_base'] ?? '') : '' ?>" placeholder="https://cdn.example.com">
+                    <p class="muted small">填写后该后端的预签名链接改用此域名；留空使用全局 CDN 配置或对象存储默认域名。</p>
                 </div>
 
                 <div class="field">

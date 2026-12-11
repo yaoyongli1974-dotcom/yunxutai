@@ -32,12 +32,29 @@ final class ObjectStorage
                 ? ($backend['object_prefix'] ?? $backend['prefix'])
                 : 'media'),
             'addressing_style' => (string) ($backend['addressing_style'] ?? 'auto'),
+            'provider' => strtolower((string) ($backend['provider'] ?? '')),
             'access_key' => (string) ($backend['access_key'] ?? ''),
             'secret_key' => (string) ($backend['secret_key'] ?? ''),
             'public_cdn_base' => (string) ($backend['public_cdn_base'] ?? ''),
             'max_upload_bytes' => config('storage.s3.max_upload_bytes', 536870912),
             'upload_timeout' => config('storage.s3.upload_timeout', 60),
         ];
+    }
+
+    /**
+     * 拒绝已知不兼容的厂商，避免用户以为“能选就能用”。
+     * 目前仅阿里云 OSS 使用 OSS4-HMAC-SHA256，与本实现的 AWS SigV4 不兼容。
+     *
+     * @param array<string,mixed>|null $backend
+     */
+    private static function assertProviderSupported(?array $backend): void
+    {
+        if ($backend === null) {
+            return;
+        }
+        if (strtolower((string) ($backend['provider'] ?? '')) === 'oss') {
+            throw new RuntimeException('E_PROVIDER_SIGNER_UNSUPPORTED：阿里云 OSS 使用 OSS4 签名，当前实现仅支持 AWS SigV4，请改用 COS / S3 / MinIO');
+        }
     }
 
     /** @param array<string,mixed>|null $backend */
@@ -130,6 +147,7 @@ final class ObjectStorage
     /** @param array<string,mixed>|null $backend 存储池后端；null 使用旧 storage.s3.* */
     public static function putObject(string $diskPath, string $localFile, string $mime, ?array $backend = null): void
     {
+        self::assertProviderSupported($backend);
         if (!self::isEnabled($backend)) {
             throw new RuntimeException('对象存储未启用或配置不完整');
         }
@@ -241,6 +259,7 @@ final class ObjectStorage
     /** @param array<string,mixed>|null $backend */
     public static function deleteObjectResult(string $diskPath, ?array $backend = null): array
     {
+        self::assertProviderSupported($backend);
         if (!self::isEnabled($backend)) {
             return ['status' => 'disabled', 'http_code' => 0, 'error' => ''];
         }
@@ -305,6 +324,7 @@ final class ObjectStorage
     /** @param array<string,mixed>|null $backend */
     public static function headObject(string $diskPath, ?array $backend = null): array
     {
+        self::assertProviderSupported($backend);
         if (!self::isEnabled($backend)) {
             return ['status' => 'disabled', 'http_code' => 0, 'size' => null, 'etag' => null];
         }
@@ -365,6 +385,9 @@ final class ObjectStorage
      */
     public static function presignedGetUrl(string $diskPath, int $ttlSeconds = 300, ?array $overrideCfg = null, ?int $timestamp = null, ?array $backend = null): string
     {
+        if ($overrideCfg === null) {
+            self::assertProviderSupported($backend);
+        }
         $s3 = $overrideCfg ?? self::cfg($backend);
         $bucket = (string) ($s3['bucket'] ?? '');
         $region = (string) ($s3['region'] ?? 'us-east-1');

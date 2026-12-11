@@ -20,6 +20,37 @@ final class StorageBackendService
     public const PROVIDERS = ['cos', 'oss', 's3', 'minio', 'r2', 'custom'];
     public const STATUSES = ['active', 'draining', 'disabled'];
 
+    /**
+     * 厂商展示名与签名验证状态。
+     * 只有通过真实环境验证的厂商才标记 verified=true；未验证厂商会被 ObjectStorage 拒绝写入，
+     * 避免“页面可选、上传才报 403”的误导。
+     *
+     * @return array<string,array{label:string,verified:bool,note:string}>
+     */
+    public static function providers(): array
+    {
+        return [
+            'cos' => ['label' => '腾讯云 COS', 'verified' => true, 'note' => 'AWS SigV4，已实测'],
+            's3' => ['label' => 'AWS S3', 'verified' => true, 'note' => 'AWS SigV4'],
+            'minio' => ['label' => 'MinIO', 'verified' => true, 'note' => 'S3 兼容'],
+            'r2' => ['label' => 'Cloudflare R2', 'verified' => false, 'note' => 'S3 兼容，未实测'],
+            'oss' => ['label' => '阿里云 OSS', 'verified' => false, 'note' => 'OSS4 签名未实现，禁止写入'],
+            'custom' => ['label' => '其他 S3 兼容', 'verified' => false, 'note' => '未实测'],
+        ];
+    }
+
+    /** @return list<string> 已验证可写的厂商 */
+    public static function verifiedProviders(): array
+    {
+        $out = [];
+        foreach (self::providers() as $id => $meta) {
+            if ($meta['verified']) {
+                $out[] = $id;
+            }
+        }
+        return $out;
+    }
+
     /** @return list<array<string,mixed>> 含 used_bytes/remaining_bytes，不含密钥 */
     public static function listSafe(): array
     {
@@ -70,6 +101,7 @@ final class StorageBackendService
         $prefix = trim((string) ($input['object_prefix'] ?? 'media'), '/');
         $style = strtolower(trim((string) ($input['addressing_style'] ?? 'auto')));
         $capacity = $input['capacity_bytes'] ?? null;
+        $cdnBase = rtrim(trim((string) ($input['public_cdn_base'] ?? '')), '/');
 
         if ($name === '' || mb_strlen($name) > 80) {
             throw new RuntimeException('存储名称不能为空且不超过 80 字');
@@ -85,6 +117,9 @@ final class StorageBackendService
         }
         if (!in_array($style, ['auto', 'virtual', 'path'], true)) {
             throw new RuntimeException('寻址方式无效');
+        }
+        if ($cdnBase !== '' && (filter_var($cdnBase, FILTER_VALIDATE_URL) === false || !preg_match('#^https?://#i', $cdnBase))) {
+            throw new RuntimeException('CDN 域名必须是 http(s) 地址');
         }
         if ($capacity !== null && $capacity !== '') {
             $capacity = (int) $capacity;
@@ -116,6 +151,7 @@ final class StorageBackendService
             'region' => $region,
             'object_prefix' => $prefix,
             'addressing_style' => $style,
+            'public_cdn_base' => $cdnBase !== '' ? $cdnBase : null,
             'access_key_encrypted' => $accessEnc,
             'secret_key_encrypted' => $secretEnc,
             'capacity_bytes' => $capacity,
