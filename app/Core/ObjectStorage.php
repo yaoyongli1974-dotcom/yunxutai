@@ -112,33 +112,79 @@ final class ObjectStorage
         if ($maxBytes > 0 && $size > $maxBytes) {
             throw new RuntimeException('E_OBJECT_TOO_LARGE：对象超过允许的最大上传大小');
         }
+        $timeout = max(5, (int) config('storage.s3.upload_timeout', 60));
 
+        // 由传输层根据实际发送字节生成 Content-Length，避免与签名头重复/冲突。
+        unset($headersMap['Content-Length'], $headersMap['content-length']);
+        $headersMap['Expect'] = '';
+
+        // COS/OSS 不接受 PHP http 流封装的 chunked PUT；必须用 cURL 真流式上传。
+        if (function_exists('curl_init')) {
+            $headerLines = [];
+            foreach ($headersMap as $k => $v) {
+                $headerLines[] = $k . ': ' . $v;
+            }
+            $handle = fopen($localFile, 'rb');
+            if ($handle === false) {
+                throw new RuntimeException('待上传本地文件不可读');
+            }
+            try {
+                $ch = curl_init($url);
+                curl_setopt_array($ch, [
+                    CURLOPT_UPLOAD => true,
+                    CURLOPT_INFILE => $handle,
+                    CURLOPT_INFILESIZE => $size,
+                    CURLOPT_CUSTOMREQUEST => 'PUT',
+                    CURLOPT_HTTPHEADER => $headerLines,
+                    CURLOPT_RETURNTRANSFER => true,
+                    CURLOPT_HEADER => false,
+                    CURLOPT_TIMEOUT => $timeout,
+                    CURLOPT_CONNECTTIMEOUT => 10,
+                    CURLOPT_FOLLOWLOCATION => false,
+                    CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+                    CURLOPT_SSL_VERIFYPEER => true,
+                    CURLOPT_SSL_VERIFYHOST => 2,
+                ]);
+                $body = curl_exec($ch);
+                $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+                $err = curl_error($ch);
+                curl_close($ch);
+                if ($body === false || $code === 0) {
+                    throw new RuntimeException('对象存储上传失败：网络不可达' . ($err !== '' ? '：' . $err : ''));
+                }
+                if ($code < 200 || $code >= 300) {
+                    $codeName = preg_match('#<Code>([^<]+)</Code>#', (string) $body, $m) === 1 ? $m[1] : '';
+                    throw new RuntimeException('对象存储上传失败：HTTP/1.1 ' . $code . ($codeName !== '' ? '（' . $codeName . '）' : ''));
+                }
+            } finally {
+                fclose($handle);
+            }
+            return;
+        }
+
+        // 降级路径（无 ext-curl）：使用字符串请求体，保证兼容性；大小受 max_upload_bytes 限制。
+        $body = file_get_contents($localFile);
+        if ($body === false) {
+            throw new RuntimeException('待上传本地文件不可读');
+        }
+        $headersMap['Content-Length'] = (string) strlen($body);
         $headerLines = [];
         foreach ($headersMap as $k => $v) {
             $headerLines[] = $k . ': ' . $v;
         }
-        // 流式上传：不把整个文件读入 PHP 内存，避免大文件/高并发下的内存放大。
-        $handle = fopen($localFile, 'rb');
-        if ($handle === false) {
-            throw new RuntimeException('待上传本地文件不可读');
-        }
-        try {
-            $ctx = stream_context_create([
-                'http' => [
-                    'method' => 'PUT',
-                    'timeout' => max(5, (int) config('storage.s3.upload_timeout', 60)),
-                    'ignore_errors' => true,
-                    'header' => implode("\r\n", $headerLines) . "\r\n",
-                    'content' => $handle,
-                ],
-            ]);
-            $res = @file_get_contents($url, false, $ctx);
-            $statusLine = $http_response_header[0] ?? '';
-            if ($res === false || preg_match('#\s(2\d\d)\s#', $statusLine) !== 1) {
-                throw new RuntimeException('对象存储上传失败：' . ($statusLine ?: '网络不可达'));
-            }
-        } finally {
-            fclose($handle);
+        $ctx = stream_context_create([
+            'http' => [
+                'method' => 'PUT',
+                'timeout' => $timeout,
+                'ignore_errors' => true,
+                'header' => implode("\r\n", $headerLines) . "\r\n",
+                'content' => $body,
+            ],
+        ]);
+        $res = @file_get_contents($url, false, $ctx);
+        $statusLine = $http_response_header[0] ?? '';
+        if ($res === false || preg_match('#\s(2\d\d)\s#', $statusLine) !== 1) {
+            throw new RuntimeException('对象存储上传失败：' . ($statusLine ?: '网络不可达'));
         }
     }
 
