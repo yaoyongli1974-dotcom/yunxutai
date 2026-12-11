@@ -175,18 +175,24 @@ final class StorageBackendService
         if ($backend === null) {
             return ['status' => 'failed', 'http_code' => 0, 'message' => '存储不存在'];
         }
+        $probeKey = '__storage_pool_probe__/probe-' . bin2hex(random_bytes(6)) . '.txt';
+        $tmp = tempnam(sys_get_temp_dir(), 'sbprobe');
+        if ($tmp === false) {
+            return ['status' => 'failed', 'http_code' => 0, 'message' => '无法创建探针文件'];
+        }
+        file_put_contents($tmp, 'probe');
         try {
-            $result = ObjectStorage::headObject('__storage_pool_probe__', $backend);
-            $ok = in_array($result['status'], ['missing', 'exists'], true);
-            $message = $ok
-                ? '连接正常'
-                : '连接失败：HTTP ' . (int) $result['http_code'] . '（' . $result['status'] . '）';
+            // 必须同时验证写权限：只有读权限的密钥不应显示“健康”。
+            ObjectStorage::putObject($probeKey, $tmp, 'text/plain', $backend);
+            $deleted = ObjectStorage::deleteObjectResult($probeKey, $backend);
+            $ok = in_array($deleted['status'], ['deleted', 'not_found'], true);
+            $message = $ok ? '连接与读写正常' : '写入成功但删除探针失败：' . $deleted['status'];
             Db::update('storage_backends', [
                 'last_health_status' => $ok ? 'healthy' : 'failed',
                 'last_error' => $ok ? null : mb_substr($message, 0, 500),
                 'last_checked_at' => date('Y-m-d H:i:s'),
             ], 'id = ?', [$id]);
-            return ['status' => $ok ? 'healthy' : 'failed', 'http_code' => (int) $result['http_code'], 'message' => $message];
+            return ['status' => $ok ? 'healthy' : 'failed', 'http_code' => (int) ($deleted['http_code'] ?? 0), 'message' => $message];
         } catch (\Throwable $e) {
             Db::update('storage_backends', [
                 'last_health_status' => 'failed',
@@ -194,13 +200,17 @@ final class StorageBackendService
                 'last_checked_at' => date('Y-m-d H:i:s'),
             ], 'id = ?', [$id]);
             return ['status' => 'failed', 'http_code' => 0, 'message' => mb_substr($e->getMessage(), 0, 200)];
+        } finally {
+            @unlink($tmp);
         }
     }
 
     public static function usedBytes(int $backendId): int
     {
         $archive = (int) Db::value(
-            "SELECT COALESCE(SUM(af.file_size), 0) FROM archive_files af
+            "SELECT COALESCE(SUM(
+                af.file_size + CASE WHEN af.original_storage_key IS NOT NULL THEN COALESCE(af.original_size, 0) ELSE 0 END
+             ), 0) FROM archive_files af
              WHERE af.storage_backend_id = ? AND af.deletion_status = 'active'",
             [$backendId]
         );
