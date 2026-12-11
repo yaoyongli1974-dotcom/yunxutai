@@ -149,21 +149,28 @@ foreach ($rows as $row) {
         if (!hash_equals((string) $row['sha256'], $actual)) {
             throw new RuntimeException('E_CHECKSUM_MISMATCH');
         }
-        $head = ObjectStorage::headObject($diskPath);
-        if ($head['status'] === 'exists' && (int) $head['size'] === (int) $row['file_size']) {
-            // 目标已存在且大小一致：幂等完成，不重复上传。
+        $head = ObjectStorage::verifyObject($diskPath);
+        if ($head['status'] === 'verified' && (int) $head['size'] === (int) $row['file_size']
+            && (string) $head['sha256'] === (string) $row['sha256']) {
+            // 目标已存在且内容摘要一致：幂等完成，不重复上传。
         } else {
             ObjectStorage::putObject($diskPath, $local, (string) $row['mime_type']);
-            $verify = ObjectStorage::headObject($diskPath);
-            if ($verify['status'] !== 'exists' || (int) $verify['size'] !== (int) $row['file_size']) {
+            // 目标完整性必须实际读回内容计算 SHA-256，不能仅凭 HEAD 大小或 ETag 判定。
+            $verify = ObjectStorage::verifyObject($diskPath);
+            if ($verify['status'] !== 'verified'
+                || (int) $verify['size'] !== (int) $row['file_size']
+                || (string) $verify['sha256'] !== (string) $row['sha256']) {
                 throw new RuntimeException('E_TARGET_VERIFY_FAILED');
             }
         }
-        Db::update('archive_files', [
+        $affected = Db::update('archive_files', [
             'storage_driver' => 's3',
             'remote_sync_status' => 'synced',
             'object_key' => ObjectStorage::objectKey($diskPath),
-        ], 'id = ?', [$fileId]);
+        ], "id = ? AND storage_driver = 'local'", [$fileId]);
+        if ($affected !== 1) {
+            throw new RuntimeException('E_DB_UPDATE_NOT_APPLIED');
+        }
         Db::update('storage_migration_tasks', [
             'status' => 'completed',
             'actual_checksum' => $actual,
