@@ -12,20 +12,63 @@ use RuntimeException;
  */
 final class ObjectStorage
 {
-    public static function isEnabled(): bool
+    /**
+     * 解析生效的存储配置：null 表示沿用旧 storage.s3.*，数组表示存储池后端。
+     *
+     * @param array<string,mixed>|null $backend
+     * @return array<string,mixed>
+     */
+    private static function cfg(?array $backend): array
     {
-        Settings::load();
-        if (strtolower(trim((string) config('storage.driver', 'local'))) !== 's3') {
-            return false;
+        if ($backend === null) {
+            Settings::load();
+            return (array) config('storage.s3', []);
         }
-        $s3 = config('storage.s3', []);
+        return [
+            'endpoint' => (string) ($backend['endpoint'] ?? ''),
+            'bucket' => (string) ($backend['bucket'] ?? ''),
+            'region' => (string) (($backend['region'] ?? '') !== '' ? $backend['region'] : 'us-east-1'),
+            'prefix' => (string) (($backend['object_prefix'] ?? $backend['prefix'] ?? '') !== ''
+                ? ($backend['object_prefix'] ?? $backend['prefix'])
+                : 'media'),
+            'addressing_style' => (string) ($backend['addressing_style'] ?? 'auto'),
+            'access_key' => (string) ($backend['access_key'] ?? ''),
+            'secret_key' => (string) ($backend['secret_key'] ?? ''),
+            'public_cdn_base' => (string) ($backend['public_cdn_base'] ?? ''),
+            'max_upload_bytes' => config('storage.s3.max_upload_bytes', 536870912),
+            'upload_timeout' => config('storage.s3.upload_timeout', 60),
+        ];
+    }
+
+    /** @param array<string,mixed>|null $backend */
+    public static function isEnabled(?array $backend = null): bool
+    {
+        if ($backend === null) {
+            Settings::load();
+            if (strtolower(trim((string) config('storage.driver', 'local'))) !== 's3') {
+                return false;
+            }
+        }
+        $s3 = self::cfg($backend);
         return !empty($s3['endpoint']) && !empty($s3['bucket']) && !empty($s3['access_key']) && !empty($s3['secret_key']);
     }
 
-    public static function objectKey(string $diskPath): string
+    /**
+     * 生成对象键（含前缀）。传入后端时使用该后端自己的前缀。
+     *
+     * @param array<string,mixed>|null $backend
+     */
+    public static function objectKey(string $diskPath, ?array $backend = null): string
     {
-        Settings::load();
-        $prefix = trim((string) config('storage.s3.prefix', 'media'), '/');
+        return self::keyFor(self::cfg($backend), $diskPath);
+    }
+
+    /**
+     * @param array<string,mixed> $s3
+     */
+    private static function keyFor(array $s3, string $diskPath): string
+    {
+        $prefix = trim((string) ($s3['prefix'] ?? 'media'), '/');
         $clean = ltrim($diskPath, '/');
         return $prefix !== '' ? ($prefix . '/' . $clean) : $clean;
     }
@@ -50,7 +93,7 @@ final class ObjectStorage
         $port = $parts['port'] ?? null;
         $hostPort = $port !== null ? $host . ':' . $port : $host;
 
-        $key = self::objectKey($diskPath);
+        $key = self::keyFor($s3, $diskPath);
         $encodedKey = implode('/', array_map('rawurlencode', explode('/', ltrim($key, '/'))));
 
         $style = strtolower(trim((string) ($s3['addressing_style'] ?? 'auto')));
@@ -84,15 +127,16 @@ final class ObjectStorage
         ];
     }
 
-    public static function putObject(string $diskPath, string $localFile, string $mime): void
+    /** @param array<string,mixed>|null $backend 存储池后端；null 使用旧 storage.s3.* */
+    public static function putObject(string $diskPath, string $localFile, string $mime, ?array $backend = null): void
     {
-        if (!self::isEnabled()) {
+        if (!self::isEnabled($backend)) {
             throw new RuntimeException('对象存储未启用或配置不完整');
         }
         if (!is_file($localFile) || !is_readable($localFile)) {
             throw new RuntimeException('待上传本地文件不可读');
         }
-        $s3 = config('storage.s3', []);
+        $s3 = self::cfg($backend);
         $bucket = (string) $s3['bucket'];
         $region = (string) ($s3['region'] ?? 'us-east-1');
         $accessKey = (string) $s3['access_key'];
@@ -194,12 +238,13 @@ final class ObjectStorage
      * @return array{status:string,http_code:int,error:string}
      *   status: deleted | not_found | failed | unknown | disabled
      */
-    public static function deleteObjectResult(string $diskPath): array
+    /** @param array<string,mixed>|null $backend */
+    public static function deleteObjectResult(string $diskPath, ?array $backend = null): array
     {
-        if (!self::isEnabled()) {
+        if (!self::isEnabled($backend)) {
             return ['status' => 'disabled', 'http_code' => 0, 'error' => ''];
         }
-        $s3 = config('storage.s3', []);
+        $s3 = self::cfg($backend);
         $bucket = (string) $s3['bucket'];
         $region = (string) ($s3['region'] ?? 'us-east-1');
         $accessKey = (string) $s3['access_key'];
@@ -243,9 +288,10 @@ final class ObjectStorage
         return ['status' => 'failed', 'http_code' => $code, 'error' => mb_substr(trim((string) $res), 0, 200)];
     }
 
-    public static function deleteObject(string $diskPath): void
+    /** @param array<string,mixed>|null $backend */
+    public static function deleteObject(string $diskPath, ?array $backend = null): void
     {
-        $result = self::deleteObjectResult($diskPath);
+        $result = self::deleteObjectResult($diskPath, $backend);
         if (in_array($result['status'], ['failed'], true)) {
             throw new RuntimeException('对象存储删除失败，HTTP ' . $result['http_code']);
         }
@@ -256,12 +302,13 @@ final class ObjectStorage
      *
      * @return array{status:string,http_code:int,size:?int,etag:?string}
      */
-    public static function headObject(string $diskPath): array
+    /** @param array<string,mixed>|null $backend */
+    public static function headObject(string $diskPath, ?array $backend = null): array
     {
-        if (!self::isEnabled()) {
+        if (!self::isEnabled($backend)) {
             return ['status' => 'disabled', 'http_code' => 0, 'size' => null, 'etag' => null];
         }
-        $s3 = config('storage.s3', []);
+        $s3 = self::cfg($backend);
         $bucket = (string) $s3['bucket'];
         $region = (string) ($s3['region'] ?? 'us-east-1');
         $accessKey = (string) $s3['access_key'];
@@ -316,12 +363,9 @@ final class ObjectStorage
      *
      * @param array<string,mixed>|null $overrideCfg 测试可注入端点与凭证
      */
-    public static function presignedGetUrl(string $diskPath, int $ttlSeconds = 300, ?array $overrideCfg = null, ?int $timestamp = null): string
+    public static function presignedGetUrl(string $diskPath, int $ttlSeconds = 300, ?array $overrideCfg = null, ?int $timestamp = null, ?array $backend = null): string
     {
-        if ($overrideCfg === null) {
-            Settings::load();
-        }
-        $s3 = $overrideCfg ?? (array) config('storage.s3', []);
+        $s3 = $overrideCfg ?? self::cfg($backend);
         $bucket = (string) ($s3['bucket'] ?? '');
         $region = (string) ($s3['region'] ?? 'us-east-1');
         $accessKey = (string) ($s3['access_key'] ?? '');
@@ -346,7 +390,7 @@ final class ObjectStorage
             if ($port !== null) {
                 $host .= ':' . $port;
             }
-            $key = self::objectKey($diskPath);
+            $key = self::keyFor($s3, $diskPath);
             $encodedKey = implode('/', array_map('rawurlencode', explode('/', ltrim($key, '/'))));
             $canonicalUri = '/' . $encodedKey;
             $urlBase = $scheme . '://' . $host . $canonicalUri;

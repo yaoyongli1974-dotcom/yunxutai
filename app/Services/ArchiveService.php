@@ -248,7 +248,7 @@ final class ArchiveService
     {
         $sql = 'SELECT id, archive_id, original_filename, mime_type, file_size, sha256,
                        original_sha256, original_size, processed_sha256, processing_method, processed_at,
-                       file_role, processing_status, storage_driver, remote_sync_status, object_key, created_at
+                       file_role, processing_status, storage_driver, storage_backend_id, remote_sync_status, object_key, created_at
                 FROM archive_files WHERE archive_id = ? AND deletion_status = ?';
         $params = [$archiveId, 'active'];
         if ($role !== null) {

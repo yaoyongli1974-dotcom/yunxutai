@@ -52,10 +52,15 @@ final class ArchiveDeletionService
         $familyId = $archiveId > 0
             ? (int) (Db::value('SELECT family_id FROM archives WHERE id = ? LIMIT 1', [$archiveId]) ?? 0)
             : 0;
+        $backend = null;
         if ($file !== null) {
             $storageKey = (string) $file['storage_key'];
             $originalKey = $file['original_storage_key'] !== null ? (string) $file['original_storage_key'] : $originalKey;
+            if (!empty($file['storage_backend_id'])) {
+                $backend = StorageBackendService::find((int) $file['storage_backend_id']);
+            }
         }
+        $remoteEnabled = ObjectStorage::isEnabled($backend);
         self::assertSafeKey($storageKey);
         if ($originalKey !== null && $originalKey !== '') {
             self::assertSafeKey($originalKey);
@@ -75,10 +80,10 @@ final class ArchiveDeletionService
                 'owner_type' => 'family',
                 'owner_id' => $familyId,
                 'storage_key' => $storageKey,
-                'object_key' => ObjectStorage::isEnabled() ? ObjectStorage::objectKey($storageKey) : null,
+                'object_key' => $remoteEnabled ? ObjectStorage::objectKey($storageKey, $backend) : null,
                 'deletion_status' => 'pending',
                 'local_status' => 'pending',
-                'remote_status' => ObjectStorage::isEnabled() ? 'pending' : 'disabled',
+                'remote_status' => $remoteEnabled ? 'pending' : 'disabled',
             ]);
             $task = Db::fetch(
                 "SELECT * FROM archive_deletion_tasks WHERE resource_type = 'archive_file' AND resource_id = ? LIMIT 1",
@@ -92,7 +97,7 @@ final class ArchiveDeletionService
         Db::update('archive_deletion_tasks', [
             'deletion_status' => 'deleting',
             'local_status' => 'deleting',
-            'remote_status' => ObjectStorage::isEnabled() ? 'deleting' : 'disabled',
+            'remote_status' => $remoteEnabled ? 'deleting' : 'disabled',
             'last_error_code' => null,
         ], 'id = ?', [(int) $task['id']]);
 
@@ -105,7 +110,7 @@ final class ArchiveDeletionService
             return self::failTask((int) $task['id'], 'E_PATH_INVALID', 0, $local, [], $reason, $actorId, $archiveId);
         }
 
-        $remote = self::deleteRemoteObjects(array_values(array_filter([$storageKey, $originalKey])));
+        $remote = self::deleteRemoteObjects(array_values(array_filter([$storageKey, $originalKey])), $backend);
         $remoteFailed = false;
         foreach ($remote as $status) {
             if ($status === 'failed' || $status === 'unknown') {
@@ -129,13 +134,13 @@ final class ArchiveDeletionService
         }
 
         // 本地与远端均达成目标：短事务内删除记录并结束任务，容量随行删除一次性释放。
-        Db::transaction(static function () use ($fileId, $task, $local, $remote, $reason, $actorId, $archiveId): void {
+        Db::transaction(static function () use ($fileId, $task, $local, $remote, $reason, $actorId, $archiveId, $remoteEnabled): void {
             Db::query('DELETE FROM archive_file_processing WHERE archive_file_id = ?', [$fileId]);
             Db::query('DELETE FROM archive_files WHERE id = ?', [$fileId]);
             Db::update('archive_deletion_tasks', [
                 'deletion_status' => 'completed',
                 'local_status' => 'deleted',
-                'remote_status' => ObjectStorage::isEnabled() ? 'deleted' : 'disabled',
+                'remote_status' => $remoteEnabled ? 'deleted' : 'disabled',
                 'last_error_code' => null,
                 'next_retry_at' => null,
                 'completed_at' => date('Y-m-d H:i:s'),
@@ -197,14 +202,14 @@ final class ArchiveDeletionService
      * @param list<string> $diskPaths
      * @return array<string,string> 键为 disk path，值为 deleted|not_found|failed|unknown|disabled
      */
-    public static function deleteRemoteObjects(array $diskPaths): array
+    public static function deleteRemoteObjects(array $diskPaths, ?array $backend = null): array
     {
-        if (!ObjectStorage::isEnabled()) {
+        if (!ObjectStorage::isEnabled($backend)) {
             return array_fill_keys($diskPaths, 'disabled');
         }
         $out = [];
         foreach ($diskPaths as $path) {
-            $result = ObjectStorage::deleteObjectResult($path);
+            $result = ObjectStorage::deleteObjectResult($path, $backend);
             $out[$path] = (string) $result['status'];
         }
         return $out;

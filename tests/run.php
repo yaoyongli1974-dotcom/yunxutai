@@ -4297,6 +4297,7 @@ require __DIR__ . '/integration/v218-release-reliability.php';
 echo "\n[v2.1.8 生产门禁专项测试]\n";
 require __DIR__ . '/integration/v218-production-gate.php';
 require __DIR__ . '/integration/v271-storage-lifecycle.php';
+require __DIR__ . '/integration/v280-storage-pool.php';
 
 echo "\n[Web 2.0 入口与找回密码回归测试]\n";
 require __DIR__ . '/integration/web-v2-entry-and-password-reset.php';

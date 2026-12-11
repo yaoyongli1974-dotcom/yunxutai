@@ -7,6 +7,7 @@ use App\Core\Audit;
 use App\Core\Db;
 use App\Core\Storage;
 use App\Services\ArchiveDeletionService;
+use App\Services\StorageBackendService;
 
 final class Media
 {
@@ -60,6 +61,9 @@ final class Media
         ];
         if (isset($file['storage_driver'])) {
             $row['storage_driver'] = (string) $file['storage_driver'];
+        }
+        if (!empty($file['storage_backend_id'])) {
+            $row['storage_backend_id'] = (int) $file['storage_backend_id'];
         }
         if (!empty($file['thumbnail_disk_path'])) {
             $row['thumbnail_disk_path'] = (string) $file['thumbnail_disk_path'];
@@ -120,7 +124,10 @@ final class Media
             }
         }
 
-        $remote = ArchiveDeletionService::deleteRemoteObjects($paths);
+        $backend = !empty($media['storage_backend_id'])
+            ? StorageBackendService::find((int) $media['storage_backend_id'])
+            : null;
+        $remote = ArchiveDeletionService::deleteRemoteObjects($paths, $backend);
         foreach ($remote as $remoteStatus) {
             if ($remoteStatus === 'failed' || $remoteStatus === 'unknown') {
                 self::hide($id);

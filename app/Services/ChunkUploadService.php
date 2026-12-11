@@ -334,11 +334,19 @@ final class ChunkUploadService
                 $thumb = MediaProcessingService::extractVideoThumbnail($finalAbs);
                 $transcoded = MediaProcessingService::transcodeVideoForMobile($finalAbs);
             }
-            $sync = Storage::syncMediaResult($diskPath, $mime);
+            $backend = null;
+            if (StorageRouter::hasPool()) {
+                $backend = StorageRouter::pick(max(1, $actualSize));
+                if ($backend === null) {
+                    throw new HttpException(413, '存储池容量不足，请联系管理员扩容');
+                }
+            }
+            $sync = Storage::syncMediaResult($diskPath, $mime, $backend);
             $driver = $sync['driver'];
             $resultId = Media::create($targetId, (int) $user['id'], [
                 'disk_path' => $diskPath,
                 'storage_driver' => $driver,
+                'storage_backend_id' => $sync['backend_id'] ?? null,
                 'thumbnail_disk_path' => $thumb,
                 'transcoded_disk_path' => $transcoded,
                 'duration_sec' => $duration,
