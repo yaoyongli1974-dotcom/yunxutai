@@ -131,10 +131,17 @@ final class ProductionDrillEvidence
 
         if ($registry !== '') {
             $seen = self::seenIds($registry);
+            $evidenceId = (string) ($evidence['evidence_id'] ?? '');
             if ($seen === null) {
                 $drillReasons[] = '证据登记簿不可读，无法排除重复 evidence_id';
-            } elseif (in_array((string) ($evidence['evidence_id'] ?? ''), $seen, true)) {
-                $drillReasons[] = 'evidence_id 重复提交';
+            } elseif (isset($seen[$evidenceId])) {
+                $stages = $seen[$evidenceId];
+                // 签发工具先校验、后登记，因此本次运行自己的那一条 stage=signed 记录
+                // 是合法自引用；任何无 stage 的条目、重复 signed 或其他 stage 仍视为重复提交。
+                $selfSigned = count($stages) === 1 && $stages[0] === 'signed';
+                if (!$selfSigned) {
+                    $drillReasons[] = 'evidence_id 重复提交';
+                }
             }
         }
 
@@ -223,7 +230,7 @@ final class ProductionDrillEvidence
         return (string) json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
     }
 
-    /** @return list<string>|null */
+    /** @return array<string,list<string|null>>|null */
     private static function seenIds(string $registry): ?array
     {
         if (!is_file($registry)) {
@@ -242,7 +249,8 @@ final class ProductionDrillEvidence
             if (!is_array($data) || !isset($data['evidence_id'])) {
                 return null;
             }
-            $ids[] = (string) $data['evidence_id'];
+            $stage = $data['stage'] ?? null;
+            $ids[(string) $data['evidence_id']][] = is_string($stage) ? $stage : null;
         }
         return $ids;
     }

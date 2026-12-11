@@ -154,6 +154,13 @@ final class ReleaseIdentity
         $sha = (string) ($context['expected_sha'] ?? '');
         $runId = (string) ($context['expected_run_id'] ?? '');
         $attempt = (string) ($context['expected_run_attempt'] ?? '');
+        // GitHub Actions 里 GITHUB_REF=refs/heads/main，而证据写入 GITHUB_REF_NAME=main；
+        // 发布分支比较必须先把两者归一化为短名，否则同一分支会被误判不符。
+        $shortRef = static function (string $ref): string {
+            $normalized = preg_replace('#^refs/(heads|tags)/#', '', $ref);
+            return is_string($normalized) ? $normalized : $ref;
+        };
+        $expectedBranch = $shortRef((string) ($context['expected_branch'] ?? ''));
         $seenSha = [];
         $seenRun = [];
         $seenAttempt = [];
@@ -218,7 +225,7 @@ final class ReleaseIdentity
             if ($sha !== '' && $evidenceGhSha !== strtolower($sha)) {
                 $matrixReasons[] = 'github.sha 与发布 SHA 不一致';
             }
-            if ((string) ($data['branch'] ?? '') !== (string) ($context['expected_branch'] ?? '')) {
+            if ($expectedBranch !== '' && $shortRef((string) ($data['branch'] ?? '')) !== $expectedBranch) {
                 $matrixReasons[] = '证据 branch 与发布分支不符';
             }
             $runtime = is_array($data['runtime'] ?? null) ? $data['runtime'] : [];
@@ -235,8 +242,8 @@ final class ReleaseIdentity
                 && (string) ($gh['workflow'] ?? '') !== (string) $context['expected_workflow']) {
                 $matrixReasons[] = '工作流不符';
             }
-            if ((string) ($context['expected_branch'] ?? '') !== ''
-                && !str_contains((string) ($gh['ref'] ?? ''), (string) $context['expected_branch'])) {
+            if ($expectedBranch !== ''
+                && !str_contains($shortRef((string) ($gh['ref'] ?? '')), $expectedBranch)) {
                 $matrixReasons[] = '证据来自其他分支';
             }
             $integration = is_array($data['integration'] ?? null) ? $data['integration'] : [];

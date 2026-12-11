@@ -48,6 +48,24 @@ if (!EvidenceReport::isUuid($evidenceId)) {
     fwrite(STDERR, "evidence_id 必须是不可预测 UUID v4\n");
     exit(1);
 }
+// 一个 evidence_id 只允许签发一次：先检查登记簿，再签名，避免重复签发绕过唯一性。
+if (is_file($registry)) {
+    $existing = (string) file_get_contents($registry);
+    foreach (explode("\n", trim($existing)) as $line) {
+        if ($line === '') {
+            continue;
+        }
+        $row = json_decode($line, true);
+        if (!is_array($row) || !isset($row['evidence_id'])) {
+            fwrite(STDERR, "证据登记簿损坏，拒绝签发：{$registry}\n");
+            exit(1);
+        }
+        if ((string) $row['evidence_id'] === $evidenceId) {
+            fwrite(STDERR, "evidence_id 已签发，拒绝重复：{$evidenceId}\n");
+            exit(1);
+        }
+    }
+}
 $evidence = [
     'repository' => (string) ($options['repository'] ?? (getenv('GITHUB_REPOSITORY') ?: 'yaoyongli1974-dotcom/yunxutai')),
     'version' => (string) ($options['version'] ?? APP_VERSION),
@@ -100,6 +118,7 @@ $entry = [
     'commit_sha' => $evidence['commit_sha'],
     'operator' => $evidence['operator'],
     'signed_at' => date(DATE_ATOM),
+    'stage' => 'signed',
 ];
 if (@file_put_contents($registry, (string) json_encode($entry, JSON_UNESCAPED_UNICODE) . "\n", FILE_APPEND | LOCK_EX) === false) {
     @unlink($out);
