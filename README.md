@@ -1,4 +1,4 @@
-# 云叙台 YunXuTai v2.7.0
+# 云叙台 YunXuTai v2.7.1
 
 [![CI](https://github.com/yaoyongli1974-dotcom/yunxutai/actions/workflows/ci.yml/badge.svg)](https://github.com/yaoyongli1974-dotcom/yunxutai/actions/workflows/ci.yml)
 
