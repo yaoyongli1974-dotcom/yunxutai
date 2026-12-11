@@ -489,8 +489,9 @@ final class Storage
      */
     public static function syncMediaResult(string $diskPath, string $mime, ?array $backend = null): array
     {
-        $mode = self::assertSupportedMode();
-        if ($mode !== self::MODE_MIRROR || !ObjectStorage::isEnabled($backend)) {
+        // 显式指定池后端时，该后端本身就是同步目标，不再依赖全局 storage.mode。
+        $legacyMode = $backend === null ? self::assertSupportedMode() : self::MODE_MIRROR;
+        if ($legacyMode !== self::MODE_MIRROR || !ObjectStorage::isEnabled($backend)) {
             return [
                 'driver' => 'local',
                 'remote_sync_status' => self::REMOTE_LOCAL_ONLY,
