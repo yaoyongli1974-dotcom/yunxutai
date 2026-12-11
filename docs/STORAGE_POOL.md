@@ -1,0 +1,103 @@
+# 存储池（多后端扩容）
+
+v2.8 起，云叙台支持把多个对象存储后端组成一个“存储池”，按优先级依次写满后自动切换到下一个，用于横向扩容。后端可以是同一厂商的多个桶，也可以是不同厂商。
+
+> 当前状态：代码已合入 main，但生产尚未部署；腾讯云 COS 已真实验证，阿里云 OSS 暂不支持。
+
+## 1. 数据模型
+
+`storage_backends`：
+
+| 列 | 说明 |
+| --- | --- |
+| `provider` | `cos` / `s3` / `minio` / `oss` / `r2` / `custom`，仅影响默认寻址与提示 |
+| `endpoint` | 服务域名，例如 `https://cos.ap-guangzhou.myqcloud.com`；不要填桶域名 |
+| `bucket` / `region` / `object_prefix` | 桶、地域、对象前缀（默认 `media`） |
+| `addressing_style` | `auto` / `virtual` / `path`；COS、OSS 自动 virtual，MinIO/IP 自动 path |
+| `public_cdn_base` | 可选，该后端专属 CDN 域名；留空用全局配置 |
+| `access_key_encrypted` / `secret_key_encrypted` | AES-256-GCM 密文，`enc:v1:` 前缀 |
+| `capacity_bytes` | 逻辑容量上限；**NULL = 兜底后端，不参与写满切换** |
+| `priority` | 数值越小越先写 |
+| `status` | `active` 可写；`draining` 只读/可删、不接新写入；`disabled` 完全停用 |
+
+文件归属记录在 `archive_files.storage_backend_id` 与 `media.storage_backend_id`。历史文件为空时表示单后端时期，可用回填命令归属。
+
+## 2. 写入与选路
+
+上传顺序：
+
+1. 计算本次文件大小（含 JPEG 原始副本）。
+2. owner 配额预留（`storage_reservations`）。
+3. `StorageRouter::reserve()` 在后端行锁内选择后端：按 `priority` 升序，校验 `used + held + bytes <= capacity`。
+4. 本地落盘、大小与 SHA-256 校验。
+5. 同步处理后文件与原始副本；成功后写 `archive_files.storage_backend_id` 并提交预留。
+6. 当前后端同步失败时，释放该后端预留并尝试下一个候选；全部失败则 413，本地文件回滚。
+
+规则：
+
+- 填了 `capacity_bytes` 的后端按 fill-first 依次写满；`NULL` 后端只会在所有有限容量后端都放不下时兜底。
+- 并发安全依赖 `storage_backends` 行锁与 `storage_reservations.backend_bytes` 汇总，不依赖进程内锁。
+- 容量统计包含 `file_size` 与保留的 `original_size`，与对象存储实际占用一致。
+
+## 3. 读取、删除与失败恢复
+
+- 下载/预览按文件行的 `storage_backend_id` 解析后端；后端记录缺失时 **fail-closed**，不退回旧 `storage.s3.*`。
+- 删除由 `ArchiveDeletionService` 编排：本地、远端、数据库记录、容量四者一致后才删除行；远端 `unknown/failed` 进入可重试状态。
+- 上传时远端同步失败会记录 `remote_sync_status=pending`，由 `bin/archive-cleanup.php` 启动时的 `StorageSyncService::retryPending()` 重试（含原始副本）。后端记录缺失的文件会被跳过并保留状态，等待人工修复。
+
+## 4. 后台操作
+
+入口：后台 → 系统 → 存储池（扩容）。
+
+- **新增**：填名称、厂商、服务 Endpoint、桶、地域、前缀、AK/SK、容量、优先级。AK/SK 保存后只显示“已配置”，不会回显。
+- **测试**：执行真实 PUT + DELETE 探针，验证读写权限，结果写入健康状态。
+- **优先级**：数字小的先写；建议按“容量小/低成本 → 容量大/高成本”排序。
+- **draining**：停止接收新写入，已有文件仍可读取和删除；适合下架旧桶前迁移。
+- **容量**：留空表示兜底后端；如果要实现“写满再切换”，每个参与 fill-first 的后端都必须填写容量。
+
+## 5. 运维命令
+
+```bash
+# 健康巡检（建议每小时一次）
+php bin/storage-backend-health.php
+php bin/storage-backend-health.php --json
+
+# 历史文件归属到某个后端（只改元数据，不移动对象）
+php bin/storage-backends-backfill.php --list
+php bin/storage-backends-backfill.php --backend=1
+php bin/storage-backends-backfill.php --backend=1 --apply
+
+# 后端之间迁移（默认 dry-run；可保留或清理源对象）
+php bin/storage-migrate-backends.php --from=1 --to=2
+php bin/storage-migrate-backends.php --from=1 --to=2 --apply --limit=50
+php bin/storage-migrate-backends.php --from=1 --to=2 --apply --delete-source
+
+# 旧单后端本地→对象存储迁移 / 孤儿扫描（只读，不自动删除）
+php bin/storage-migrate.php
+php bin/storage-migrate.php --orphans
+
+# 密钥轮换（覆盖平台配置与存储池凭据）
+php bin/settings-reencrypt.php --check
+php bin/settings-reencrypt.php --apply
+```
+
+## 6. 厂商支持矩阵
+
+| provider | 寻址 | 签名 | 状态 |
+| --- | --- | --- | --- |
+| `cos`（腾讯云） | virtual | AWS SigV4 | 已用真实桶验证 PUT/HEAD/DELETE |
+| `s3`（AWS） | virtual | AWS SigV4 | 代码路径一致，未实测 |
+| `minio` | path | AWS SigV4 | 代码路径一致，未实测 |
+| `oss`（阿里云） | virtual | OSS4-HMAC-SHA256 | **未实现，保存/调用会被明确拒绝** |
+| `r2` / `custom` | auto | AWS SigV4 | 未实测 |
+
+阿里云 OSS 的签名算法与 AWS SigV4 不同，选择 `oss` 时系统会抛 `E_PROVIDER_SIGNER_UNSUPPORTED`，避免“看起来配好了但上传失败”。
+
+## 7. 已知限制
+
+- 没有自动重平衡：写满后新文件会去下一个后端，旧文件不会自动搬走，需手动执行迁移命令。
+- 没有 multipart 分片上传：单对象上限由 `storage.s3.max_upload_bytes` 控制（默认 512 MiB）。
+- 后端健康巡检需要外部 cron 触发；系统不会自动定时执行。
+- 用量统计为实时 SUM，后端数量很多时会有查询开销。
+- `public_cdn_base` 只影响预签名 URL 的 host，不会自动配置 CDN 回源。
+- 生产尚未部署存储池；部署需按正式发布流程重新预检、演练与 Gate。
