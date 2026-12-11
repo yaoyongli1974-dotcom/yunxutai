@@ -36,7 +36,7 @@ final class StorageBackendsController
         return View::render('admin/storage-backends', [
             'backends' => StorageBackendService::listSafe(),
             'edit' => $edit,
-            'providers' => StorageBackendService::PROVIDERS,
+            'providers' => StorageBackendService::providers(),
             'legacyReady' => \App\Core\ObjectStorage::isEnabled(),
             'poolActive' => StorageRouter::hasPool(),
         ]);

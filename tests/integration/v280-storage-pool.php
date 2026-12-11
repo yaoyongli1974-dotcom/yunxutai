@@ -9,6 +9,7 @@ declare(strict_types=1);
  */
 
 use App\Core\Db;
+use App\Core\ObjectStorage;
 use App\Core\SecretBox;
 use App\Services\ArchiveDeletionService;
 use App\Services\ArchiveStorageService;
@@ -242,5 +243,61 @@ test('pending 同步重试跳过缺失后端且不改状态', static function ()
         Db::query('DELETE FROM archive_files WHERE id = ?', [$id]);
         Db::query('DELETE FROM storage_reservations WHERE reservation_key = ?', ['sync:' . $id]);
         @unlink($tmp);
+    }
+});
+
+test('每个后端可使用独立 CDN 域名', static function () use ($makeBackend, $cleanupBackends): void {
+    $backend = $makeBackend('cdn', 1000000, 60);
+    try {
+        StorageBackendService::save([
+            'id' => (int) $backend['id'],
+            'name' => (string) $backend['name'],
+            'provider' => 'cos',
+            'endpoint' => 'https://cos.ap-guangzhou.myqcloud.com',
+            'bucket' => 'test-bucket-1250000000',
+            'region' => 'ap-guangzhou',
+            'object_prefix' => 'media',
+            'addressing_style' => 'auto',
+            'public_cdn_base' => 'https://cdn.example.com',
+            'capacity_bytes' => 1000000,
+            'priority' => 60,
+            'status' => 'active',
+        ], (int) $backend['id']);
+        $row = StorageBackendService::find((int) $backend['id']);
+        check($row !== null && (string) $row['public_cdn_base'] === 'https://cdn.example.com', 'CDN 域名未保存');
+        $url = ObjectStorage::presignedGetUrl('2026/12/a.jpg', 300, null, null, $row);
+        check(str_starts_with($url, 'https://cdn.example.com/media/2026/12/a.jpg?'), '预签名未使用后端 CDN 域名：' . $url);
+        check(str_contains($url, 'X-Amz-Signature='), '预签名缺少签名');
+    } finally {
+        $cleanupBackends([(int) $backend['id']]);
+    }
+});
+
+test('阿里云 OSS 未验证签名时明确拒绝', static function () use ($cleanupBackends): void {
+    $id = StorageBackendService::save([
+        'name' => 'test-oss-' . bin2hex(random_bytes(4)),
+        'provider' => 'oss',
+        'endpoint' => 'https://oss-cn-hangzhou.aliyuncs.com',
+        'bucket' => 'test-oss-bucket',
+        'region' => 'cn-hangzhou',
+        'object_prefix' => 'media',
+        'addressing_style' => 'auto',
+        'access_key' => 'OSSTEST' . bin2hex(random_bytes(8)),
+        'secret_key' => bin2hex(random_bytes(16)),
+        'capacity_bytes' => null,
+        'priority' => 70,
+        'status' => 'active',
+    ]);
+    try {
+        $row = StorageBackendService::find($id);
+        $blocked = false;
+        try {
+            ObjectStorage::headObject('media/probe.txt', $row);
+        } catch (RuntimeException $e) {
+            $blocked = str_contains($e->getMessage(), 'E_PROVIDER_SIGNER_UNSUPPORTED');
+        }
+        check($blocked, 'OSS 未验证签名未被拒绝');
+    } finally {
+        $cleanupBackends([$id]);
     }
 });
