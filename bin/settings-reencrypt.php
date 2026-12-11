@@ -85,9 +85,49 @@ foreach ($rows as $row) {
     }
 }
 
+// 存储池后端凭据与平台配置使用同一把密钥，轮换时必须一并重加密。
+$backendsRewritten = 0;
+if (Db::value("SHOW TABLES LIKE 'storage_backends'") !== null) {
+    $backends = Db::fetchAll('SELECT id, access_key_encrypted, secret_key_encrypted FROM storage_backends ORDER BY id');
+    foreach ($backends as $backend) {
+        foreach (['access_key_encrypted', 'secret_key_encrypted'] as $column) {
+            $value = (string) $backend[$column];
+            if ($value === '') {
+                continue;
+            }
+            $stats['total']++;
+            if (!SecretBox::isEncrypted($value)) {
+                $stats['plaintext']++;
+                if ($apply) {
+                    Db::update('storage_backends', [$column => SecretBox::encrypt($value)], 'id = ?', [(int) $backend['id']]);
+                    $stats['rewritten']++;
+                    $backendsRewritten++;
+                }
+                continue;
+            }
+            try {
+                $plain = SecretBox::decrypt($value);
+                $stats['encrypted']++;
+                if ($apply && $rotate) {
+                    $candidate = SecretBox::encrypt($plain);
+                    if ($candidate !== $value) {
+                        Db::update('storage_backends', [$column => $candidate], 'id = ?', [(int) $backend['id']]);
+                        $stats['rewritten']++;
+                        $backendsRewritten++;
+                    }
+                }
+            } catch (Throwable $e) {
+                $stats['invalid']++;
+                $failures[] = 'storage_backends#' . (int) $backend['id'] . '.' . $column . ': ' . $e->getMessage();
+            }
+        }
+    }
+}
+
 if ($apply && $stats['rewritten'] > 0) {
     Audit::log('settings.secrets.reencrypted', 'platform_settings', null, [
         'rewritten' => $stats['rewritten'],
+        'storage_backends_rewritten' => $backendsRewritten,
         'rotate' => $rotate,
         'key_fingerprint' => SecretBox::keyFingerprint(),
     ]);

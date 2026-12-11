@@ -166,31 +166,28 @@ final class ArchiveStorageService
         $backend = null;
         $sync = null;
         if (StorageRouter::hasPool()) {
-            $candidates = StorageRouter::candidates($size);
-            if ($candidates === []) {
-                self::compensate($stored, null);
-                throw new RuntimeException('E_STORAGE_POOL_FULL：存储池没有可容纳该文件的容量');
-            }
-            $fallback = null;
-            $fallbackSync = null;
-            foreach ($candidates as $candidate) {
-                $attempt = Storage::syncMediaResult($diskPath, (string) $stored['mime'], $candidate);
-                if ($attempt['remote_sync_status'] !== Storage::REMOTE_PENDING) {
-                    $backend = $candidate;
-                    $sync = $attempt;
+            $excluded = [];
+            while (true) {
+                $candidate = StorageRouter::reserve($reservationKey, $size, $excluded);
+                if ($candidate === null) {
                     break;
                 }
-                if ($fallbackSync === null) {
-                    $fallback = $candidate;
-                    $fallbackSync = $attempt;
+                $attempt = self::syncStored($stored, $candidate);
+                $backend = $candidate;
+                $sync = $attempt;
+                if ($attempt['processed_ok'] === true) {
+                    // 处理后的文件已写入该后端；原始副本若失败只进入 pending 重试，绝不换后端重复写入。
+                    break;
                 }
+                StorageRouter::releaseBackend($reservationKey);
+                $excluded[] = (int) $candidate['id'];
             }
             if ($sync === null) {
-                $backend = $fallback;
-                $sync = $fallbackSync;
+                self::compensate($stored, null, null);
+                throw new HttpException(413, '存储池容量不足，暂时无法保存该文件，请清理旧文件或增加存储后端。');
             }
         } else {
-            $sync = Storage::syncMediaResult($diskPath, (string) $stored['mime']);
+            $sync = self::syncStored($stored, null);
         }
         $driver = $sync['driver'];
         $remoteStatus = $sync['remote_sync_status'];
@@ -250,7 +247,7 @@ final class ArchiveStorageService
             });
         } catch (\Throwable $e) {
             // 数据库失败：回收本地与远端，释放预留，禁止“用户看到成功但文件丢失”。
-            self::compensate($stored, $remoteStatus === self::MIRROR_SYNCED ? $diskPath : null, $backend);
+            self::compensate($stored, $sync['processed_ok'] ? $diskPath : null, $backend);
             throw $e;
         }
 
@@ -277,6 +274,48 @@ final class ArchiveStorageService
         ];
     }
 
+    /**
+     * 把处理后的文件与保留的原始副本同步到同一后端。
+     * processed_ok=false 表示处理后文件未写入远端，可由调用方切换后端重试；
+     * 处理后文件成功、原始副本失败时只进入 pending 重试，不切换后端，避免同一文件分散到多个桶。
+     *
+     * @param array<string,mixed> $stored
+     * @param array<string,mixed>|null $backend
+     * @return array{driver:string,remote_sync_status:string,object_key:?string,error:?string,processed_ok:bool,backend_id:?int}
+     */
+    private static function syncStored(array $stored, ?array $backend): array
+    {
+        $processed = Storage::syncMediaResult((string) $stored['disk_path'], (string) $stored['mime'], $backend);
+        $processedOk = $processed['remote_sync_status'] !== Storage::REMOTE_PENDING;
+        $status = $processed['remote_sync_status'];
+        $error = $processed['error'];
+
+        $originalKey = !empty($stored['original_storage_key']) ? (string) $stored['original_storage_key'] : '';
+        if ($originalKey !== '' && ObjectStorage::isEnabled($backend)) {
+            $abs = Storage::absolute($originalKey);
+            if ($abs === null) {
+                $status = Storage::REMOTE_PENDING;
+                $error = 'E_ORIGINAL_MISSING：原始副本不可访问';
+            } else {
+                try {
+                    ObjectStorage::putObject($originalKey, $abs, (string) $stored['mime'], $backend);
+                } catch (\Throwable $e) {
+                    $status = Storage::REMOTE_PENDING;
+                    $error = $e->getMessage();
+                }
+            }
+        }
+
+        return [
+            'driver' => $processed['driver'],
+            'remote_sync_status' => $status,
+            'object_key' => $processed['object_key'],
+            'error' => $error,
+            'processed_ok' => $processedOk,
+            'backend_id' => $backend !== null ? (int) $backend['id'] : null,
+        ];
+    }
+
     /** @param array<string,mixed> $stored */
     private static function compensate(array $stored, ?string $remoteDiskPath, ?array $backend = null): void
     {
@@ -285,13 +324,16 @@ final class ArchiveStorageService
             Storage::delete((string) $stored['original_storage_key']);
         }
         if ($remoteDiskPath !== null && ObjectStorage::isEnabled($backend)) {
-            try {
-                $result = ObjectStorage::deleteObjectResult($remoteDiskPath, $backend);
-                if (in_array($result['status'], ['failed', 'unknown'], true)) {
-                    error_log('object storage compensation pending [' . $remoteDiskPath . ']: ' . $result['status']);
+            $keys = array_values(array_filter([$remoteDiskPath, (string) ($stored['original_storage_key'] ?? '')]));
+            foreach ($keys as $key) {
+                try {
+                    $result = ObjectStorage::deleteObjectResult($key, $backend);
+                    if (in_array($result['status'], ['failed', 'unknown'], true)) {
+                        error_log('object storage compensation pending [' . $key . ']: ' . $result['status']);
+                    }
+                } catch (\Throwable $e) {
+                    error_log('object storage compensation failed [' . $key . ']: ' . $e->getMessage());
                 }
-            } catch (\Throwable $e) {
-                error_log('object storage compensation failed [' . $remoteDiskPath . ']: ' . $e->getMessage());
             }
         }
     }

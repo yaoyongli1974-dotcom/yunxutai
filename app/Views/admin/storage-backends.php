@@ -166,9 +166,9 @@ $bytes = static function (?int $n): string {
                 </div>
 
                 <div class="field">
-                    <label class="field__label" for="capacity_bytes">容量上限（字节，留空不限）</label>
+                    <label class="field__label" for="capacity_bytes">容量上限（字节；留空 = 兜底后端）</label>
                     <input class="field__input" id="capacity_bytes" name="capacity_bytes" type="number" min="0" value="<?= $edit !== null && $edit['capacity_bytes'] !== null ? (int) $edit['capacity_bytes'] : '' ?>">
-                    <p class="muted small">按优先级写满该容量后自动切换下一个后端。</p>
+                    <p class="muted small">填了容量才参与“写满再切下一个”；留空的后端只在所有已填容量后端都写满后使用，避免无限后端永久挡住扩容。</p>
                 </div>
 
                 <div class="field">

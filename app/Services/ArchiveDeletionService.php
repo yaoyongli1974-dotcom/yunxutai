@@ -53,11 +53,14 @@ final class ArchiveDeletionService
             ? (int) (Db::value('SELECT family_id FROM archives WHERE id = ? LIMIT 1', [$archiveId]) ?? 0)
             : 0;
         $backend = null;
+        $backendMissing = false;
         if ($file !== null) {
             $storageKey = (string) $file['storage_key'];
             $originalKey = $file['original_storage_key'] !== null ? (string) $file['original_storage_key'] : $originalKey;
             if (!empty($file['storage_backend_id'])) {
                 $backend = StorageBackendService::find((int) $file['storage_backend_id']);
+                // fail-closed：后端记录丢失时绝不能回退旧 storage.s3.*，否则可能在错误的桶删除对象。
+                $backendMissing = $backend === null;
             }
         }
         $remoteEnabled = ObjectStorage::isEnabled($backend);
@@ -80,7 +83,7 @@ final class ArchiveDeletionService
                 'owner_type' => 'family',
                 'owner_id' => $familyId,
                 'storage_key' => $storageKey,
-                'object_key' => $remoteEnabled ? ObjectStorage::objectKey($storageKey, $backend) : null,
+                'object_key' => ($remoteEnabled && !$backendMissing) ? ObjectStorage::objectKey($storageKey, $backend) : null,
                 'deletion_status' => 'pending',
                 'local_status' => 'pending',
                 'remote_status' => $remoteEnabled ? 'pending' : 'disabled',
@@ -89,6 +92,10 @@ final class ArchiveDeletionService
                 "SELECT * FROM archive_deletion_tasks WHERE resource_type = 'archive_file' AND resource_id = ? LIMIT 1",
                 [$fileId]
             );
+        }
+
+        if ($backendMissing) {
+            return self::failTask((int) $task['id'], 'E_BACKEND_MISSING', 0, [], [], $reason, $actorId, $archiveId);
         }
 
         if ($file !== null && (string) $file['deletion_status'] !== 'deleting') {
@@ -244,7 +251,7 @@ final class ArchiveDeletionService
         $next = $terminal ? null : date('Y-m-d H:i:s', time() + min(3600, 60 * (2 ** min(6, $retry))));
         Db::update('archive_deletion_tasks', [
             'deletion_status' => $status,
-            'local_status' => in_array('invalid', $local, true) ? 'invalid' : 'deleted',
+            'local_status' => $local === [] ? 'pending' : (in_array('invalid', $local, true) ? 'invalid' : 'deleted'),
             'remote_status' => self::aggregateRemote($remote),
             'retry_count' => $retry,
             'last_error_code' => $errorCode,

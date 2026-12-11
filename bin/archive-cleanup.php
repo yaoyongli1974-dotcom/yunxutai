@@ -21,6 +21,7 @@ use App\Core\Db;
 use App\Core\Storage;
 use App\Services\ArchiveDeletionService;
 use App\Services\StorageQuotaService;
+use App\Services\StorageSyncService;
 
 if (PHP_SAPI !== 'cli') {
     fwrite(STDERR, "仅限命令行运行\n");
@@ -173,8 +174,11 @@ $process = static function (array $row) use ($maxAttempts, &$stats): void {
 try {
     Db::value('SELECT 1'); // 启动自检：数据库不可用时以退出码 1 报错。
     $released = StorageQuotaService::releaseExpiredReservations();
+    $syncStats = StorageSyncService::retryPending(20);
     echo "archive-cleanup 启动：limit={$limit} max_attempts={$maxAttempts} once=" . ($once ? '1' : '0')
-        . " expired_reservations_released={$released}\n";
+        . " expired_reservations_released={$released}"
+        . " sync_scanned={$syncStats['scanned']} sync_recovered={$syncStats['synced']}"
+        . " sync_pending={$syncStats['pending']} sync_skipped={$syncStats['skipped']}\n";
     while (true) {
         $claimed = $claim($limit);
         foreach ($claimed as $row) {

@@ -123,12 +123,14 @@ test('池容量不足时拒绝上传且不留下元数据', static function () u
     $name = 'pool-full-' . bin2hex(random_bytes(6)) . '.pdf';
     try {
         $error = null;
+        $code = 0;
         try {
             ArchiveStorageService::storeFromPath($poolOwner, $poolArchiveId, $tmp, $name, 'test:280:full:' . bin2hex(random_bytes(4)), strlen($content));
         } catch (Throwable $e) {
             $error = $e->getMessage();
+            $code = $e instanceof \App\Core\HttpException ? $e->getStatusCode() : 0;
         }
-        check($error !== null && str_contains($error, 'E_STORAGE_POOL_FULL'), '池满时未拒绝上传：' . (string) $error);
+        check($code === 413 || ($error !== null && str_contains($error, '存储池容量不足')), '池满时未拒绝上传：' . (string) $error);
         check((int) Db::value('SELECT COUNT(*) FROM archive_files WHERE original_filename = ?', [$name]) === 0, '池满失败后仍写入了元数据');
     } finally {
         @unlink($tmp);
@@ -156,5 +158,88 @@ test('上传与删除记录 storage_backend_id 并释放容量', static function
     } finally {
         @unlink($tmp);
         $cleanupBackends([$id]);
+    }
+});
+
+test('后端容量预留计入 held，防止并发超卖', static function () use ($makeBackend, $cleanupBackends): void {
+    $backend = $makeBackend('reserve', 1000, 1);
+    $id = (int) $backend['id'];
+    $now = date('Y-m-d H:i:s');
+    $expires = date('Y-m-d H:i:s', time() + 600);
+    $insert = static function (string $key, int $bytes) use ($now, $expires): void {
+        Db::insert('storage_reservations', [
+            'reservation_key' => $key,
+            'owner_type' => 'family',
+            'owner_id' => 18,
+            'resource_scope' => 'archive',
+            'bytes' => $bytes,
+            'status' => 'held',
+            'expires_at' => $expires,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+    };
+    $k1 = 'test:280:res:' . bin2hex(random_bytes(4));
+    $k2 = 'test:280:res:' . bin2hex(random_bytes(4));
+    try {
+        $insert($k1, 600);
+        $picked = StorageRouter::reserve($k1, 600);
+        check($picked !== null && (int) $picked['id'] === $id, '首个预留未选中后端');
+
+        $insert($k2, 600);
+        check(StorageRouter::reserve($k2, 600) === null, 'held 预留未计入后端容量，存在超卖');
+
+        StorageRouter::releaseBackend($k1);
+        check(StorageRouter::reserve($k2, 600) !== null, '释放预留后仍无法使用剩余容量');
+    } finally {
+        Db::query("DELETE FROM storage_reservations WHERE reservation_key IN (?,?)", [$k1, $k2]);
+        $cleanupBackends([$id]);
+    }
+});
+
+test('后端缺失时删除 fail-closed，不回退旧配置', static function () use ($poolOwner, $poolArchiveId): void {
+    $content = "%PDF-1.4\n% orphan backend probe\n" . bin2hex(random_bytes(24));
+    $tmp = tempnam(sys_get_temp_dir(), 'yxt280');
+    file_put_contents($tmp, $content);
+    $file = ArchiveStorageService::storeFromPath($poolOwner, $poolArchiveId, $tmp, 'orphan-backend.pdf', 'test:280:orphan:' . bin2hex(random_bytes(4)), strlen($content));
+    $id = (int) $file['id'];
+    $abs = \App\Core\Storage::absolute((string) $file['disk_path']);
+    try {
+        Db::update('archive_files', ['storage_backend_id' => 999999999], 'id = ?', [$id]);
+        $result = ArchiveDeletionService::purgeArchiveFile($id, (string) $file['disk_path'], $file['original_storage_key'] ?? null, 'test');
+        check((string) $result['status'] === 'failed' && (string) $result['error_code'] === 'E_BACKEND_MISSING', '后端缺失未 fail-closed：' . json_encode($result));
+        check((int) Db::value('SELECT COUNT(*) FROM archive_files WHERE id = ?', [$id]) === 1, 'fail-closed 后元数据被误删');
+        check($abs !== null && is_file($abs), 'fail-closed 后本地文件被误删');
+    } finally {
+        Db::query('DELETE FROM archive_files WHERE id = ?', [$id]);
+        Db::query("DELETE FROM archive_deletion_tasks WHERE resource_type = 'archive_file' AND resource_id = ?", [$id]);
+        if ($abs !== null) {
+            @unlink($abs);
+        }
+        @unlink($tmp);
+    }
+});
+
+test('pending 同步重试跳过缺失后端且不改状态', static function () use ($poolOwner, $poolArchiveId): void {
+    $content = "%PDF-1.4\n% pending retry probe\n" . bin2hex(random_bytes(24));
+    $tmp = tempnam(sys_get_temp_dir(), 'yxt280');
+    file_put_contents($tmp, $content);
+    $file = ArchiveStorageService::storeFromPath($poolOwner, $poolArchiveId, $tmp, 'pending-retry.pdf', 'test:280:pending:' . bin2hex(random_bytes(4)), strlen($content));
+    $id = (int) $file['id'];
+    try {
+        Db::update('archive_files', [
+            'storage_driver' => 's3',
+            'remote_sync_status' => 'pending',
+            'storage_backend_id' => 999999999,
+        ], 'id = ?', [$id]);
+        $stats = \App\Services\StorageSyncService::retryPending(50);
+        check($stats['skipped'] >= 1, '缺失后端未被跳过');
+        $row = Db::fetch('SELECT remote_sync_status, storage_backend_id FROM archive_files WHERE id = ?', [$id]);
+        check((string) $row['remote_sync_status'] === 'pending', '重试失败后状态被错误改写');
+        check((int) $row['storage_backend_id'] === 999999999, '重试失败后后端归属被错误改写');
+    } finally {
+        Db::query('DELETE FROM archive_files WHERE id = ?', [$id]);
+        Db::query('DELETE FROM storage_reservations WHERE reservation_key = ?', ['sync:' . $id]);
+        @unlink($tmp);
     }
 });
