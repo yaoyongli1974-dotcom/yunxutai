@@ -20,7 +20,7 @@ if (PHP_SAPI !== 'cli') {
     exit(1);
 }
 
-$options = getopt('', ['out::', 'expected-sha::', 'app-env::', 'worker-pid-file::', 'cron-check', 'alert-probe', 'provider-probe']);
+$options = getopt('', ['out::', 'expected-sha::', 'app-env::', 'worker-pid-file::', 'cron-file::', 'cron-check', 'alert-probe', 'provider-probe']);
 $out = (string) ($options['out'] ?? '');
 if ($out === '') {
     fwrite(STDERR, "缺少 --out\n");
@@ -39,6 +39,7 @@ $result = ProductionPreflight::run([
     'expected_sha' => $headSha,
     'app_env' => (string) ($options['app-env'] ?? (getenv('APP_ENV') ?: 'production')),
     'worker_pid_file' => (string) ($options['worker-pid-file'] ?? (getenv('PRODUCTION_WORKER_PID_FILE') ?: '')),
+    'cron_file' => (string) ($options['cron-file'] ?? (getenv('PRODUCTION_CRON_FILE') ?: '')),
     'cron_check' => array_key_exists('cron-check', $options),
     'alert_probe' => array_key_exists('alert-probe', $options),
     'provider_probe' => array_key_exists('provider-probe', $options),

@@ -52,9 +52,16 @@ final class ProductionPreflight
         }
 
         if ((bool) ($context['cron_check'] ?? false)) {
-            $cron = (string) shell_exec('crontab -l 2>/dev/null');
+            $cronFile = (string) ($context['cron_file'] ?? '');
+            if ($cronFile !== '') {
+                $cron = is_file($cronFile) ? (string) file_get_contents($cronFile) : '';
+                $source = '快照文件 ' . $cronFile;
+            } else {
+                $cron = (string) shell_exec('crontab -l 2>/dev/null');
+                $source = 'crontab -l';
+            }
             $hasJobs = str_contains($cron, 'migrate') && str_contains($cron, 'worker');
-            $add('cron', $hasJobs ? 'PASS' : 'FAIL', '定时任务包含迁移与 Worker 条目');
+            $add('cron', $hasJobs ? 'PASS' : 'FAIL', '定时任务包含迁移与 Worker 条目（来源：' . $source . '）');
         } else {
             $add('cron', 'NOT_VERIFIED', '未取得生产服务器 crontab 只读快照');
         }
