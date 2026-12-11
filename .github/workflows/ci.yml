@@ -52,6 +52,14 @@ on:
         description: '审批/演练责任人'
         required: false
         type: string
+      release_tag:
+        description: '受保护分支 dispatch 时显式绑定的发布 tag（如 v2.7.1；tag push 留空）'
+        required: false
+        type: string
+      production_preflight_report_json:
+        description: '生产机 bin/production-preflight.php 生成的报告 JSON 原文（禁止手写）'
+        required: false
+        type: string
 
 jobs:
   tests:
@@ -490,6 +498,18 @@ jobs:
             --drill-started-at="$DRILL_START" --drill-finished-at="$DRILL_END" \
             --drill-result=success --operator="$OPERATOR" --environment=production \
             --commit-sha="$GITHUB_SHA"
+      - name: Materialize production preflight report
+        env:
+          PREFLIGHT_JSON: ${{ github.event.inputs.production_preflight_report_json }}
+        run: |
+          set -e
+          if [ -n "$PREFLIGHT_JSON" ]; then
+            mkdir -p storage/logs/v218
+            printf '%s' "$PREFLIGHT_JSON" > storage/logs/v218/production-preflight.json
+            php -r 'json_decode(file_get_contents("storage/logs/v218/production-preflight.json"), true, 512, JSON_THROW_ON_ERROR);' \
+              || { echo "预检报告 JSON 非法，拒绝继续"; exit 1; }
+            echo "已落盘生产预检报告（内容由生产机生成，CI 仅校验 JSON 可解析）"
+          fi
       - name: Export gate evidence env
         run: |
           if [ -f storage/logs/v218/ci/gitleaks-run-id.txt ]; then
@@ -511,7 +531,9 @@ jobs:
           elif [ -n '${{ github.event.inputs.production_drill_evidence_path }}' ]; then
             echo "PRODUCTION_DRILL_EVIDENCE=${{ github.event.inputs.production_drill_evidence_path }}" >> "$GITHUB_ENV"
           fi
-          if [ -n '${{ github.event.inputs.production_preflight_report_path }}' ]; then
+          if [ -s storage/logs/v218/production-preflight.json ]; then
+            echo "PRODUCTION_PREFLIGHT_REPORT=$(realpath storage/logs/v218/production-preflight.json)" >> "$GITHUB_ENV"
+          elif [ -n '${{ github.event.inputs.production_preflight_report_path }}' ]; then
             echo "PRODUCTION_PREFLIGHT_REPORT=${{ github.event.inputs.production_preflight_report_path }}" >> "$GITHUB_ENV"
           fi
       - name: Resolve application version
@@ -530,6 +552,7 @@ jobs:
             --expected-sha="$GITHUB_SHA" \
             --evidence-dir=storage/logs/v218/ci \
             --load-report-dir="$LOAD_REPORT_DIR" \
+            --release-tag="${{ github.event.inputs.release_tag }}" \
             --out=storage/logs/v218/release-gate.json
       - uses: actions/upload-artifact@v4
         if: always()

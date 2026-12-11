@@ -28,7 +28,7 @@ $options = getopt('', [
     'expected-run-id::', 'expected-sha::', 'expected-run-attempt::',
     'expected-repository::', 'expected-workflow::', 'expected-environment::',
     'evidence-max-age-hours::', 'crash-injection::',
-    'drill-evidence::', 'evidence-registry::', 'preflight-report::', 'require-go',
+    'drill-evidence::', 'evidence-registry::', 'preflight-report::', 'release-tag::', 'require-go',
 ]);
 $evidenceDir = (string) ($options['evidence-dir'] ?? 'storage/logs/v218/ci');
 $loadReport = (string) ($options['load-report'] ?? '');
@@ -58,6 +58,11 @@ if ($evidenceRegistry === '') {
 }
 $expectedEnvironment = (string) ($options['expected-environment'] ?? (getenv('PRODUCTION_ENVIRONMENT') ?: ProductionDrillEvidence::PRODUCTION));
 $preflightReportPath = (string) ($options['preflight-report'] ?? (getenv('PRODUCTION_PREFLIGHT_REPORT') ?: ''));
+$releaseTag = trim((string) ($options['release-tag'] ?? (getenv('RELEASE_TAG') ?: '')));
+if ($releaseTag !== '' && preg_match('/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/', $releaseTag) !== 1) {
+    fwrite(STDERR, "release-tag 格式非法：{$releaseTag}\n");
+    exit(1);
+}
 $requireGo = array_key_exists('require-go', $options);
 
 /** CI 产物下载目录可能因 merge-multiple 产生一层额外嵌套；身份校验仍由各验证器强制执行。 */
@@ -431,7 +436,8 @@ $summary = [
     'run_id' => $expectedRunId,
     'run_attempt' => $expectedRunAttempt,
     'ci_run_id' => $expectedRunId,
-    'tag' => (string) (getenv('GITHUB_REF_NAME') ?: ''),
+    'tag' => $releaseTag !== '' ? $releaseTag : (string) (getenv('GITHUB_REF_NAME') ?: ''),
+    'tag_source' => $releaseTag !== '' ? 'dispatch_release_tag' : 'github_ref',
     'load_report_path' => $loadReport,
     'load_report_dir' => $loadReportDir,
     'load_report_resolved' => resolveEvidencePath($loadReport),

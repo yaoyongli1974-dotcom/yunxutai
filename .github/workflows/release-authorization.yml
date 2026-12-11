@@ -37,15 +37,19 @@ jobs:
           TAG="${{ github.event.release.tag_name }}"
           SHA="$(git rev-parse HEAD)"
           echo "audit release tag=$TAG sha=$SHA"
-          RUN_ID=$(gh api "repos/${{ github.repository }}/actions/runs?event=push&per_page=100" \
-            --jq ".workflow_runs[] | select(.head_sha==\"$SHA\") | .id" | sort -r | head -1)
+          RUN_ID=""
+          for CANDIDATE in $(gh api "repos/${{ github.repository }}/actions/runs?per_page=100" \
+            --jq ".workflow_runs[] | select(.head_sha==\"$SHA\") | .id" | sort -r); do
+            rm -rf gate && mkdir -p gate
+            if gh run download "$CANDIDATE" -n release-gate-report-v218 -D gate 2>/dev/null; then
+              RUN_ID="$CANDIDATE"
+              break
+            fi
+          done
           if [ -z "$RUN_ID" ]; then
-            echo "::error::未找到该 Commit 的 Gate 运行，Release 属于未授权发布（违规）"
+            echo "::error::未找到该 Commit 的 Gate 运行或报告，Release 属于未授权发布（违规）"
             exit 1
           fi
-          rm -rf gate && mkdir -p gate
-          gh run download "$RUN_ID" -n release-gate-report-v218 -D gate || {
-            echo "::error::该 Commit 的 Gate 报告缺失，Release 属于未授权发布（违规）"; exit 1; }
           export SHA RUN_ID
           php -r '
           $g = json_decode(file_get_contents("gate/release-gate.json"), true);
