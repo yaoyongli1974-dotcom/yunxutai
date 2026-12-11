@@ -30,6 +30,60 @@ final class ObjectStorage
         return $prefix !== '' ? ($prefix . '/' . $clean) : $clean;
     }
 
+    /**
+     * 解析对象存储请求地址。
+     *
+     * COS/OSS 等云端强制 virtual-hosted 风格：`https://<bucket>.<endpoint-host>/<key>`；
+     * MinIO/自建网关通常使用 path 风格：`https://<endpoint-host>/<bucket>/<key>`。
+     * 通过 `storage.s3.addressing_style`（auto|virtual|path）可显式覆盖。
+     *
+     * @param array<string,mixed> $s3
+     * @return array{host:string,uri:string,url:string,style:string}
+     */
+    private static function target(array $s3, string $diskPath): array
+    {
+        $endpoint = rtrim((string) ($s3['endpoint'] ?? ''), '/');
+        $bucket = (string) ($s3['bucket'] ?? '');
+        $parts = parse_url($endpoint);
+        $scheme = (string) ($parts['scheme'] ?? 'https');
+        $host = (string) ($parts['host'] ?? '');
+        $port = $parts['port'] ?? null;
+        $hostPort = $port !== null ? $host . ':' . $port : $host;
+
+        $key = self::objectKey($diskPath);
+        $encodedKey = implode('/', array_map('rawurlencode', explode('/', ltrim($key, '/'))));
+
+        $style = strtolower(trim((string) ($s3['addressing_style'] ?? 'auto')));
+        if (!in_array($style, ['auto', 'virtual', 'path'], true)) {
+            $style = 'auto';
+        }
+        $bucketInHost = $bucket !== '' && str_starts_with($host, $bucket . '.');
+        if ($style === 'auto') {
+            if ($bucketInHost) {
+                $style = 'virtual';
+            } elseif (str_contains($host, 'myqcloud.com') || str_contains($host, 'aliyuncs.com')) {
+                $style = 'virtual';
+            } else {
+                $style = 'path';
+            }
+        }
+
+        if ($style === 'virtual') {
+            $signedHost = $bucketInHost || $bucket === '' ? $hostPort : $bucket . '.' . $hostPort;
+            $uri = '/' . $encodedKey;
+        } else {
+            $signedHost = $hostPort;
+            $uri = '/' . rawurlencode($bucket) . '/' . $encodedKey;
+        }
+
+        return [
+            'host' => $signedHost,
+            'uri' => $uri,
+            'url' => $scheme . '://' . $signedHost . $uri,
+            'style' => $style,
+        ];
+    }
+
     public static function putObject(string $diskPath, string $localFile, string $mime): void
     {
         if (!self::isEnabled()) {
@@ -39,21 +93,15 @@ final class ObjectStorage
             throw new RuntimeException('待上传本地文件不可读');
         }
         $s3 = config('storage.s3', []);
-        $endpoint = rtrim((string) $s3['endpoint'], '/');
         $bucket = (string) $s3['bucket'];
         $region = (string) ($s3['region'] ?? 'us-east-1');
         $accessKey = (string) $s3['access_key'];
         $secretKey = (string) $s3['secret_key'];
 
-        $host = (string) parse_url($endpoint, PHP_URL_HOST);
-        $port = parse_url($endpoint, PHP_URL_PORT);
-        if ($port !== null) {
-            $host .= ':' . $port;
-        }
-        $key = self::objectKey($diskPath);
-        $encodedKey = implode('/', array_map('rawurlencode', explode('/', ltrim($key, '/'))));
-        $canonicalUri = '/' . rawurlencode($bucket) . '/' . $encodedKey;
-        $url = $endpoint . $canonicalUri;
+        $target = self::target($s3, $diskPath);
+        $host = $target['host'];
+        $canonicalUri = $target['uri'];
+        $url = $target['url'];
         $sha256 = hash_file('sha256', $localFile) ?: '';
         $headersMap = S3SyncClient::buildSignedHeaders('PUT', $host, $canonicalUri, $sha256, $accessKey, $secretKey, $region);
         $headersMap['Content-Type'] = $mime;
@@ -106,21 +154,15 @@ final class ObjectStorage
             return ['status' => 'disabled', 'http_code' => 0, 'error' => ''];
         }
         $s3 = config('storage.s3', []);
-        $endpoint = rtrim((string) $s3['endpoint'], '/');
         $bucket = (string) $s3['bucket'];
         $region = (string) ($s3['region'] ?? 'us-east-1');
         $accessKey = (string) $s3['access_key'];
         $secretKey = (string) $s3['secret_key'];
 
-        $host = (string) parse_url($endpoint, PHP_URL_HOST);
-        $port = parse_url($endpoint, PHP_URL_PORT);
-        if ($port !== null) {
-            $host .= ':' . $port;
-        }
-        $key = self::objectKey($diskPath);
-        $encodedKey = implode('/', array_map('rawurlencode', explode('/', ltrim($key, '/'))));
-        $canonicalUri = '/' . rawurlencode($bucket) . '/' . $encodedKey;
-        $url = $endpoint . $canonicalUri;
+        $target = self::target($s3, $diskPath);
+        $host = $target['host'];
+        $canonicalUri = $target['uri'];
+        $url = $target['url'];
         $emptyHash = hash('sha256', '');
         $headersMap = S3SyncClient::buildSignedHeaders('DELETE', $host, $canonicalUri, $emptyHash, $accessKey, $secretKey, $region);
 
@@ -174,19 +216,14 @@ final class ObjectStorage
             return ['status' => 'disabled', 'http_code' => 0, 'size' => null, 'etag' => null];
         }
         $s3 = config('storage.s3', []);
-        $endpoint = rtrim((string) $s3['endpoint'], '/');
         $bucket = (string) $s3['bucket'];
         $region = (string) ($s3['region'] ?? 'us-east-1');
         $accessKey = (string) $s3['access_key'];
         $secretKey = (string) $s3['secret_key'];
-        $host = (string) parse_url($endpoint, PHP_URL_HOST);
-        $port = parse_url($endpoint, PHP_URL_PORT);
-        if ($port !== null) {
-            $host .= ':' . $port;
-        }
-        $key = self::objectKey($diskPath);
-        $encodedKey = implode('/', array_map('rawurlencode', explode('/', ltrim($key, '/'))));
-        $canonicalUri = '/' . rawurlencode($bucket) . '/' . $encodedKey;
+        $target = self::target($s3, $diskPath);
+        $host = $target['host'];
+        $canonicalUri = $target['uri'];
+        $url = $target['url'];
         $emptyHash = hash('sha256', '');
         $headersMap = S3SyncClient::buildSignedHeaders('HEAD', $host, $canonicalUri, $emptyHash, $accessKey, $secretKey, $region);
         // HEAD 的签名载荷固定为空哈希；显式声明避免部分兼容实现回退为 GET 语义。
@@ -203,7 +240,7 @@ final class ObjectStorage
                 'header' => implode("\r\n", $headerLines) . "\r\n",
             ],
         ]);
-        $res = @file_get_contents($endpoint . $canonicalUri, false, $ctx);
+        $res = @file_get_contents($url, false, $ctx);
         $statusLine = $http_response_header[0] ?? '';
         if ($res === false || preg_match('#\s(\d{3})\s#', $statusLine, $m) !== 1) {
             return ['status' => 'unknown', 'http_code' => 0, 'size' => null, 'etag' => null];
@@ -239,13 +276,11 @@ final class ObjectStorage
             Settings::load();
         }
         $s3 = $overrideCfg ?? (array) config('storage.s3', []);
-        $baseUrl = !empty($s3['public_cdn_base']) ? (string) $s3['public_cdn_base'] : (string) ($s3['endpoint'] ?? '');
-        $endpoint = rtrim($baseUrl, '/');
         $bucket = (string) ($s3['bucket'] ?? '');
         $region = (string) ($s3['region'] ?? 'us-east-1');
         $accessKey = (string) ($s3['access_key'] ?? '');
         $secretKey = (string) ($s3['secret_key'] ?? '');
-        if ($endpoint === '' || $bucket === '' || $accessKey === '' || $secretKey === '') {
+        if ($bucket === '' || $accessKey === '' || $secretKey === '') {
             throw new RuntimeException('对象存储预签名配置不完整');
         }
 
@@ -255,14 +290,26 @@ final class ObjectStorage
         $dateStamp = gmdate('Ymd', $ts);
         $scope = "{$dateStamp}/{$region}/s3/aws4_request";
 
-        $host = (string) parse_url($endpoint, PHP_URL_HOST);
-        $port = parse_url($endpoint, PHP_URL_PORT);
-        if ($port !== null) {
-            $host .= ':' . $port;
+        $cdn = trim((string) ($s3['public_cdn_base'] ?? ''));
+        if ($cdn !== '') {
+            $base = rtrim($cdn, '/');
+            $parts = parse_url($base);
+            $scheme = (string) ($parts['scheme'] ?? 'https');
+            $host = (string) ($parts['host'] ?? '');
+            $port = $parts['port'] ?? null;
+            if ($port !== null) {
+                $host .= ':' . $port;
+            }
+            $key = self::objectKey($diskPath);
+            $encodedKey = implode('/', array_map('rawurlencode', explode('/', ltrim($key, '/'))));
+            $canonicalUri = '/' . $encodedKey;
+            $urlBase = $scheme . '://' . $host . $canonicalUri;
+        } else {
+            $target = self::target($s3, $diskPath);
+            $host = $target['host'];
+            $canonicalUri = $target['uri'];
+            $urlBase = $target['url'];
         }
-        $key = self::objectKey($diskPath);
-        $encodedKey = implode('/', array_map('rawurlencode', explode('/', ltrim($key, '/'))));
-        $canonicalUri = '/' . rawurlencode($bucket) . '/' . $encodedKey;
 
         $queryParams = [
             'X-Amz-Algorithm' => 'AWS4-HMAC-SHA256',
@@ -297,6 +344,6 @@ final class ObjectStorage
         $kSigning = hash_hmac('sha256', 'aws4_request', $kService, true);
         $signature = hash_hmac('sha256', $stringToSign, $kSigning);
 
-        return $endpoint . $canonicalUri . '?' . $canonicalQuery . '&X-Amz-Signature=' . $signature;
+        return $urlBase . '?' . $canonicalQuery . '&X-Amz-Signature=' . $signature;
     }
 }

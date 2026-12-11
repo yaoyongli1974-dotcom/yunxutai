@@ -11,6 +11,7 @@ declare(strict_types=1);
 use App\Core\Db;
 use App\Core\Settings;
 use App\Core\SecretBox;
+use App\Core\ObjectStorage;
 use App\Core\Storage;
 use App\Release\EvidenceReport;
 use App\Release\ReleaseIdentity;
@@ -124,6 +125,35 @@ foreach (['local', 'mirror', 'object_primary', 'bogus'] as $mode) {
 }
 check($modes['local'] === 'ok' && $modes['mirror'] === 'ok', 'local/mirror 模式应被接受');
 check($modes['object_primary'] === 'blocked' && $modes['bogus'] === 'blocked', '不完整模式未被拒绝');
+});
+
+// 6. 对象存储寻址：cos/oss 必须 virtual-hosted，minio 保持 path-style
+test('COS/OSS 使用 virtual-hosted 寻址', static function (): void {
+    $base = [
+        'bucket' => 'yunxutai-cn-1257719815',
+        'region' => 'ap-guangzhou',
+        'access_key' => 'AKIDEXAMPLE',
+        'secret_key' => 'SECRETEXAMPLE',
+        'prefix' => 'media',
+    ];
+    $cases = [
+        'https://cos.ap-guangzhou.myqcloud.com' => ['yunxutai-cn-1257719815.cos.ap-guangzhou.myqcloud.com', '/media/2026/12/a%20b.jpg'],
+        'https://oss-cn-hangzhou.aliyuncs.com' => ['yunxutai-cn-1257719815.oss-cn-hangzhou.aliyuncs.com', '/media/2026/12/a%20b.jpg'],
+        'https://minio.local:9000' => ['minio.local', '/yunxutai-cn-1257719815/media/2026/12/a%20b.jpg'],
+        'https://yunxutai-cn-1257719815.cos.ap-guangzhou.myqcloud.com' => ['yunxutai-cn-1257719815.cos.ap-guangzhou.myqcloud.com', '/media/2026/12/a%20b.jpg'],
+    ];
+    foreach ($cases as $endpoint => [$host, $path]) {
+        $url = ObjectStorage::presignedGetUrl('2026/12/a b.jpg', 300, $base + ['endpoint' => $endpoint], 1700000000);
+        check(parse_url($url, PHP_URL_HOST) === $host, $endpoint . ' 的 host 不正确：' . parse_url($url, PHP_URL_HOST));
+        check(parse_url($url, PHP_URL_PATH) === $path, $endpoint . ' 的 path 不正确：' . parse_url($url, PHP_URL_PATH));
+        check(str_contains((string) parse_url($url, PHP_URL_QUERY), 'X-Amz-Signature='), '预签名缺少签名参数');
+    }
+    // 显式 path 覆盖：私有 MinIO 网关使用 IP/自定义域名时必须保留桶路径。
+    $pathUrl = ObjectStorage::presignedGetUrl('2026/12/a b.jpg', 300, $base + [
+        'endpoint' => 'https://minio.local:9000',
+        'addressing_style' => 'path',
+    ], 1700000000);
+    check(parse_url($pathUrl, PHP_URL_PATH) === '/yunxutai-cn-1257719815/media/2026/12/a%20b.jpg', 'path 覆盖未生效');
 });
 
 // 6. 容量并发：4 个独立进程争抢 1000 字节，400 字节/次，成功数不得超过 2
