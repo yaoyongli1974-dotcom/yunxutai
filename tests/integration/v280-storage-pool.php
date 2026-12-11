@@ -228,11 +228,12 @@ test('pending 同步重试跳过缺失后端且不改状态', static function ()
     $id = (int) $file['id'];
     try {
         Db::update('archive_files', [
-            'storage_driver' => 's3',
+            'storage_driver' => 'local',
             'remote_sync_status' => 'pending',
             'storage_backend_id' => 999999999,
         ], 'id = ?', [$id]);
         $stats = \App\Services\StorageSyncService::retryPending(50);
+        check($stats['scanned'] >= 1, 'driver=local 的 pending 文件未被扫描');
         check($stats['skipped'] >= 1, '缺失后端未被跳过');
         $row = Db::fetch('SELECT remote_sync_status, storage_backend_id FROM archive_files WHERE id = ?', [$id]);
         check((string) $row['remote_sync_status'] === 'pending', '重试失败后状态被错误改写');

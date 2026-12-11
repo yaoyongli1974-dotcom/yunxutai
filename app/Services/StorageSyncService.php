@@ -26,8 +26,7 @@ final class StorageSyncService
         $rows = Db::fetchAll(
             "SELECT * FROM archive_files
              WHERE deletion_status = 'active'
-               AND remote_sync_status IN ('pending', 'local_only')
-               AND storage_driver = 's3'
+               AND remote_sync_status = 'pending'
              ORDER BY id ASC LIMIT {$limit}"
         );
 
