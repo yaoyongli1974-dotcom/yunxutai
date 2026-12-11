@@ -37,11 +37,26 @@ DB_DATABASE="$DB_NAME" php bin/migrate-v2.php > storage/logs/test-migrate-rerun.
 echo "== 启动测试服务器 ${BASE_URL} =="
 php -S "127.0.0.1:${PORT}" -t public > storage/logs/test-server.log 2>&1 &
 SERVER_PID=$!
+
+# v2.8：测试专用 S3 兼容服务，用于验证真实对象读写、迁移状态机与对账。
+FAKE_S3_PORT="${FAKE_S3_PORT:-8111}"
+export FAKE_S3_ENDPOINT="http://127.0.0.1:${FAKE_S3_PORT}"
+export FAKE_S3_DATA="${FAKE_S3_DATA:-$(mktemp -d "${TMPDIR:-/tmp}/yxt-fake-s3-XXXXXX")}"
+php -S "127.0.0.1:${FAKE_S3_PORT}" tests/Support/fake-s3-router.php > storage/logs/test-fake-s3.log 2>&1 &
+FAKE_S3_PID=$!
 cleanup() {
-    kill "$SERVER_PID" 2>/dev/null || true
+    kill "$SERVER_PID" "$FAKE_S3_PID" 2>/dev/null || true
     wait "$SERVER_PID" 2>/dev/null || true
+    wait "$FAKE_S3_PID" 2>/dev/null || true
 }
 trap cleanup EXIT
+
+for _ in $(seq 1 30); do
+    if curl -s -o /dev/null "$FAKE_S3_ENDPOINT/" 2>/dev/null; then
+        break
+    fi
+    sleep 0.2
+done
 
 for _ in $(seq 1 30); do
     if curl -fsS -o /dev/null "$BASE_URL/" 2>/dev/null; then

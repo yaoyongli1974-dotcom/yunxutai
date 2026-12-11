@@ -2,7 +2,7 @@
 
 v2.8 起，云叙台支持把多个对象存储后端组成一个“存储池”，按优先级依次写满后自动切换到下一个，用于横向扩容。后端可以是同一厂商的多个桶，也可以是不同厂商。
 
-> 当前状态：代码已合入 main，但生产尚未部署；腾讯云 COS 已真实验证，阿里云 OSS 暂不支持。
+> 当前状态：v2.8 代码已实现并通过本地 S3 协议仿真测试；**尚未接入真实云账号做生产验证**，生产尚未部署。Provider 能力以 `StorageBackendService::providers()` 的能力矩阵为准：阿里云 OSS 的 OSS4 签名未实现，禁止写入；COS/S3/MinIO 仅完成协议级验证，不得宣传为“真实云已验证”或“生产可用”。
 
 ## 1. 数据模型
 
@@ -37,20 +37,23 @@ v2.8 起，云叙台支持把多个对象存储后端组成一个“存储池”
 
 - 填了 `capacity_bytes` 的后端按 fill-first 依次写满；`NULL` 后端只会在所有有限容量后端都放不下时兜底。
 - 并发安全依赖 `storage_backends` 行锁与 `storage_reservations.backend_bytes` 汇总，不依赖进程内锁。
-- 容量统计包含 `file_size` 与保留的 `original_size`，与对象存储实际占用一致。
+- 容量统计（`usedBytes()`）是**数据库会计口径**，包含 `file_size` 与保留的 `original_size`，**不等于对象存储远端真实占用**；远端差异用 `bin/storage-reconcile.php` 只读对账。
 
 ## 3. 读取、删除与失败恢复
 
 - 下载/预览按文件行的 `storage_backend_id` 解析后端；后端记录缺失时 **fail-closed**，不退回旧 `storage.s3.*`。
 - 删除由 `ArchiveDeletionService` 编排：本地、远端、数据库记录、容量四者一致后才删除行；远端 `unknown/failed` 进入可重试状态。
 - 上传时远端同步失败会记录 `remote_sync_status=pending`，由 `bin/archive-cleanup.php` 启动时的 `StorageSyncService::retryPending()` 重试（含原始副本）。后端记录缺失的文件会被跳过并保留状态，等待人工修复。
+- 跨后端迁移使用持久状态机 `storage_object_migrations`：`pending → source_verified → target_uploaded → target_verified → metadata_committed → [source_cleanup_pending] → completed`，失败进入 `retryable_failed`，无法判定时进入 `manual_review_required`。主档案与原始副本各自独立任务，任一组件失败都不会提交归属或清理源对象。
+- 目标对象完整性一律通过流式 GET 回读并计算 SHA-256 校验，不把 S3 ETag 当作内容摘要。
+- 私有档案下载始终使用源站 SigV4 预签名地址，**不经过 CDN**；`public_cdn_base` 不得用于私有资料，避免 CDN 缓存/日志绕过应用鉴权。
 
 ## 4. 后台操作
 
 入口：后台 → 系统 → 存储池（扩容）。
 
 - **新增**：填名称、厂商、服务 Endpoint、桶、地域、前缀、AK/SK、容量、优先级。AK/SK 保存后只显示“已配置”，不会回显。
-- **测试**：执行真实 PUT + DELETE 探针，验证读写权限，结果写入健康状态。
+- **测试**：执行完整 PUT → HEAD → GET（长度 + SHA-256）→ DELETE 探针链路；任一步失败即 `unhealthy`，删除失败进入 `cleanup_pending` 并登记残留。`draining` 后端只做只读 HEAD 探测，不产生新对象；`disabled` 返回 `unknown`。
 - **优先级**：数字小的先写；建议按“容量小/低成本 → 容量大/高成本”排序。
 - **draining**：停止接收新写入，已有文件仍可读取和删除；适合下架旧桶前迁移。
 - **容量**：留空表示兜底后端；如果要实现“写满再切换”，每个参与 fill-first 的后端都必须填写容量。
@@ -58,19 +61,33 @@ v2.8 起，云叙台支持把多个对象存储后端组成一个“存储池”
 ## 5. 运维命令
 
 ```bash
-# 健康巡检（建议每小时一次）
+# 健康巡检（建议每小时一次）；非 healthy 退出码 1
 php bin/storage-backend-health.php
 php bin/storage-backend-health.php --json
+
+# 探针残留清理（默认 dry-run；仅清理 __storage_pool_probe__/ 前缀）
+php bin/storage-backend-health.php --cleanup-probes
+php bin/storage-backend-health.php --cleanup-probes --apply --backend=1 --limit=200
+
+# 容量对账（只读；对比数据库登记与远端 ListObjectsV2，不删除孤儿）
+php bin/storage-reconcile.php
+php bin/storage-reconcile.php --backend=1 --json
+php bin/storage-reconcile.php --output=/tmp/reconcile.json
 
 # 历史文件归属到某个后端（只改元数据，不移动对象）
 php bin/storage-backends-backfill.php --list
 php bin/storage-backends-backfill.php --backend=1
 php bin/storage-backends-backfill.php --backend=1 --apply
 
-# 后端之间迁移（默认 dry-run；可保留或清理源对象）
+# 后端之间迁移（默认 dry-run；默认保留源对象）
+php bin/storage-migrate-backends.php --status
 php bin/storage-migrate-backends.php --from=1 --to=2
 php bin/storage-migrate-backends.php --from=1 --to=2 --apply --limit=50
-php bin/storage-migrate-backends.php --from=1 --to=2 --apply --delete-source
+php bin/storage-migrate-backends.php --from=1 --to=2 --apply --resume
+php bin/storage-migrate-backends.php --from=1 --to=2 --apply --failed-only --retry
+php bin/storage-migrate-backends.php --verify-only --from=1 --to=2
+# 删除源对象必须同时显式确认，且只在归属提交后执行
+php bin/storage-migrate-backends.php --from=1 --to=2 --apply --delete-source --confirm-source-delete
 
 # 旧单后端本地→对象存储迁移 / 孤儿扫描（只读，不自动删除）
 php bin/storage-migrate.php

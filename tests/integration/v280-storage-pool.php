@@ -246,7 +246,7 @@ test('pending 同步重试跳过缺失后端且不改状态', static function ()
     }
 });
 
-test('每个后端可使用独立 CDN 域名', static function () use ($makeBackend, $cleanupBackends): void {
+test('CDN 域名仅用于公开资源，私有预签名必须直达源站', static function () use ($makeBackend, $cleanupBackends): void {
     $backend = $makeBackend('cdn', 1000000, 60);
     try {
         StorageBackendService::save([
@@ -266,7 +266,8 @@ test('每个后端可使用独立 CDN 域名', static function () use ($makeBack
         $row = StorageBackendService::find((int) $backend['id']);
         check($row !== null && (string) $row['public_cdn_base'] === 'https://cdn.example.com', 'CDN 域名未保存');
         $url = ObjectStorage::presignedGetUrl('2026/12/a.jpg', 300, null, null, $row);
-        check(str_starts_with($url, 'https://cdn.example.com/media/2026/12/a.jpg?'), '预签名未使用后端 CDN 域名：' . $url);
+        check(!str_contains($url, 'cdn.example.com'), '私有档案预签名不得经过 CDN：' . $url);
+        check(str_contains($url, 'cos.ap-guangzhou.myqcloud.com'), '私有预签名必须直达源站：' . $url);
         check(str_contains($url, 'X-Amz-Signature='), '预签名缺少签名');
     } finally {
         $cleanupBackends([(int) $backend['id']]);

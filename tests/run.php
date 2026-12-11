@@ -4350,6 +4350,9 @@ require __DIR__ . '/integration/admin_space_settings_test.php';
 echo "\n[后台对象存储设置集成测试]\n";
 require __DIR__ . '/integration/admin_oss_settings_test.php';
 
+echo "\n[v2.8 存储可靠性专项测试]\n";
+require __DIR__ . '/integration/v280_storage_reliability_test.php';
+
 echo "\n[纪念馆封面可见性回归测试]\n";
 require __DIR__ . '/integration/memorial_cover_visibility_test.php';
 

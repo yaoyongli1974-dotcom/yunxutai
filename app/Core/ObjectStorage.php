@@ -379,6 +379,287 @@ final class ObjectStorage
     }
 
     /**
+     * 桶根地址（用于 ListObjectsV2 等桶级请求），与 target() 使用同一寻址规则。
+     *
+     * @param array<string,mixed> $s3
+     * @return array{host:string,uri:string,url:string}
+     */
+    private static function bucketRoot(array $s3): array
+    {
+        $endpoint = rtrim((string) ($s3['endpoint'] ?? ''), '/');
+        $bucket = (string) ($s3['bucket'] ?? '');
+        $parts = parse_url($endpoint);
+        $scheme = (string) ($parts['scheme'] ?? 'https');
+        $host = (string) ($parts['host'] ?? '');
+        $port = $parts['port'] ?? null;
+        $hostPort = $port !== null ? $host . ':' . $port : $host;
+
+        $style = strtolower(trim((string) ($s3['addressing_style'] ?? 'auto')));
+        if (!in_array($style, ['auto', 'virtual', 'path'], true)) {
+            $style = 'auto';
+        }
+        $bucketInHost = $bucket !== '' && str_starts_with($host, $bucket . '.');
+        if ($style === 'auto') {
+            if ($bucketInHost) {
+                $style = 'virtual';
+            } elseif (str_contains($host, 'myqcloud.com') || str_contains($host, 'aliyuncs.com')) {
+                $style = 'virtual';
+            } else {
+                $style = 'path';
+            }
+        }
+        if ($style === 'virtual') {
+            $signedHost = $bucketInHost || $bucket === '' ? $hostPort : $bucket . '.' . $hostPort;
+            $uri = '/';
+        } else {
+            $signedHost = $hostPort;
+            $uri = '/' . rawurlencode($bucket);
+        }
+
+        return ['host' => $signedHost, 'uri' => $uri, 'url' => $scheme . '://' . $signedHost . $uri];
+    }
+
+    /**
+     * GET 对象，流式计算实际字节数与 SHA-256，可选落盘到本地文件。
+     *
+     * 说明：S3 的 ETag 在分片上传/服务端加密等场景并不等于对象内容的 SHA-256，
+     * 因此迁移校验统一以“实际读取内容”的摘要为准，绝不把 ETag 当作内容摘要。
+     *
+     * @param array<string,mixed>|null $backend
+     * @return array{status:string,http_code:int,size:?int,sha256:?string,error:string}
+     *   status: verified | missing | failed | unknown | disabled
+     */
+    public static function getObjectResult(string $diskPath, ?array $backend = null, ?string $saveTo = null): array
+    {
+        self::assertProviderSupported($backend);
+        if (!self::isEnabled($backend)) {
+            return ['status' => 'disabled', 'http_code' => 0, 'size' => null, 'sha256' => null, 'error' => ''];
+        }
+        $s3 = self::cfg($backend);
+        $target = self::target($s3, $diskPath);
+        $host = $target['host'];
+        $canonicalUri = $target['uri'];
+        $url = $target['url'];
+        $emptyHash = hash('sha256', '');
+        $headersMap = S3SyncClient::buildSignedHeaders(
+            'GET',
+            $host,
+            $canonicalUri,
+            $emptyHash,
+            (string) $s3['access_key'],
+            (string) $s3['secret_key'],
+            (string) ($s3['region'] ?? 'us-east-1')
+        );
+        $headerLines = [];
+        foreach ($headersMap as $k => $v) {
+            $headerLines[] = $k . ': ' . $v;
+        }
+        $timeout = max(5, (int) config('storage.s3.download_timeout', 120));
+        $tmpFile = $saveTo;
+
+        if (function_exists('curl_init')) {
+            $hash = hash_init('sha256');
+            $bytes = 0;
+            $errorBody = '';
+            $handle = null;
+            if ($tmpFile !== null) {
+                $handle = @fopen($tmpFile, 'wb');
+                if ($handle === false) {
+                    return ['status' => 'failed', 'http_code' => 0, 'size' => null, 'sha256' => null, 'error' => 'E_LOCAL_WRITE'];
+                }
+            }
+            $ch = curl_init($url);
+            curl_setopt_array($ch, [
+                CURLOPT_CUSTOMREQUEST => 'GET',
+                CURLOPT_HTTPHEADER => $headerLines,
+                CURLOPT_RETURNTRANSFER => false,
+                CURLOPT_HEADER => false,
+                CURLOPT_TIMEOUT => $timeout,
+                CURLOPT_CONNECTTIMEOUT => 10,
+                CURLOPT_FOLLOWLOCATION => false,
+                CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+                CURLOPT_SSL_VERIFYPEER => true,
+                CURLOPT_SSL_VERIFYHOST => 2,
+                CURLOPT_WRITEFUNCTION => static function ($ch, string $chunk) use (&$hash, &$bytes, &$errorBody, $handle): int {
+                    $length = strlen($chunk);
+                    $bytes += $length;
+                    hash_update($hash, $chunk);
+                    if ($handle !== null) {
+                        fwrite($handle, $chunk);
+                    } elseif (strlen($errorBody) < 4096) {
+                        $errorBody .= substr($chunk, 0, 4096 - strlen($errorBody));
+                    }
+                    return $length;
+                },
+            ]);
+            $ok = curl_exec($ch);
+            $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+            $err = curl_error($ch);
+            curl_close($ch);
+            if ($handle !== null) {
+                fclose($handle);
+            }
+            if ($ok === false || $code === 0) {
+                if ($saveTo !== null) {
+                    @unlink($saveTo);
+                }
+                return ['status' => 'unknown', 'http_code' => 0, 'size' => null, 'sha256' => null, 'error' => $err !== '' ? $err : 'network_or_timeout'];
+            }
+            if ($code === 404) {
+                if ($saveTo !== null) {
+                    @unlink($saveTo);
+                }
+                return ['status' => 'missing', 'http_code' => 404, 'size' => null, 'sha256' => null, 'error' => ''];
+            }
+            if ($code < 200 || $code >= 300) {
+                if ($saveTo !== null) {
+                    @unlink($saveTo);
+                }
+                return ['status' => 'failed', 'http_code' => $code, 'size' => null, 'sha256' => null, 'error' => mb_substr(trim($errorBody), 0, 200)];
+            }
+            return ['status' => 'verified', 'http_code' => $code, 'size' => $bytes, 'sha256' => hash_final($hash), 'error' => ''];
+        }
+
+        // 无 ext-curl 的降级路径：小对象可用；大对象会占用内存，仅作兜底。
+        $ctx = stream_context_create([
+            'http' => [
+                'method' => 'GET',
+                'timeout' => $timeout,
+                'ignore_errors' => true,
+                'header' => implode("\r\n", $headerLines) . "\r\n",
+            ],
+        ]);
+        $res = @file_get_contents($url, false, $ctx);
+        $statusLine = $http_response_header[0] ?? '';
+        if ($res === false) {
+            return ['status' => 'unknown', 'http_code' => 0, 'size' => null, 'sha256' => null, 'error' => 'network_or_timeout'];
+        }
+        if (preg_match('#\s(\d{3})\s#', $statusLine, $m) !== 1) {
+            return ['status' => 'unknown', 'http_code' => 0, 'size' => null, 'sha256' => null, 'error' => 'invalid_status_line'];
+        }
+        $code = (int) $m[1];
+        if ($code === 404) {
+            return ['status' => 'missing', 'http_code' => 404, 'size' => null, 'sha256' => null, 'error' => ''];
+        }
+        if ($code < 200 || $code >= 300) {
+            return ['status' => 'failed', 'http_code' => $code, 'size' => null, 'sha256' => null, 'error' => mb_substr(trim((string) $res), 0, 200)];
+        }
+        if ($saveTo !== null && @file_put_contents($saveTo, $res) === false) {
+            return ['status' => 'failed', 'http_code' => $code, 'size' => null, 'sha256' => null, 'error' => 'E_LOCAL_WRITE'];
+        }
+        return ['status' => 'verified', 'http_code' => $code, 'size' => strlen($res), 'sha256' => hash('sha256', $res), 'error' => ''];
+    }
+
+    /**
+     * 读取并校验对象内容，绝不把 ETag 当作内容摘要。
+     *
+     * @param array<string,mixed>|null $backend
+     * @return array{status:string,size:?int,sha256:?string,error:string}
+     *   status: verified | missing | failed | unknown | disabled
+     */
+    public static function verifyObject(string $diskPath, ?array $backend = null): array
+    {
+        $result = self::getObjectResult($diskPath, $backend);
+        return [
+            'status' => $result['status'],
+            'size' => $result['size'],
+            'sha256' => $result['sha256'],
+            'error' => $result['error'],
+        ];
+    }
+
+    /**
+     * 流式列举桶内对象（ListObjectsV2），仅用于容量对账与探针残留清理。
+     *
+     * @param array<string,mixed>|null $backend
+     * @return array{status:string,objects:list<array{key:string,size:int}>,truncated:bool,error:string}
+     */
+    public static function listObjects(?array $backend, string $prefix = '', int $maxKeys = 1000, int $maxPages = 10): array
+    {
+        self::assertProviderSupported($backend);
+        if (!self::isEnabled($backend)) {
+            return ['status' => 'disabled', 'objects' => [], 'truncated' => false, 'error' => ''];
+        }
+        $s3 = self::cfg($backend);
+        $root = self::bucketRoot($s3);
+        $emptyHash = hash('sha256', '');
+        $objects = [];
+        $token = '';
+        $truncated = false;
+        for ($page = 0; $page < $maxPages; $page++) {
+            $params = [
+                'list-type' => '2',
+                'max-keys' => (string) max(1, min(1000, $maxKeys)),
+            ];
+            if ($prefix !== '') {
+                $params['prefix'] = $prefix;
+            }
+            if ($token !== '') {
+                $params['continuation-token'] = $token;
+            }
+            ksort($params);
+            $pairs = [];
+            foreach ($params as $k => $v) {
+                $pairs[] = rawurlencode((string) $k) . '=' . rawurlencode((string) $v);
+            }
+            $canonicalQuery = implode('&', $pairs);
+            $headersMap = S3SyncClient::buildSignedHeaders(
+                'GET',
+                $root['host'],
+                $root['uri'],
+                $emptyHash,
+                (string) $s3['access_key'],
+                (string) $s3['secret_key'],
+                (string) ($s3['region'] ?? 'us-east-1'),
+                's3',
+                null,
+                $canonicalQuery
+            );
+            $headerLines = [];
+            foreach ($headersMap as $k => $v) {
+                $headerLines[] = $k . ': ' . $v;
+            }
+            $ctx = stream_context_create([
+                'http' => [
+                    'method' => 'GET',
+                    'timeout' => max(5, (int) config('storage.s3.list_timeout', 30)),
+                    'ignore_errors' => true,
+                    'header' => implode("\r\n", $headerLines) . "\r\n",
+                ],
+            ]);
+            $body = @file_get_contents($root['url'] . '?' . $canonicalQuery, false, $ctx);
+            $statusLine = $http_response_header[0] ?? '';
+            if ($body === false || preg_match('#\s(\d{3})\s#', $statusLine, $m) !== 1) {
+                return ['status' => 'unknown', 'objects' => $objects, 'truncated' => true, 'error' => 'network_or_timeout'];
+            }
+            $code = (int) $m[1];
+            if ($code < 200 || $code >= 300) {
+                return ['status' => 'failed', 'objects' => $objects, 'truncated' => true, 'error' => 'HTTP ' . $code . ' ' . mb_substr(trim($body), 0, 120)];
+            }
+            $xml = @simplexml_load_string($body);
+            if ($xml === false) {
+                return ['status' => 'failed', 'objects' => $objects, 'truncated' => true, 'error' => 'invalid_xml'];
+            }
+            foreach ($xml->Contents as $item) {
+                $objects[] = [
+                    'key' => (string) $item->Key,
+                    'size' => (int) $item->Size,
+                ];
+            }
+            $isTruncated = strtolower((string) $xml->IsTruncated) === 'true';
+            if (!$isTruncated) {
+                return ['status' => 'ok', 'objects' => $objects, 'truncated' => false, 'error' => ''];
+            }
+            $token = (string) $xml->NextContinuationToken;
+            if ($token === '') {
+                return ['status' => 'ok', 'objects' => $objects, 'truncated' => true, 'error' => ''];
+            }
+            $truncated = true;
+        }
+        return ['status' => 'ok', 'objects' => $objects, 'truncated' => $truncated, 'error' => ''];
+    }
+
+    /**
      * 生成标准 AWS SigV4 Query String 预签名 GET URL（无需发网络请求，纯离线计算）。
      *
      * @param array<string,mixed>|null $overrideCfg 测试可注入端点与凭证
@@ -403,26 +684,13 @@ final class ObjectStorage
         $dateStamp = gmdate('Ymd', $ts);
         $scope = "{$dateStamp}/{$region}/s3/aws4_request";
 
-        $cdn = trim((string) ($s3['public_cdn_base'] ?? ''));
-        if ($cdn !== '') {
-            $base = rtrim($cdn, '/');
-            $parts = parse_url($base);
-            $scheme = (string) ($parts['scheme'] ?? 'https');
-            $host = (string) ($parts['host'] ?? '');
-            $port = $parts['port'] ?? null;
-            if ($port !== null) {
-                $host .= ':' . $port;
-            }
-            $key = self::keyFor($s3, $diskPath);
-            $encodedKey = implode('/', array_map('rawurlencode', explode('/', ltrim($key, '/'))));
-            $canonicalUri = '/' . $encodedKey;
-            $urlBase = $scheme . '://' . $host . $canonicalUri;
-        } else {
-            $target = self::target($s3, $diskPath);
-            $host = $target['host'];
-            $canonicalUri = $target['uri'];
-            $urlBase = $target['url'];
-        }
+        // 安全边界：私有档案的下载 URL 必须直达源站并带 SigV4 签名。
+        // public_cdn_base 仅可用于明确公开的对象，绝不能用于档案/原始副本等私有资料，
+        // 否则 CDN 边缘缓存与访问日志会绕过应用层资源级鉴权。
+        $target = self::target($s3, $diskPath);
+        $host = $target['host'];
+        $canonicalUri = $target['uri'];
+        $urlBase = $target['url'];
 
         $queryParams = [
             'X-Amz-Algorithm' => 'AWS4-HMAC-SHA256',

@@ -27,7 +27,8 @@ final class S3SyncClient
         string $secretKey,
         string $region = 'us-east-1',
         string $service = 's3',
-        ?int $timestamp = null
+        ?int $timestamp = null,
+        string $canonicalQuery = ''
     ): array {
         $ts = $timestamp ?? time();
         $amzDate = gmdate('Ymd\THis\Z', $ts);
@@ -38,7 +39,7 @@ final class S3SyncClient
         $canonicalRequest = implode("\n", [
             strtoupper($method),
             $canonicalUri,
-            '',
+            $canonicalQuery,
             $canonicalHeaders,
             $signedHeaders,
             $payloadSha256,

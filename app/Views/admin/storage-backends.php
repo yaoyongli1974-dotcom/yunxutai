@@ -4,7 +4,7 @@
  *
  * @var list<array<string,mixed>> $backends
  * @var array<string,mixed>|null $edit
- * @var array<string,array{label:string,verified:bool,note:string}> $providers
+ * @var array<string,array{label:string,verified:bool,note:string,code_supported:bool,unit_tested:bool,integration_tested:bool,real_provider_verified:bool,production_approved:bool}> $providers
  * @var bool $legacyReady
  * @var bool $poolActive
  */
