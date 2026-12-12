@@ -95,6 +95,26 @@ FFMPEG_BIN=/usr/bin/ffmpeg
 php bin/ai-worker.php --limit=3
 ```
 
+工作流 Worker（`bin/ai-workflow-worker.php`）是常驻进程，必须与 `bin/production-preflight.php`
+跑在**同一个 PID 命名空间**，否则预检的 `queue_worker` 看不到进程会判 FAIL：
+
+```bash
+# 裸机 / systemd：使用 deploy/ai-workflow-worker.service（已配置 PIDFile）
+systemctl enable --now ai-workflow-worker
+
+# 容器（1Panel / Docker）：在 PHP 容器内执行受控启动脚本
+docker exec PHP8-5-12 sh -lc 'cd /www/sites/yunxutai.cn/jidian && sh deploy/ai-workflow-worker.sh start'
+docker exec PHP8-5-12 sh -lc 'cd /www/sites/yunxutai.cn/jidian && sh deploy/ai-workflow-worker.sh status'
+
+# 预检（同样在容器内运行，PID 文件指向同一命名空间）
+docker exec PHP8-5-12 sh -lc 'cd /www/sites/yunxutai.cn/jidian && \
+  php bin/production-preflight.php --worker-pid-file=storage/runtime/ai-workflow-worker.pid \
+  --cron-file=storage/runtime/crontab.snapshot --cron-check --provider-probe'
+```
+
+`--cron-file` 需放一份 `crontab -l` 只读快照，且其中同时包含 `migrate` 与 `worker` 条目，
+否则 `cron` 检查判 FAIL。`--provider-probe` 只做 TCP 连通测试，不发送业务请求。
+
 - 依赖 `ffmpeg`/`ffprobe`；`FFMPEG_BIN` 必须指向可执行文件。无 ffmpeg 时短片任务会失败并提示。
 - AI 输出默认仅成员可见；文章为草稿。运营需在 `/admin/ai-services` 确认占位价与说明后再对外报价。
 - 成本控制：`AI_DAILY_LIMIT` 限制每人每馆每日任务数；生产应增加预算告警、按服务限额与供应商用量对账。
