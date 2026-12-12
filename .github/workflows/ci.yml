@@ -360,6 +360,9 @@ jobs:
       github.event_name == 'pull_request'
     needs: [tests, load-matrix]
     runs-on: ubuntu-latest
+    # 签名密钥只挂在受保护 environment 上：普通 pull_request 未声明 environment，读不到该 secret。
+    # 正式 GO 运行必须以受保护分支 dispatch，并由审批人在 GitHub 上批准 environment 部署。
+    environment: ${{ github.event_name != 'pull_request' && 'production-gate' || '' }}
     services:
       mysql:
         image: mysql:8.4
