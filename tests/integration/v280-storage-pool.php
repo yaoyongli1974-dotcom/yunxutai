@@ -16,11 +16,17 @@ use App\Services\ArchiveStorageService;
 use App\Services\StorageBackendService;
 use App\Services\StorageRouter;
 
-$poolFamilyId = 18;
-$poolArchiveId = 1;
+$poolFamilyId = (int) Db::value('SELECT id FROM families ORDER BY id ASC LIMIT 1');
 $poolOwnerId = (int) Db::value('SELECT owner_user_id FROM families WHERE id = ? LIMIT 1', [$poolFamilyId]);
 $poolOwner = Db::fetch('SELECT * FROM users WHERE id = ? LIMIT 1', [$poolOwnerId]);
 check($poolOwner !== null, '存储池测试前置：家族所有者不存在');
+// 自建 active 档案，不依赖前面用例是否保留了固定 id=1。
+$poolArchiveId = Db::insert('archives', [
+    'family_id' => $poolFamilyId,
+    'title' => 'v280-pool-' . bin2hex(random_bytes(4)),
+    'created_by' => $poolOwnerId,
+    'status' => 'active',
+]);
 check((int) Db::value('SELECT COUNT(*) FROM archives WHERE id = ? AND status = ?', [$poolArchiveId, 'active']) === 1, '存储池测试前置：档案不可用');
 
 /** @return array<string,mixed> */
@@ -28,7 +34,7 @@ $makeBackend = static function (string $suffix, int $capacity, int $priority): a
     $id = StorageBackendService::save([
         'name' => 'test-pool-' . $suffix . '-' . bin2hex(random_bytes(4)),
         'provider' => 'minio',
-        'endpoint' => getenv('FAKE_S3_ENDPOINT') ?: 'http://127.0.0.1:8111',
+        'endpoint' => (string) getenv('FAKE_S3_ENDPOINT'),
         'bucket' => 'test-bucket',
         'region' => 'ap-guangzhou',
         'object_prefix' => 'media',
@@ -71,7 +77,7 @@ test('存储后端密钥加密且列表不泄漏', static function () use ($make
         check(($safe['has_credentials'] ?? false) === true, '列表未标记已配置凭据');
         check(($safe['used_bytes'] ?? -1) === 0, '新后端已用容量应为 0');
 
-        $again = StorageBackendService::save(['name' => $row['name'], 'provider' => 'minio', 'endpoint' => getenv('FAKE_S3_ENDPOINT') ?: 'http://127.0.0.1:8111', 'bucket' => 'test-bucket', 'region' => 'ap-guangzhou', 'object_prefix' => 'media', 'addressing_style' => 'auto', 'capacity_bytes' => 1000, 'priority' => 10, 'status' => 'active'], $id);
+        $again = StorageBackendService::save(['name' => $row['name'], 'provider' => 'minio', 'endpoint' => (string) getenv('FAKE_S3_ENDPOINT'), 'bucket' => 'test-bucket', 'region' => 'ap-guangzhou', 'object_prefix' => 'media', 'addressing_style' => 'auto', 'capacity_bytes' => 1000, 'priority' => 10, 'status' => 'active'], $id);
         check($again === $id, '更新返回了错误的后端 ID');
         $chain = StorageBackendService::find($id);
         check($chain !== null && $chain['access_key'] === $row['access_key'], '留空密钥更新后原密钥丢失');

@@ -146,7 +146,22 @@ if ($json === false) {
 }
 if (!empty($options['output'])) {
     $path = (string) $options['output'];
-    if (@file_put_contents($path, $json . "\n") === false) {
+    // 限制写入位置：只允许仓库内 storage/logs 下的相对路径，防止 ../ 覆盖任意文件。
+    $logsDir = realpath(BASE_PATH . '/storage/logs');
+    $resolved = $path;
+    if (!str_starts_with($resolved, '/')) {
+        $resolved = BASE_PATH . '/' . $resolved;
+    }
+    if ($logsDir === false || str_contains($path, '..')) {
+        fwrite(STDERR, "报告路径非法：只允许写入 storage/logs 下的文件\n");
+        exit(1);
+    }
+    $realTarget = realpath(dirname($resolved));
+    if ($realTarget === false || !str_starts_with($realTarget, $logsDir)) {
+        fwrite(STDERR, "报告路径非法：只允许写入 storage/logs 下的文件\n");
+        exit(1);
+    }
+    if (@file_put_contents($resolved, $json . "\n") === false) {
         fwrite(STDERR, "无法写入报告：{$path}\n");
         exit(1);
     }

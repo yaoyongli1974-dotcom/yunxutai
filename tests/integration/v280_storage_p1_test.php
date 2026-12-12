@@ -148,13 +148,19 @@ test('上传：所有后端写入失败必须 413 并回滚，不留下成功档
     file_put_contents($tmp, $content);
     $before = (int) Db::value('SELECT COUNT(*) FROM archive_files WHERE archive_id = ?', [$archiveId]);
     $code = 0;
+    $fault = new class {
+        public function __destruct()
+        {
+            v280_flag('__fail_put_all__', false);
+        }
+    };
     v280_flag('__fail_put_all__', true);
     try {
         ArchiveStorageService::storeFromPath($owner, $archiveId, $tmp, 'p1-fail.pdf', 'test:p1:fail:' . $suffix, strlen($content));
     } catch (HttpException $e) {
         $code = $e->getStatusCode();
     } finally {
-        v280_flag('__fail_put_all__', false);
+        unset($fault);
         @unlink($tmp);
     }
     check($code === 413, '全部后端失败应返回 413，实际：' . $code);
@@ -165,11 +171,18 @@ test('上传：所有后端写入失败必须 413 并回滚，不留下成功档
 test('媒体同步：失败结果不得把文件记到未写入的后端', function () use ($s3Endpoint): void {
     $backend = v280_backend('p1-media-null', $s3Endpoint);
     [$key, $abs] = v280_local_file('p1-media-' . bin2hex(random_bytes(4)) . '.bin', random_bytes(48));
+    // 故障注入在 __destruct 恢复，避免断言失败时把全局 500 泄漏给后续用例。
+    $fault = new class {
+        public function __destruct()
+        {
+            v280_flag('__fail_put_all__', false);
+        }
+    };
     v280_flag('__fail_put_all__', true);
     try {
         $sync = Storage::syncMediaResult($key, 'application/octet-stream', $backend);
     } finally {
-        v280_flag('__fail_put_all__', false);
+        unset($fault);
         @unlink($abs);
     }
     check((string) $sync['remote_sync_status'] === 'pending', '同步失败应返回 pending');

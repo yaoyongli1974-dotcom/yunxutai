@@ -22,10 +22,11 @@ final class StorageBackendService
 
     /**
      * 厂商展示名与签名验证状态。
-     * 只有通过真实环境验证的厂商才标记 verified=true；未验证厂商会被 ObjectStorage 拒绝写入，
-     * 避免“页面可选、上传才报 403”的误导。
+     * production_approved=true 才表示通过真实云/生产验证；当前所有厂商均为 false，
+     * 因此 writing 仍会按厂商签名能力放行（仅阿里云 OSS4 因签名不兼容被拒绝），
+     * 但后台与文档都必须标明“未生产验证”，不得把协议仿真当作真实云验证。
      *
-     * @return array<string,array{label:string,verified:bool,note:string}>
+     * @return array<string,array<string,mixed>>
      */
     /**
      * CDN 基地址安全校验：仅允许干净的源站域名（无凭据、无路径、无查询串、无片段）。
@@ -104,16 +105,22 @@ final class StorageBackendService
         ];
     }
 
-    /** @return list<string> 已验证可写的厂商 */
+    /** @return list<string> 已通过真实云验证、可用于生产的厂商（当前为空集合） */
     public static function verifiedProviders(): array
     {
         $out = [];
         foreach (self::providers() as $id => $meta) {
-            if ($meta['verified']) {
+            if (!empty($meta['production_approved'])) {
                 $out[] = $id;
             }
         }
         return $out;
+    }
+
+    /** 厂商是否已取得真实云/生产验证；未验证时后台与日志应明确提示。 */
+    public static function isProductionApproved(string $provider): bool
+    {
+        return in_array(strtolower($provider), self::verifiedProviders(), true);
     }
 
     /** @return list<array<string,mixed>> 含 used_bytes/remaining_bytes，不含密钥 */
@@ -127,6 +134,15 @@ final class StorageBackendService
             $row['remaining_bytes'] = $capacity === null ? null : max(0, $capacity - $used);
             $row['has_credentials'] = (string) $row['access_key_encrypted'] !== ''
                 && (string) $row['secret_key_encrypted'] !== '';
+            // 单行密钥损坏不应拖垮整页管理列表：标记后由运维修复该后端。
+            try {
+                self::decrypt((string) $row['access_key_encrypted']);
+                self::decrypt((string) $row['secret_key_encrypted']);
+                $row['credentials_ok'] = true;
+            } catch (\Throwable $e) {
+                $row['credentials_ok'] = false;
+                $row['last_error'] = '凭据解密失败，请检查 SETTINGS_ENCRYPTION_KEY';
+            }
             unset($row['access_key_encrypted'], $row['secret_key_encrypted']);
         }
         return $rows;
@@ -177,6 +193,24 @@ final class StorageBackendService
         if ($endpoint === '' || filter_var($endpoint, FILTER_VALIDATE_URL) === false || !preg_match('#^https?://#i', $endpoint)) {
             throw new RuntimeException('Endpoint 必须是 http(s) 服务地址');
         }
+        $endpointParts = parse_url($endpoint);
+        if (!is_array($endpointParts) || !isset($endpointParts['host']) || (string) $endpointParts['host'] === '') {
+            throw new RuntimeException('Endpoint 必须包含合法主机名');
+        }
+        $endpointScheme = strtolower((string) ($endpointParts['scheme'] ?? ''));
+        if ($endpointScheme !== 'https' && (string) config('app.env', '') === 'production') {
+            throw new RuntimeException('生产环境 Endpoint 必须使用 HTTPS，凭据与对象不得明文传输');
+        }
+        foreach (['user', 'pass', 'query', 'fragment'] as $forbidden) {
+            if (isset($endpointParts[$forbidden])) {
+                throw new RuntimeException('Endpoint 不允许包含凭据、查询串或片段');
+            }
+        }
+        $endpointPath = (string) ($endpointParts['path'] ?? '');
+        if ($endpointPath !== '' && $endpointPath !== '/') {
+            // 当前签名实现只使用 scheme/host/port，带路径会被静默丢弃，必须在保存时拒绝。
+            throw new RuntimeException('Endpoint 不能包含路径，请改用对象前缀（object_prefix）');
+        }
         if ($bucket === '') {
             throw new RuntimeException('Bucket 不能为空');
         }
@@ -224,11 +258,23 @@ final class StorageBackendService
         ];
 
         if ($id === null) {
+            if ((int) Db::value('SELECT COUNT(*) FROM storage_backends WHERE name = ?', [$name]) > 0) {
+                throw new RuntimeException('存储名称已存在，请换一个名称');
+            }
             $id = Db::insert('storage_backends', $row);
             $action = 'storage.backend.created';
         } else {
+            if ((int) Db::value('SELECT COUNT(*) FROM storage_backends WHERE name = ? AND id <> ?', [$name, $id]) > 0) {
+                throw new RuntimeException('存储名称已存在，请换一个名称');
+            }
             Db::update('storage_backends', $row, 'id = ?', [$id]);
             $action = 'storage.backend.updated';
+        }
+        if (!self::isProductionApproved($provider)) {
+            Audit::log('storage.backend.unverified_provider', 'storage_backend', $id, [
+                'provider' => $provider,
+                'note' => '厂商未取得真实云/生产验证，仅协议级实现',
+            ], $actorId);
         }
         Audit::log($action, 'storage_backend', $id, [
             'provider' => $provider,
@@ -258,6 +304,26 @@ final class StorageBackendService
         if ($refs > 0) {
             throw new RuntimeException('该存储仍有 ' . $refs . ' 个文件引用，请先迁移或标记为 draining');
         }
+        // v2.8：未完成的迁移任务、持有中的容量预留、未清理的探针记录都会因删除后端而悬空。
+        $activeMigrations = (int) Db::value(
+            "SELECT COUNT(*) FROM storage_object_migrations
+             WHERE (source_backend_id = ? OR target_backend_id = ?)
+               AND status NOT IN ('completed', 'cancelled', 'skipped')",
+            [$id, $id]
+        );
+        if ($activeMigrations > 0) {
+            throw new RuntimeException('该存储仍有 ' . $activeMigrations . ' 个未完成迁移任务，请先完成或终止后再删除');
+        }
+        $held = (int) Db::value(
+            "SELECT COUNT(*) FROM storage_reservations
+             WHERE backend_id = ? AND status = 'held' AND (expires_at IS NULL OR expires_at > NOW())",
+            [$id]
+        );
+        if ($held > 0) {
+            throw new RuntimeException('该存储仍有 ' . $held . ' 个进行中的容量预留，请等待上传完成或过期后再删除');
+        }
+        // 探针记录属于后端台账；删除后端前清理自身探针行，避免遗留不可追溯的对象记录。
+        Db::query("DELETE FROM storage_probe_objects WHERE backend_id = ?", [$id]);
         Db::query('DELETE FROM storage_backends WHERE id = ?', [$id]);
         Audit::log('storage.backend.deleted', 'storage_backend', $id, [], $actorId);
     }

@@ -142,12 +142,13 @@ jobs:
           '
 
       - name: Secret scan (gitleaks)
+        id: gitleaks
         uses: gitleaks/gitleaks-action@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Record gitleaks run evidence
-        run: echo "$GITHUB_RUN_ID" > storage/logs/v218/ci/gitleaks-run-id.txt
+        run: printf '{"run_id":"%s","outcome":"%s"}\n' "$GITHUB_RUN_ID" "${{ steps.gitleaks.outcome }}" > storage/logs/v218/ci/gitleaks-run-id.txt
 
       - name: Secret scan (local patterns)
         run: bash bin/secret-scan.sh
@@ -355,7 +356,8 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       startsWith(github.ref, 'refs/tags/v') ||
-      github.event_name == 'schedule'
+      github.event_name == 'schedule' ||
+      github.event_name == 'pull_request'
     needs: [tests, load-matrix]
     runs-on: ubuntu-latest
     services:
@@ -383,7 +385,13 @@ jobs:
           extensions: pdo_mysql, mbstring, gd, curl, zip
           coverage: none
           tools: composer:v2
+      - name: Gate lint (PR)
+        if: github.event_name == 'pull_request'
+        run: |
+          php -l bin/release-gate.php
+          php -l app/Release/ReleaseIdentity.php
       - name: Wait for database
+        if: github.event_name != 'pull_request'
         run: |
           php -r '
           for ($i = 0; $i < 90; $i++) {
@@ -395,15 +403,18 @@ jobs:
           exit(1);
           '
       - uses: actions/download-artifact@v4
+        if: github.event_name != 'pull_request'
         with:
           pattern: ci-evidence-*
           path: storage/logs/v218/ci
           merge-multiple: true
       - uses: actions/download-artifact@v4
+        if: github.event_name != 'pull_request'
         with:
           pattern: load-matrix-*
           path: storage/logs/v218/ci-load-raw
       - name: Normalize load evidence layout
+        if: github.event_name != 'pull_request'
         run: |
           set -e
           # 每个矩阵产物必须落在独立目录：同名报告不得相互覆盖（v2.7.1 容量门禁缺陷根因）。
@@ -425,6 +436,7 @@ jobs:
           fi
           echo "容量长跑报告归位完成：$count 份（独立目录，禁止相互覆盖）"
       - name: Normalize matrix evidence layout
+        if: github.event_name != 'pull_request'
         run: |
           set -e
           # upload-artifact 保留 ci/ 前缀；merge-multiple 后证据落在 ci/ci/，
@@ -443,6 +455,7 @@ jobs:
             cp storage/logs/v218/ci/ci/gitleaks-run-id.txt storage/logs/v218/ci/
           fi
       - name: Verify evidence belongs to this run and covers four matrices
+        if: github.event_name != 'pull_request'
         run: |
           set -e
           HEAD_SHA="$(git rev-parse HEAD)"
@@ -476,6 +489,7 @@ jobs:
           echo "四矩阵证据身份校验通过（run {$expectedRun} / HEAD {$head}）\n";
           '
       - name: Sign controlled approval and drill evidence (protected run only)
+        if: github.event_name != 'pull_request'
         env:
           PRODUCTION_EVIDENCE_HMAC_KEY: ${{ secrets.PRODUCTION_EVIDENCE_HMAC_KEY }}
           CR: ${{ github.event.inputs.production_change_request }}
@@ -499,6 +513,7 @@ jobs:
             --drill-result=success --operator="$OPERATOR" --environment=production \
             --commit-sha="$GITHUB_SHA"
       - name: Materialize production preflight report
+        if: github.event_name != 'pull_request'
         env:
           PREFLIGHT_JSON: ${{ github.event.inputs.production_preflight_report_json }}
         run: |
@@ -511,6 +526,7 @@ jobs:
             echo "已落盘生产预检报告（内容由生产机生成，CI 仅校验 JSON 可解析）"
           fi
       - name: Export gate evidence env
+        if: github.event_name != 'pull_request'
         run: |
           if [ -f storage/logs/v218/ci/gitleaks-run-id.txt ]; then
             echo "GITLEAKS_RUN_ID=$(cat storage/logs/v218/ci/gitleaks-run-id.txt)" >> "$GITHUB_ENV"
@@ -537,11 +553,13 @@ jobs:
             echo "PRODUCTION_PREFLIGHT_REPORT=${{ github.event.inputs.production_preflight_report_path }}" >> "$GITHUB_ENV"
           fi
       - name: Resolve application version
+        if: github.event_name != 'pull_request'
         run: |
           VERSION="$(php -r 'define("BASE_PATH", getcwd()); require "app/bootstrap.php"; echo APP_VERSION;')"
           test -n "$VERSION"
           echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
       - name: Run release gate (never creates a tag or release)
+        if: github.event_name != 'pull_request'
         env:
           PRODUCTION_EVIDENCE_HMAC_KEY: ${{ secrets.PRODUCTION_EVIDENCE_HMAC_KEY }}
         run: |
@@ -553,9 +571,10 @@ jobs:
             --evidence-dir=storage/logs/v218/ci \
             --load-report-dir="$LOAD_REPORT_DIR" \
             --release-tag="${{ github.event.inputs.release_tag }}" \
-            --out=storage/logs/v218/release-gate.json
+            --out=storage/logs/v218/release-gate.json \
+            --require-go
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && github.event_name != 'pull_request'
         with:
           name: release-gate-report-v218
           path: storage/logs/v218/release-gate.json

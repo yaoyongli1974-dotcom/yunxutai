@@ -23,11 +23,17 @@ use App\Services\ResourceOwnershipService;
 use App\Services\StorageQuotaService;
 
 $headSha = (string) exec('git -C ' . escapeshellarg(BASE_PATH) . ' rev-parse HEAD');
-$familyId = 18;
-$archiveId = 1;
+$familyId = (int) Db::value('SELECT id FROM families ORDER BY id ASC LIMIT 1');
 $ownerId = (int) Db::value('SELECT owner_user_id FROM families WHERE id = ? LIMIT 1', [$familyId]);
 $owner = Db::fetch('SELECT * FROM users WHERE id = ? LIMIT 1', [$ownerId]);
 check($owner !== null, '测试前置：家族所有者不存在');
+// 不假设固定档案 id：前面的用例可能删除 id=1，这里自建一个 active 档案，避免顶层 check 中止整套件。
+$archiveId = Db::insert('archives', [
+    'family_id' => $familyId,
+    'title' => 'v271-lifecycle-' . bin2hex(random_bytes(4)),
+    'created_by' => $ownerId,
+    'status' => 'active',
+]);
 check((int) Db::value('SELECT COUNT(*) FROM archives WHERE id = ? AND status = ?', [$archiveId, 'active']) === 1, '测试前置：档案不可用');
 
 // 1. 统一上传：本地模式元数据、SHA-256、容量预留提交、files() 可见

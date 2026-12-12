@@ -437,7 +437,8 @@ test('CDN：私有下载不得走 CDN，配置拒绝凭据/路径/查询串', fu
     Db::update('storage_backends', ['public_cdn_base' => 'https://cdn.example.com'], 'id = ?', [(int) $backend['id']]);
     $backend = StorageBackendService::find((int) $backend['id']);
     $url = ObjectStorage::presignedGetUrl('v280/private.bin', 300, null, null, $backend);
-    check(str_contains($url, '127.0.0.1:8111'), '私有下载必须直达源站签名地址：' . $url);
+    $origin = (string) parse_url($s3Endpoint, PHP_URL_HOST) . ':' . (string) (parse_url($s3Endpoint, PHP_URL_PORT) ?: 80);
+    check(str_contains($url, $origin), '私有下载必须直达源站签名地址：' . $url);
     check(!str_contains($url, 'cdn.example.com'), '私有档案下载不得使用公共 CDN');
     foreach (['https://user:pass@cdn.example.com', 'https://cdn.example.com/assets', 'https://cdn.example.com?a=1', 'https://127.0.0.1'] as $bad) {
         $rejected = false;

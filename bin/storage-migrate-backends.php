@@ -68,7 +68,7 @@ if (isset($options['help'])) {
   --resolve-manual-review=requeue|skip
                                    人工核验后处置 manual_review_required 任务（需 --task）
   --confirm-manual-review          人工处置的第二道确认（必须与 --apply 同时使用）
-  --verify-only                    只做源/目标内容校验，不上传、不改归属
+  --verify-only                    只做源/目标内容校验，不上传、不改归属；不受容量门禁限制（只读）
   --delete-source                  迁移完成后清理源对象（默认保留）
   --confirm-source-delete          删除源对象的第二道确认
   --allow-over-capacity            容量不足时仍继续（不建议）
@@ -203,7 +203,8 @@ if ((string) $to['status'] !== 'active') {
 }
 
 $verifyOnly = isset($options['verify-only']);
-$apply = isset($options['apply']) || $verifyOnly;
+// verify-only 只读校验，绝不因容量门禁或预留写入而改变行为；必须显式 --apply 才执行迁移。
+$apply = isset($options['apply']);
 $resume = isset($options['resume']);
 $retry = isset($options['retry']);
 $failedOnly = isset($options['failed-only']);
@@ -295,6 +296,25 @@ if (!$apply) {
     $log('dry-run：未上传、未写库。确认后加 --apply。');
     exit(0);
 }
+if ($verifyOnly) {
+    // 只读校验：不预留容量、不受容量上限阻断，也不写任何归属或预留行。
+    $stats = ['verified' => 0, 'failed' => 0, 'batch' => $batch, 'keep_source' => !$deleteSource, 'verify_only' => true];
+    foreach ($resources as $resource) {
+        $result = StorageMigrationService::processResource($resource['type'], $resource['id'], $fromId, $toId, [
+            'verify_only' => true,
+            'batch_id' => $batch,
+        ]);
+        if ($result['ok']) {
+            $stats['verified']++;
+            $log("VERIFIED {$resource['type']} id={$resource['id']}");
+        } else {
+            $stats['failed']++;
+            $log("VERIFY-FAIL {$resource['type']} id={$resource['id']} {$result['error']} ({$result['status']})");
+        }
+    }
+    fwrite(STDOUT, json_encode($stats, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) . "\n");
+    exit($stats['failed'] > 0 ? 1 : 0);
+}
 if ($capacityBlocked && !$allowOver) {
     fwrite(STDERR, "容量不足：需要 {$candidateBytes} 字节，目标仅剩 {$remaining} 字节。\n");
     exit(2);
@@ -355,7 +375,6 @@ foreach ($resources as $resource) {
     try {
         $result = StorageMigrationService::processResource($resource['type'], $resource['id'], $fromId, $toId, [
             'delete_source' => $deleteSource,
-            'verify_only' => $verifyOnly,
             'batch_id' => $batch,
         ]);
     } finally {

@@ -472,7 +472,8 @@ final class ReleaseIdentity
         $failedBlocking = false;
         foreach ($blocking as $name) {
             $status = (string) ($checks[$name]['status'] ?? 'NOT_VERIFIED');
-            if ($status === 'FAIL' || $status === 'NOT_VERIFIED') {
+            // 阻断项只接受 PASS：FAIL / NOT_VERIFIED / SKIPPED 等任何非 PASS 状态都不得放行。
+            if ($status !== 'PASS') {
                 $failedBlocking = true;
             }
         }
