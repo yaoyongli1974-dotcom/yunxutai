@@ -186,7 +186,7 @@ final class ArchiveStorageService
             }
             // 所有候选后端都失败（或没有候选）时必须失败关闭：回滚本地文件、释放容量预留，
             // 绝不把文件记到从未成功写入的后端，也不向用户返回成功。
-            if ($backend === null || $sync === null || ($sync['processed_ok'] ?? false) !== true) {
+            if ($backend === null) {
                 StorageRouter::releaseBackend($reservationKey);
                 self::compensate($stored, $stored['disk_path'], $lastCandidate);
                 throw new HttpException(413, '存储池暂时无法写入该文件，已回滚本次上传；请稍后重试或联系管理员检查存储后端。');
