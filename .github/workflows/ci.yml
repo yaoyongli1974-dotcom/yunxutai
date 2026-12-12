@@ -405,6 +405,14 @@ jobs:
           }
           exit(1);
           '
+      # migration_status 依赖真实 schema_migrations：空库必须先在门禁 job 内完成安装与迁移，
+      # 否则 migrate-v2.php --status 只会输出“尚无 schema_migrations 表”，导致 GO 无法成立。
+      - name: Install and migrate database for gate
+        if: github.event_name != 'pull_request'
+        run: |
+          php bin/install.php --fresh >/dev/null
+          php bin/migrate-v2.php >/dev/null
+          php bin/migrate-v2.php --status
       - uses: actions/download-artifact@v4
         if: github.event_name != 'pull_request'
         with:
