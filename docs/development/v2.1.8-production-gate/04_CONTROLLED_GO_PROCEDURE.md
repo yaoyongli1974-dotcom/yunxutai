@@ -14,11 +14,13 @@
 
 ## 取得 GO 的外部前置条件（必须由授权人员/受控环境提供）
 
-1. **受控密钥**：在 GitHub 受保护环境中配置 secret `PRODUCTION_EVIDENCE_HMAC_KEY`；普通 PR 不得可见。没有密钥时门禁只能 `NOT_VERIFIED`。
+1. **受控密钥**：在 GitHub 受保护 environment `production-gate` 上配置 secret `PRODUCTION_EVIDENCE_HMAC_KEY`，并确认仓库级**没有**同名 secret；`release_gate` job 只在非 PR 路径声明该 environment。普通 PR 不得可见。dispatch 时需经 environment 审批后 job 才能读到密钥；没有密钥时门禁只能 `NOT_VERIFIED`。
 2. **真实变更审批**：已批准的变更单号（格式 `CR-<区域>-<日期>-<序号>`，如 `CR-PROD-20261130-001`）、审批时间、审批人；状态必须是 `approved`。
 3. **真实演练窗口**：批准的 `window_start`/`window_end`，以及实际 `drill_started_at`/`drill_finished_at`，必须落在窗口内且不早于审批时间；`drill_result=success`。
 4. **生产预检报告**：在目标生产环境以只读方式运行预检工具，取得绑定到发布 SHA 的 PASS 报告。
 5. **发布运行**：使用 `workflow_dispatch(profile=full)` 在受保护环境中运行；四矩阵/容量/崩溃/备份证据必须与 GO 使用同一 SHA、Run ID、Attempt。
+
+> 首次启用前需创建 environment `production-gate`（Settings → Environments），把 `PRODUCTION_EVIDENCE_HMAC_KEY` 上传到该 environment，再删除仓库级同名 secret。改名环境时同步修改 `.github/workflows/ci.yml` 中 `release_gate.environment`。
 
 ## 操作命令（由授权人员在受控环境执行，勿在普通 PR 执行）
 

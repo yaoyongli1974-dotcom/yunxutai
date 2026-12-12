@@ -2,7 +2,7 @@
 
 基线：`bf99d0820e81f5be8bc911515b096387011ab9a4`（v2.7.0）
 分支：`fix/v2.7.1-production-consistency`
-最终状态：代码与本地测试完成；真实 OSS/CI/Gate 未验证，见各项备注。
+最终状态：已取得真实 GO 并完成授权 Release（见 `RELEASE_GATE_REPORT.md`）；真实 OSS 验证仍未覆盖。
 
 ## P0
 
@@ -134,4 +134,6 @@
 | 部分关闭（代码完成、外部环境未验证） | 275、277、278 |
 | 未关闭 | 无新增 P0 发现 |
 
-**发布结论：NO_GO。** 真实 OSS、真实 CI/Release Gate 证据缺失，`production_ready=false`、`release_authorized=false`。
+**发布结论：GO（已授权发布）。** Gate run `48734419105` 在 `workflow_dispatch(profile=full, release_tag=v2.7.1)` 下
+输出 `verdict=GO`、`production_ready=true`、`release_authorized=true`，四矩阵 439/0/0、容量与恢复演练证据齐全；
+授权工作流 run `48739179379` 创建正式 Release v2.7.1。真实 OSS/MinIO 凭据仍缺失，属未验证项，不阻断本次发布。
