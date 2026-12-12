@@ -169,7 +169,6 @@ Db::insert('storage_quotas', [
     'used_bytes' => 0,
 ]);
 $childCode = <<<'PHP'
-putenv('DB_PASSWORD=');
 define('BASE_PATH', getenv('BASE_PATH'));
 require BASE_PATH . '/app/bootstrap.php';
 use App\Services\StorageQuotaService;
@@ -181,16 +180,12 @@ try {
 }
 PHP;
 $procs = [];
-$env = [
-    'DB_HOST' => (string) (getenv('DB_HOST') ?: '127.0.0.1'),
-    'DB_PORT' => (string) (getenv('DB_PORT') ?: '3306'),
-    'DB_USERNAME' => (string) (getenv('DB_USERNAME') ?: 'root'),
-    'DB_PASSWORD' => (string) (getenv('DB_PASSWORD') ?: ''),
-    'DB_DATABASE' => (string) (getenv('DB_DATABASE') ?: 'jidian_test'),
-    'APP_ENV' => 'testing',
-    'BASE_PATH' => BASE_PATH,
-    'PATH' => (string) getenv('PATH'),
-];
+// 继承父进程环境，让子进程按真实 .env/环境读取数据库凭据；
+// 仅覆盖并发测试需要的变量，避免把空 DB_PASSWORD 当成凭据导致全部子进程连接失败。
+$env = getenv();
+unset($env['DB_PASSWORD']);
+$env['APP_ENV'] = 'testing';
+$env['BASE_PATH'] = BASE_PATH;
 for ($i = 0; $i < 4; $i++) {
     $childEnv = $env + ['OWNER' => (string) $concurrentOwner, 'KEY' => 'test:concurrent:' . $i];
     $procs[$i] = proc_open([PHP_BINARY, '-r', $childCode], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, BASE_PATH, $childEnv);

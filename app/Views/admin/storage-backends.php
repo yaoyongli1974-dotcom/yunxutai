@@ -4,9 +4,11 @@
  *
  * @var list<array<string,mixed>> $backends
  * @var array<string,mixed>|null $edit
- * @var array<string,array{label:string,verified:bool,note:string}> $providers
+ * @var array<string,array{label:string,verified:bool,note:string,code_supported:bool,unit_tested:bool,integration_tested:bool,real_provider_verified:bool,production_approved:bool}> $providers
  * @var bool $legacyReady
  * @var bool $poolActive
+ * @var array<string,mixed> $migrationSummary
+ * @var list<array<string,mixed>> $migrationTasks
  */
 
 use App\Core\Csrf;
@@ -107,6 +109,76 @@ $bytes = static function (?int $n): string {
                 </div>
             <?php endif; ?>
 
+            <?php if (($migrationSummary['total'] ?? 0) > 0): ?>
+                <div class="admin-panel">
+                    <h2>迁移任务</h2>
+                    <p class="muted small">
+                        任务状态来自 storage_object_migrations；只有目标内容校验通过且数据库归属提交成功才允许清理源对象。
+                        已提交归属的任务不能被终止，只能继续清理或人工核验。
+                    </p>
+                    <p class="small">
+                        <?php foreach (($migrationSummary['labels'] ?? []) as $key => $label): ?>
+                            <?php if ((int) (($migrationSummary['by_status'][$key] ?? 0)) > 0): ?>
+                                <span class="badge"><?= $e($label) ?>：<?= (int) $migrationSummary['by_status'][$key] ?></span>
+                            <?php endif; ?>
+                        <?php endforeach; ?>
+                        <?php if ((int) ($migrationSummary['source_cleanup_pending'] ?? 0) > 0): ?>
+                            <span class="badge">待清理：<?= (int) $migrationSummary['source_cleanup_pending'] ?></span>
+                        <?php endif; ?>
+                    </p>
+                    <table class="table">
+                        <thead>
+                            <tr>
+                                <th>任务</th>
+                                <th>资源</th>
+                                <th>状态</th>
+                                <th>错误 / 说明</th>
+                                <th>尝试</th>
+                                <th>更新时间</th>
+                                <th>操作</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                        <?php foreach ($migrationTasks as $task): ?>
+                            <?php
+                            $taskStatus = (string) $task['status'];
+                            $canCancel = in_array($taskStatus, ['pending', 'source_verified', 'target_uploaded', 'target_verified', 'retryable_failed'], true);
+                            $canRetry = $taskStatus === 'retryable_failed';
+                            ?>
+                            <tr>
+                                <td>#<?= (int) $task['id'] ?><br><span class="muted small"><?= $e($task['task_key']) ?></span></td>
+                                <td class="small"><?= $e($task['resource_type']) ?> #<?= (int) $task['resource_id'] ?><br><?= $e($task['component']) ?></td>
+                                <td><?= $e($migrationSummary['labels'][$taskStatus] ?? $taskStatus) ?></td>
+                                <td class="small">
+                                    <?= $e($task['error_code'] ?? '') ?>
+                                    <?php if (!empty($task['detail'])): ?><br><span class="muted"><?= $e(mb_substr((string) $task['detail'], 0, 100)) ?></span><?php endif; ?>
+                                </td>
+                                <td class="small"><?= (int) $task['attempts'] ?> / 清理 <?= (int) $task['cleanup_attempts'] ?></td>
+                                <td class="small"><?= $e($task['updated_at']) ?></td>
+                                <td class="small">
+                                    <?php if ($canRetry): ?>
+                                        <form method="post" action="<?= e(url('/admin/storage-backends/migrations/retry')) ?>" style="display:inline">
+                                            <input type="hidden" name="_token" value="<?= e(Csrf::token()) ?>">
+                                            <input type="hidden" name="task_id" value="<?= (int) $task['id'] ?>">
+                                            <button type="submit" class="link-button">重试</button>
+                                        </form>
+                                    <?php endif; ?>
+                                    <?php if ($canCancel): ?>
+                                        <form method="post" action="<?= e(url('/admin/storage-backends/migrations/cancel')) ?>" style="display:inline" onsubmit="return confirm('确认安全终止该任务？源对象会保留，数据库归属不会改变。')">
+                                            <input type="hidden" name="_token" value="<?= e(Csrf::token()) ?>">
+                                            <input type="hidden" name="task_id" value="<?= (int) $task['id'] ?>">
+                                            <button type="submit" class="link-button">终止</button>
+                                        </form>
+                                    <?php endif; ?>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                    <p class="muted small">查看全部/执行迁移请使用 CLI：<code>php bin/storage-migrate-backends.php --status</code></p>
+                </div>
+            <?php endif; ?>
+
             <form method="post" action="<?= e(url('/admin/storage-backends')) ?>" class="admin-panel" novalidate>
                 <input type="hidden" name="_token" value="<?= e(Csrf::token()) ?>">
                 <input type="hidden" name="id" value="<?= $edit !== null ? (int) $edit['id'] : 0 ?>">
@@ -122,11 +194,11 @@ $bytes = static function (?int $n): string {
                     <select class="field__input" id="provider" name="provider">
                         <?php foreach ($providers as $id => $meta): ?>
                             <option value="<?= $e($id) ?>" <?= $edit !== null && $edit['provider'] === $id ? 'selected' : '' ?>>
-                                <?= $e($meta['label']) ?><?= $meta['verified'] ? '' : '（未验证）' ?>
+                                <?= $e($meta['label']) ?><?= $meta['production_approved'] ? '' : '（未生产验证）' ?>
                             </option>
                         <?php endforeach; ?>
                     </select>
-                    <p class="muted small">COS / S3 / MinIO 已验证 AWS SigV4；阿里云 OSS 使用 OSS4 签名，当前会拒绝写入；R2 与其他兼容存储可试，但未实测。</p>
+                    <p class="muted small">COS / S3 / MinIO 已完成代码与本地 S3 协议仿真验证，<b>尚未接入真实云账号验证，均未取得生产批准</b>；阿里云 OSS 使用 OSS4 签名，当前会拒绝写入；R2 与其他兼容存储仅协议兼容，未实测。</p>
                 </div>
 
                 <div class="field">

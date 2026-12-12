@@ -150,7 +150,8 @@ final class StorageRouter
                 return false;
             }
             $backend = Db::fetch('SELECT * FROM storage_backends WHERE id = ? LIMIT 1 FOR UPDATE', [$backendId]);
-            if ($backend === null || (string) $backend['status'] === 'disabled') {
+            // v2.8：draining 表示“停止新写入”，只有 active 后端可以接受新的容量预留/上传。
+            if ($backend === null || (string) $backend['status'] !== 'active') {
                 return false;
             }
             if ($backend['capacity_bytes'] !== null) {

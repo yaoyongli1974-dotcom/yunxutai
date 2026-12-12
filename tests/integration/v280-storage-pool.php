@@ -27,9 +27,9 @@ check((int) Db::value('SELECT COUNT(*) FROM archives WHERE id = ? AND status = ?
 $makeBackend = static function (string $suffix, int $capacity, int $priority): array {
     $id = StorageBackendService::save([
         'name' => 'test-pool-' . $suffix . '-' . bin2hex(random_bytes(4)),
-        'provider' => 'cos',
-        'endpoint' => 'https://cos.ap-guangzhou.myqcloud.com',
-        'bucket' => 'test-bucket-1250000000',
+        'provider' => 'minio',
+        'endpoint' => getenv('FAKE_S3_ENDPOINT') ?: 'http://127.0.0.1:8111',
+        'bucket' => 'test-bucket',
         'region' => 'ap-guangzhou',
         'object_prefix' => 'media',
         'addressing_style' => 'auto',
@@ -71,7 +71,7 @@ test('存储后端密钥加密且列表不泄漏', static function () use ($make
         check(($safe['has_credentials'] ?? false) === true, '列表未标记已配置凭据');
         check(($safe['used_bytes'] ?? -1) === 0, '新后端已用容量应为 0');
 
-        $again = StorageBackendService::save(['name' => $row['name'], 'provider' => 'cos', 'endpoint' => 'https://cos.ap-guangzhou.myqcloud.com', 'bucket' => 'test-bucket-1250000000', 'region' => 'ap-guangzhou', 'object_prefix' => 'media', 'addressing_style' => 'auto', 'capacity_bytes' => 1000, 'priority' => 10, 'status' => 'active'], $id);
+        $again = StorageBackendService::save(['name' => $row['name'], 'provider' => 'minio', 'endpoint' => getenv('FAKE_S3_ENDPOINT') ?: 'http://127.0.0.1:8111', 'bucket' => 'test-bucket', 'region' => 'ap-guangzhou', 'object_prefix' => 'media', 'addressing_style' => 'auto', 'capacity_bytes' => 1000, 'priority' => 10, 'status' => 'active'], $id);
         check($again === $id, '更新返回了错误的后端 ID');
         $chain = StorageBackendService::find($id);
         check($chain !== null && $chain['access_key'] === $row['access_key'], '留空密钥更新后原密钥丢失');
@@ -246,7 +246,7 @@ test('pending 同步重试跳过缺失后端且不改状态', static function ()
     }
 });
 
-test('每个后端可使用独立 CDN 域名', static function () use ($makeBackend, $cleanupBackends): void {
+test('CDN 域名仅用于公开资源，私有预签名必须直达源站', static function () use ($makeBackend, $cleanupBackends): void {
     $backend = $makeBackend('cdn', 1000000, 60);
     try {
         StorageBackendService::save([
@@ -266,7 +266,8 @@ test('每个后端可使用独立 CDN 域名', static function () use ($makeBack
         $row = StorageBackendService::find((int) $backend['id']);
         check($row !== null && (string) $row['public_cdn_base'] === 'https://cdn.example.com', 'CDN 域名未保存');
         $url = ObjectStorage::presignedGetUrl('2026/12/a.jpg', 300, null, null, $row);
-        check(str_starts_with($url, 'https://cdn.example.com/media/2026/12/a.jpg?'), '预签名未使用后端 CDN 域名：' . $url);
+        check(!str_contains($url, 'cdn.example.com'), '私有档案预签名不得经过 CDN：' . $url);
+        check(str_contains($url, 'cos.ap-guangzhou.myqcloud.com'), '私有预签名必须直达源站：' . $url);
         check(str_contains($url, 'X-Amz-Signature='), '预签名缺少签名');
     } finally {
         $cleanupBackends([(int) $backend['id']]);
