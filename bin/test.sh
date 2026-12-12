@@ -34,29 +34,54 @@ DB_DATABASE="$DB_NAME" php bin/migrate-v2.php > storage/logs/test-migrate.log
 DB_DATABASE="$DB_NAME" php bin/migrate-v2.php > storage/logs/test-migrate-rerun.log
 
 
+# v2.8：测试专用 S3 兼容服务，用于验证真实对象读写、迁移状态机与对账。
+# 必须在启动应用服务器之前 export，应用服务器子进程才会继承同样的 endpoint。
+FAKE_S3_PORT="${FAKE_S3_PORT:-8111}"
+export FAKE_S3_ENDPOINT="http://127.0.0.1:${FAKE_S3_PORT}"
+FAKE_S3_DATA_CREATED=false
+if [[ -z "${FAKE_S3_DATA:-}" ]]; then
+    FAKE_S3_DATA="$(mktemp -d "${TMPDIR:-/tmp}/yxt-fake-s3-XXXXXX")"
+    FAKE_S3_DATA_CREATED=true
+fi
+export FAKE_S3_DATA
+
+# 端口被占用会让 php -S 立刻退出，之后健康检查可能误打旧进程，必须提前拦住。
+if (exec 3<>"/dev/tcp/127.0.0.1/${PORT}") 2>/dev/null; then
+    echo "错误：测试端口 ${PORT} 已被占用，请先停止占用进程（可用 TEST_PORT=8120 覆盖）。" >&2
+    exit 1
+fi
+if (exec 3<>"/dev/tcp/127.0.0.1/${FAKE_S3_PORT}") 2>/dev/null; then
+    echo "错误：假 S3 端口 ${FAKE_S3_PORT} 已被占用，请先停止占用进程（可用 FAKE_S3_PORT=8112 覆盖）。" >&2
+    exit 1
+fi
+
 echo "== 启动测试服务器 ${BASE_URL} =="
 php -S "127.0.0.1:${PORT}" -t public > storage/logs/test-server.log 2>&1 &
 SERVER_PID=$!
-
-# v2.8：测试专用 S3 兼容服务，用于验证真实对象读写、迁移状态机与对账。
-FAKE_S3_PORT="${FAKE_S3_PORT:-8111}"
-export FAKE_S3_ENDPOINT="http://127.0.0.1:${FAKE_S3_PORT}"
-export FAKE_S3_DATA="${FAKE_S3_DATA:-$(mktemp -d "${TMPDIR:-/tmp}/yxt-fake-s3-XXXXXX")}"
 php -S "127.0.0.1:${FAKE_S3_PORT}" tests/Support/fake-s3-router.php > storage/logs/test-fake-s3.log 2>&1 &
 FAKE_S3_PID=$!
 cleanup() {
     kill "$SERVER_PID" "$FAKE_S3_PID" 2>/dev/null || true
     wait "$SERVER_PID" 2>/dev/null || true
     wait "$FAKE_S3_PID" 2>/dev/null || true
+    if [[ "$FAKE_S3_DATA_CREATED" == "true" && -n "${FAKE_S3_DATA:-}" ]]; then
+        rm -rf -- "$FAKE_S3_DATA"
+    fi
 }
 trap cleanup EXIT
 
-for _ in $(seq 1 30); do
-    if curl -s -o /dev/null "$FAKE_S3_ENDPOINT/" 2>/dev/null; then
+# 假 S3 必须返回可识别的 S3 响应（GET / 返回 400），避免把别的服务当成 S3。
+for _ in $(seq 1 40); do
+    code="$(curl -s -o /dev/null -w '%{http_code}' "$FAKE_S3_ENDPOINT/" 2>/dev/null || true)"
+    if [[ "$code" == "400" ]]; then
         break
     fi
     sleep 0.2
 done
+if [[ "$(curl -s -o /dev/null -w '%{http_code}' "$FAKE_S3_ENDPOINT/" 2>/dev/null || true)" != "400" ]]; then
+    echo "错误：假 S3 服务未就绪（$FAKE_S3_ENDPOINT 未返回 400），终止测试以避免误报。" >&2
+    exit 1
+fi
 
 for _ in $(seq 1 30); do
     if curl -fsS -o /dev/null "$BASE_URL/" 2>/dev/null; then

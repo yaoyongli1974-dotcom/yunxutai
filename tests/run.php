@@ -42,6 +42,21 @@ $passed = 0;
 $failed = 0;
 $failures = [];
 
+// 故障注入标记、测试数据库与假 S3 数据都是全局状态；无论断言是否通过都必须兜底清理，
+// 否则一个失败用例留下的 __fail_put_all__ 会让后续所有对象存储写入返回 500。
+register_shutdown_function(static function (): void {
+    try {
+        Db::query("DELETE FROM storage_reservations WHERE reservation_key LIKE 'test%'");
+    } catch (\Throwable $e) {
+    }
+    $dir = (string) (getenv('FAKE_S3_DATA') ?: '');
+    if ($dir !== '' && is_dir($dir)) {
+        foreach (['__fail_put_all__', '__corrupt_put_all__', '__corrupt_all__', '__fail_delete_all__'] as $flag) {
+            @unlink($dir . '/' . $flag);
+        }
+    }
+});
+
 echo "云叙台 · 集成测试\n";
 echo "目标：{$baseUrl}\n\n";
 
@@ -4355,6 +4370,7 @@ require __DIR__ . '/integration/admin_oss_settings_test.php';
 echo "\n[v2.8 存储可靠性专项测试]\n";
 require __DIR__ . '/integration/v280_storage_reliability_test.php';
 require __DIR__ . '/integration/v280_storage_p1_test.php';
+require __DIR__ . '/integration/v280_storage_p2_test.php';
 
 echo "\n[纪念馆封面可见性回归测试]\n";
 require __DIR__ . '/integration/memorial_cover_visibility_test.php';

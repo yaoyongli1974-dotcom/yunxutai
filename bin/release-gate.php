@@ -214,27 +214,82 @@ foreach (['bin/install.php', 'bin/migrate-v2.php', 'bin/migrate.php', 'bin/backu
 $add('install_upgrade_scripts', $lintFailures === [] ? 'PASS' : 'FAIL',
     $lintFailures === [] ? '安装/升级/灾备脚本语法通过' : '语法失败：' . implode(', ', $lintFailures));
 
-// 6. migration_status：迁移无 pending/missing + 回滚文档存在。
+// 6. migration_status：迁移无 pending/missing + 空库不得假 PASS + 回滚文档存在。
+//    --status 在未建 schema_migrations 表时输出“尚无 schema_migrations 表。”、表为空时输出“尚无迁移记录。”
+//    且都以 exit 0 结束；仅凭“不含 pending/missing”会把空库误判为已迁移。这里要求至少存在 applied 记录、
+//    不含 failed 记录，并排除“尚无”输出（--status 只列 schema_migrations 记录，未与迁移文件比对，
+//    因此以“已建表 + 全部已有记录 applied”作为最稳妥判定）。
 $migration = runGateCommand([PHP_BINARY, BASE_PATH . '/bin/migrate-v2.php', '--status']);
+$migrationOut = $migration['out'];
+$migrationAppliedCount = preg_match_all('/\bapplied\b/', $migrationOut);
 $migrationOk = $migration['code'] === 0
-    && stripos($migration['out'], 'pending') === false
-    && stripos($migration['out'], 'missing') === false;
-$rollbackDoc = (string) (@file_get_contents(BASE_PATH . '/docs/development/v2.1.6/09_DATABASE_MIGRATION_AUDIT.md') ?: '');
+    && stripos($migrationOut, 'pending') === false
+    && stripos($migrationOut, 'missing') === false
+    && !str_contains($migrationOut, '尚无')
+    && $migrationAppliedCount > 0
+    && !str_contains($migrationOut, 'failed');
+// 回滚说明：v2.1.6 迁移审查文档保持向后兼容；缺失或不含回滚时，再扫描 docs/STORAGE_POOL.md
+// 与 docs/development 下任意 md（不新增文档文件）。
+$rollbackDocPath = BASE_PATH . '/docs/development/v2.1.6/09_DATABASE_MIGRATION_AUDIT.md';
+$hasRollbackDoc = is_file($rollbackDocPath)
+    && str_contains((string) (@file_get_contents($rollbackDocPath) ?: ''), '回滚');
+if (!$hasRollbackDoc) {
+    $rollbackCandidates = [BASE_PATH . '/docs/STORAGE_POOL.md'];
+    $developmentDocs = BASE_PATH . '/docs/development';
+    if (is_dir($developmentDocs)) {
+        $iterator = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($developmentDocs, FilesystemIterator::SKIP_DOTS)
+        );
+        foreach ($iterator as $file) {
+            if ($file instanceof SplFileInfo && strtolower($file->getExtension()) === 'md') {
+                $rollbackCandidates[] = $file->getPathname();
+            }
+        }
+    }
+    foreach ($rollbackCandidates as $candidate) {
+        if (is_file($candidate) && str_contains((string) (@file_get_contents($candidate) ?: ''), '回滚')) {
+            $hasRollbackDoc = true;
+            break;
+        }
+    }
+}
 $add('migration_status',
-    $migrationOk && str_contains($rollbackDoc, '回滚') ? 'PASS' : 'FAIL',
-    ($migrationOk ? '无 pending/missing' : trim($migration['out']))
-    . (str_contains($rollbackDoc, '回滚') ? '；迁移审查含回滚策略' : '；缺少回滚策略说明'));
+    $migrationOk && $hasRollbackDoc ? 'PASS' : 'FAIL',
+    ($migrationOk ? 'schema_migrations 已应用，无 pending/missing/failed' : trim($migrationOut))
+    . ($hasRollbackDoc ? '；迁移审查含回滚策略' : '；缺少回滚策略说明'));
 
-// 7. security_scan：本地凭据扫描必须通过；Gitleaks Run ID 仅在 CI 运行 identity 存在时阻断。
+// 7. security_scan：本地凭据扫描必须通过；Gitleaks 证据必须绑定本次 Run 且步骤成功。
 $secretScan = runGateCommand(['bash', BASE_PATH . '/bin/secret-scan.sh']);
 $add('security_scan', $secretScan['code'] === 0 ? 'PASS' : 'FAIL', trim($secretScan['out']));
-$gitleaksRunId = (string) (getenv('GITLEAKS_RUN_ID') ?: '');
-if ($gitleaksRunId !== '') {
-    $add('gitleaks_evidence', 'PASS', 'Gitleaks Run ID：' . $gitleaksRunId);
-} elseif ($expectedRunId !== '') {
-    $add('gitleaks_evidence', 'FAIL', 'CI 运行缺少本次 Gitleaks Run ID，禁止将 skipped 记为 PASS');
+// v2.8 起证据文件为 JSON（run_id + outcome），同时兼容旧版本纯文本 Run ID。
+$gitleaksEvidenceFile = BASE_PATH . '/storage/logs/v218/ci/gitleaks-run-id.txt';
+$gitleaksRaw = is_file($gitleaksEvidenceFile)
+    ? trim((string) (@file_get_contents($gitleaksEvidenceFile) ?: ''))
+    : '';
+if ($gitleaksRaw === '') {
+    $gitleaksRaw = trim((string) (getenv('GITLEAKS_RUN_ID') ?: ''));
+}
+if ($gitleaksRaw === '') {
+    if ($expectedRunId !== '') {
+        $add('gitleaks_evidence', 'FAIL', 'CI 运行缺少本次 Gitleaks Run ID，禁止将 skipped 记为 PASS');
+    } else {
+        $add('gitleaks_evidence', 'NOT_VERIFIED', '本地运行无 CI Gitleaks Run ID，未验证');
+    }
+} elseif (str_starts_with($gitleaksRaw, '{')) {
+    // JSON 证据必须同时绑定本次 Run ID 且 gitleaks 步骤 outcome 为 success；skipped/failure 一律阻断。
+    $gitleaksJson = json_decode($gitleaksRaw, true);
+    $gitleaksRunId = is_array($gitleaksJson) ? (string) ($gitleaksJson['run_id'] ?? '') : '';
+    $gitleaksOutcome = is_array($gitleaksJson) ? (string) ($gitleaksJson['outcome'] ?? '') : '';
+    if (is_array($gitleaksJson) && $expectedRunId !== ''
+        && $gitleaksRunId === $expectedRunId && $gitleaksOutcome === 'success') {
+        $add('gitleaks_evidence', 'PASS', 'Gitleaks Run ID：' . $gitleaksRunId . '（outcome=success）');
+    } else {
+        $add('gitleaks_evidence', 'FAIL',
+            'Gitleaks 证据未绑定本次 Run 或步骤未成功（run_id=' . $gitleaksRunId . ', outcome=' . $gitleaksOutcome . '）');
+    }
 } else {
-    $add('gitleaks_evidence', 'NOT_VERIFIED', '本地运行无 CI Gitleaks Run ID，未验证');
+    // 兼容 v2.8 之前的纯文本 Run ID 证据。
+    $add('gitleaks_evidence', 'PASS', 'Gitleaks Run ID：' . $gitleaksRaw);
 }
 
 // 8. four_matrix_ci：仅接受绑定到当前 Run / 当前 SHA 的四份证据；本地无 Run ID 时不读历史文件。

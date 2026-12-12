@@ -30,7 +30,13 @@ final class StorageBackendsController
         $edit = null;
         $editId = (int) ($request->query['edit'] ?? 0);
         if ($editId > 0) {
-            $edit = StorageBackendService::find($editId);
+            try {
+                $edit = StorageBackendService::find($editId);
+            } catch (RuntimeException $e) {
+                // 凭据解密失败时只提示该后端，不影响整页列表。
+                Flash::error('该存储凭据无法解密（' . $e->getMessage() . '），请检查 SETTINGS_ENCRYPTION_KEY 后重新保存密钥。');
+                $edit = null;
+            }
             if ($edit !== null) {
                 unset($edit['access_key'], $edit['secret_key'], $edit['access_key_encrypted'], $edit['secret_key_encrypted']);
             }

@@ -30,16 +30,17 @@ if (PHP_SAPI !== 'cli') {
     exit(1);
 }
 
-$options = getopt('', ['backend::', 'apply', 'limit::', 'type::', 'list', 'help']);
+$options = getopt('', ['backend::', 'apply', 'limit::', 'type::', 'list', 'allow-over-capacity', 'help']);
 
 if (isset($options['help'])) {
     fwrite(STDOUT, <<<TXT
 用法:
   php bin/storage-backends-backfill.php --list
-  php bin/storage-backends-backfill.php --backend=ID [--apply] [--limit=500] [--type=all|archive|media]
+  php bin/storage-backends-backfill.php --backend=ID [--apply] [--limit=500] [--type=all|archive|media] [--allow-over-capacity]
 
 说明:
   只回填 storage_backend_id，不移动对象；默认 dry-run。
+  回填后总用量超出后端容量时拒绝写入，需显式 --allow-over-capacity 才继续。
 TXT . "\n");
     exit(0);
 }
@@ -144,6 +145,10 @@ if ($totalCount === 0) {
 if (!$apply) {
     fwrite(STDOUT, "dry-run：未写库。确认后加 --apply。\n");
     exit(0);
+}
+if ($wouldExceed && !isset($options['allow-over-capacity'])) {
+    fwrite(STDERR, "容量不足：回填 {$totalBytes} 字节会超出后端容量，已拒绝写入；确认后加 --allow-over-capacity。\n");
+    exit(2);
 }
 
 $updated = ['archive' => 0, 'media' => 0];

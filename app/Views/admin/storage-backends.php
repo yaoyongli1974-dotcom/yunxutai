@@ -38,7 +38,7 @@ $bytes = static function (?int $n): string {
                     <h1>存储池</h1>
                     <p class="muted small">
                         可加入任意数量的 S3 兼容对象存储（腾讯云 COS、阿里云 OSS、AWS S3、Cloudflare R2、MinIO 等）。
-                        按优先级从 1 开始依次写满，再自动切换到下一个；停用或 draining 的后端不再接收新文件，但仍可读取和删除。
+                        按优先级从 1 开始依次写满，再自动切换到下一个；draining（排空中）会停止接收新文件、需手动执行迁移，disabled（停用）的后端不再接收新文件但仍可读取和删除。
                     </p>
                 </div>
                 <span class="badge">
@@ -78,9 +78,12 @@ $bytes = static function (?int $n): string {
                                 <td class="small"><?= $bytes((int) $b['used_bytes']) ?> / <?= $bytes($b['capacity_bytes'] !== null ? (int) $b['capacity_bytes'] : null) ?></td>
                                 <td>
                                     <?php
-                                    $statusLabel = ['active' => '启用', 'draining' => '迁移中', 'disabled' => '停用'][$b['status']] ?? (string) $b['status'];
+                                    $statusLabel = ['active' => '启用', 'draining' => '排空中（停止写入，需手动迁移）', 'disabled' => '停用'][$b['status']] ?? (string) $b['status'];
                                     ?>
                                     <?= $e($statusLabel) ?>
+                                    <?php if (array_key_exists('credentials_ok', $b) && !$b['credentials_ok']): ?>
+                                        <br><span class="muted small">凭据解密失败</span>
+                                    <?php endif; ?>
                                 </td>
                                 <td class="small">
                                     <?= $e($b['last_health_status']) ?>
@@ -248,7 +251,7 @@ $bytes = static function (?int $n): string {
                 <div class="field">
                     <label class="field__label" for="public_cdn_base">CDN / 公共访问域名（可选）</label>
                     <input class="field__input" id="public_cdn_base" name="public_cdn_base" maxlength="255" value="<?= $edit !== null ? $e($edit['public_cdn_base'] ?? '') : '' ?>" placeholder="https://cdn.example.com">
-                    <p class="muted small">填写后该后端的预签名链接改用此域名；留空使用全局 CDN 配置或对象存储默认域名。</p>
+                    <p class="muted small">当前版本仅保存该域名，尚未用于预签名链接；私有档案下载始终走源站，不经过 CDN。</p>
                 </div>
 
                 <div class="field">
@@ -275,7 +278,7 @@ $bytes = static function (?int $n): string {
                 <div class="field">
                     <label class="field__label" for="status">状态</label>
                     <select class="field__input" id="status" name="status">
-                        <?php foreach (['active' => '启用', 'draining' => '迁移中（不进新文件）', 'disabled' => '停用'] as $k => $label): ?>
+                        <?php foreach (['active' => '启用', 'draining' => '排空中（不进新文件，需手动迁移）', 'disabled' => '停用'] as $k => $label): ?>
                             <option value="<?= $e($k) ?>" <?= $edit !== null && $edit['status'] === $k ? 'selected' : '' ?>><?= $e($label) ?></option>
                         <?php endforeach; ?>
                     </select>
