@@ -44,7 +44,7 @@ if (PHP_SAPI !== 'cli') {
 
 $options = getopt('', [
     'from::', 'to::', 'type::', 'limit::', 'id::', 'task::', 'batch::',
-    'apply', 'dry-run', 'resume', 'retry', 'verify-only', 'status', 'failed-only',
+    'apply', 'dry-run', 'resume', 'retry', 'verify-only', 'status', 'failed-only', 'cancel',
     'delete-source', 'confirm-source-delete', 'allow-over-capacity', 'help', 'json',
 ]);
 
@@ -63,6 +63,7 @@ if (isset($options['help'])) {
   --resume                         继续推进已存在的迁移任务
   --retry                          先把 retryable_failed 重置为 pending 再推进
   --failed-only                    只处理 retryable_failed 任务
+  --cancel                         安全终止未提交归属的任务（需 --task 或 --batch）
   --verify-only                    只做源/目标内容校验，不上传、不改归属
   --delete-source                  迁移完成后清理源对象（默认保留）
   --confirm-source-delete          删除源对象的第二道确认
@@ -119,6 +120,34 @@ $fromId = (int) ($options['from'] ?? 0);
 $toId = (int) ($options['to'] ?? 0);
 $taskId = (int) ($options['task'] ?? 0);
 $singleId = (int) ($options['id'] ?? 0);
+
+// ---------------------------------------------------------------- cancel
+if (isset($options['cancel'])) {
+    $batchFilter = trim((string) ($options['batch'] ?? ''));
+    if ($taskId <= 0 && $batchFilter === '') {
+        fwrite(STDERR, "安全门：--cancel 必须指定 --task=ID 或 --batch=ID，禁止无范围终止。
+");
+        exit(2);
+    }
+    $cancelFilter = [
+        'id' => $taskId > 0 ? $taskId : 0,
+        'batch' => $batchFilter,
+        'from' => (int) ($options['from'] ?? 0),
+        'to' => (int) ($options['to'] ?? 0),
+        'type' => strtolower(trim((string) ($options['type'] ?? ''))),
+        'limit' => max(1, min(500, (int) ($options['limit'] ?? 200))),
+    ];
+    $applyCancel = isset($options['apply']);
+    $cancelResult = StorageMigrationService::cancelTasks($cancelFilter, $applyCancel);
+    $output = ['mode' => $applyCancel ? 'cancel' : 'cancel-dry-run'] + $cancelResult;
+    fwrite(STDOUT, json_encode($output, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) . "
+");
+    if (!$applyCancel) {
+        fwrite(STDERR, "dry-run：未修改任务状态；确认后加 --apply。
+");
+    }
+    exit(0);
+}
 
 if ($taskId > 0) {
     $task = Db::fetch('SELECT * FROM storage_object_migrations WHERE id = ? LIMIT 1', [$taskId]);

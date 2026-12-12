@@ -5,12 +5,14 @@ namespace App\Controllers\Admin;
 
 use App\Core\Auth;
 use App\Core\Csrf;
+use App\Core\Db;
 use App\Core\Flash;
 use App\Core\HttpException;
 use App\Core\Request;
 use App\Core\Response;
 use App\Core\View;
 use App\Services\StorageBackendService;
+use App\Services\StorageMigrationService;
 use App\Services\StorageRouter;
 use RuntimeException;
 
@@ -33,12 +35,21 @@ final class StorageBackendsController
                 unset($edit['access_key'], $edit['secret_key'], $edit['access_key_encrypted'], $edit['secret_key_encrypted']);
             }
         }
+        $summary = StorageMigrationService::summary();
+        $tasks = Db::fetchAll(
+            'SELECT id, task_key, resource_type, resource_id, component, status, error_code, detail,
+                    attempts, cleanup_attempts, updated_at
+             FROM storage_object_migrations
+             ORDER BY updated_at DESC LIMIT 20'
+        );
         return View::render('admin/storage-backends', [
             'backends' => StorageBackendService::listSafe(),
             'edit' => $edit,
             'providers' => StorageBackendService::providers(),
             'legacyReady' => \App\Core\ObjectStorage::isEnabled(),
             'poolActive' => StorageRouter::hasPool(),
+            'migrationSummary' => $summary,
+            'migrationTasks' => $tasks,
         ]);
     }
 
@@ -91,6 +102,51 @@ final class StorageBackendsController
             Flash::success('连接正常（HTTP ' . (int) $result['http_code'] . '）。');
         } else {
             Flash::error('连接失败：' . $result['message']);
+        }
+        return Response::redirect('/admin/storage-backends');
+    }
+
+    public function retryMigration(Request $request): Response
+    {
+        Csrf::verify($request);
+        $this->guard();
+        $taskId = (int) ($request->post['task_id'] ?? 0);
+        if ($taskId <= 0) {
+            Flash::error('任务 ID 无效。');
+            return Response::redirect('/admin/storage-backends');
+        }
+        $task = Db::fetch('SELECT id FROM storage_object_migrations WHERE id = ? LIMIT 1', [$taskId]);
+        if ($task === null) {
+            Flash::error('迁移任务不存在。');
+            return Response::redirect('/admin/storage-backends');
+        }
+        $result = StorageMigrationService::recover($taskId);
+        if ($result['ok']) {
+            Flash::success('迁移任务已重新推进并完成。');
+        } else {
+            Flash::error('重试未完成：' . (string) ($result['error'] ?? '未知错误') . '，请查看任务状态。');
+        }
+        return Response::redirect('/admin/storage-backends');
+    }
+
+    public function cancelMigration(Request $request): Response
+    {
+        Csrf::verify($request);
+        $this->guard();
+        $taskId = (int) ($request->post['task_id'] ?? 0);
+        if ($taskId <= 0) {
+            Flash::error('任务 ID 无效。');
+            return Response::redirect('/admin/storage-backends');
+        }
+        $result = StorageMigrationService::cancelTasks(['id' => $taskId], true);
+        if ($result['cancelled'] > 0) {
+            Flash::success('迁移任务已安全终止；源对象保留，数据库归属未改变。');
+        } elseif ($result['pending'] > 0) {
+            Flash::success('已登记终止请求，任务将在安全检查点停止。');
+        } elseif ($result['blocked'] > 0) {
+            Flash::error('该任务已提交归属，不能终止；请完成源清理或进入人工核验。');
+        } else {
+            Flash::error('没有可终止的任务。');
         }
         return Response::redirect('/admin/storage-backends');
     }

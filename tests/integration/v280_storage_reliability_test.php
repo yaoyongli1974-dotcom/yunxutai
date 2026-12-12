@@ -459,6 +459,59 @@ test('Provider：能力声明不得把协议仿真当作真实云验证', functi
     check($providers['minio']['unit_tested'] === true, 'MinIO 协议路径应有仿真单测覆盖');
 });
 
+test('迁移：安全终止未提交任务，不提交归属也不删除源', function (): void {
+    $from = v280_backend('cancel-from', (string) getenv('FAKE_S3_ENDPOINT'));
+    $to = v280_backend('cancel-to', (string) getenv('FAKE_S3_ENDPOINT'));
+    $fixture = v280_archive($from, false);
+    $task = StorageMigrationService::ensureTask('archive_file', (int) $fixture['file_id'], 'main', (int) $from['id'], (int) $to['id']);
+    check($task !== [], '终止用例必须创建任务');
+    $cancel = StorageMigrationService::cancelTasks(['id' => (int) $task['id']], true);
+    check($cancel['cancelled'] === 1, '未提交任务应直接进入 cancelled');
+    $row = Db::fetch('SELECT * FROM storage_object_migrations WHERE id = ?', [(int) $task['id']]);
+    check((string) $row['status'] === 'cancelled', '任务状态必须为 cancelled');
+    check((int) Db::value('SELECT storage_backend_id FROM archive_files WHERE id = ?', [(int) $fixture['file_id']]) === (int) $from['id'], '终止后数据库归属不得变化');
+    check(ObjectStorage::headObject($fixture['main'], $from)['status'] === 'exists', '终止后源对象必须保留');
+    $result = StorageMigrationService::processResource('archive_file', (int) $fixture['file_id'], (int) $from['id'], (int) $to['id'], ['batch_id' => 'cancel-test']);
+    check(!$result['ok'] && $result['status'] === 'cancelled' && $result['error'] === 'E_CANCELLED', '已终止任务再次执行必须返回 E_CANCELLED，不得继续上传或提交');
+    check(ObjectStorage::headObject($fixture['main'], $to)['status'] === 'missing', '已终止任务不得继续写入目标');
+    $audits = (int) Db::value(
+        "SELECT COUNT(*) FROM audit_logs WHERE target_type = 'storage_object_migration' AND target_id = ? AND action IN ('storage.backends.task_created','storage.backends.cancelled')",
+        [(int) $task['id']]
+    );
+    check($audits >= 2, '任务创建与终止必须写审计');
+});
+
+test('迁移：运行中任务只登记终止请求，安全检查点停止', function (): void {
+    $from = v280_backend('cancel-lock-from', (string) getenv('FAKE_S3_ENDPOINT'));
+    $to = v280_backend('cancel-lock-to', (string) getenv('FAKE_S3_ENDPOINT'));
+    $fixture = v280_archive($from, false);
+    $task = StorageMigrationService::ensureTask('archive_file', (int) $fixture['file_id'], 'main', (int) $from['id'], (int) $to['id']);
+    Db::update('storage_object_migrations', ['locked_until' => date('Y-m-d H:i:s', time() + 300)], 'id = ?', [(int) $task['id']]);
+    $cancel = StorageMigrationService::cancelTasks(['id' => (int) $task['id']], true);
+    check($cancel['pending'] === 1 && $cancel['cancelled'] === 0, '锁定任务只能登记终止请求');
+    $row = Db::fetch('SELECT * FROM storage_object_migrations WHERE id = ?', [(int) $task['id']]);
+    check($row['cancel_requested_at'] !== null, '必须记录终止请求时间');
+    check((string) $row['status'] === 'pending', '锁定任务不得被外部直接改写状态');
+    Db::update('storage_object_migrations', ['locked_until' => null], 'id = ?', [(int) $task['id']]);
+    $result = StorageMigrationService::processResource('archive_file', (int) $fixture['file_id'], (int) $from['id'], (int) $to['id'], ['batch_id' => 'cancel-lock-test']);
+    check(!$result['ok'] && $result['status'] === 'cancelled', '安全检查点必须停止任务');
+    check((int) Db::value('SELECT storage_backend_id FROM archive_files WHERE id = ?', [(int) $fixture['file_id']]) === (int) $from['id'], '终止后不得提交归属');
+});
+
+test('迁移：已提交归属的任务不得被终止回滚，必须继续清理或人工处理', function (): void {
+    $from = v280_backend('cancel-committed-from', (string) getenv('FAKE_S3_ENDPOINT'));
+    $to = v280_backend('cancel-committed-to', (string) getenv('FAKE_S3_ENDPOINT'));
+    $fixture = v280_archive($from, false);
+    $result = StorageMigrationService::processResource('archive_file', (int) $fixture['file_id'], (int) $from['id'], (int) $to['id'], ['batch_id' => 'cancel-committed']);
+    check($result['ok'], '前置迁移必须成功');
+    $task = v280_task('archive_file', (int) $fixture['file_id'], 'main', (int) $from['id'], (int) $to['id']);
+    check($task !== null && (string) $task['status'] === 'completed', '前置任务应完成');
+    $cancel = StorageMigrationService::cancelTasks(['id' => (int) $task['id']], true);
+    check($cancel['requested'] === 0 && $cancel['blocked'] >= 1, '已提交任务必须计为 blocked');
+    $row = Db::fetch('SELECT * FROM storage_object_migrations WHERE id = ?', [(int) $task['id']]);
+    check((string) $row['status'] === 'completed' && $row['cancel_requested_at'] === null, '已提交任务状态不得被终止篡改');
+});
+
 test('v2.8 夹具清理：不把测试媒体留给备份恢复校验', function (): void {
     $archives = Db::fetchAll("SELECT id FROM archives WHERE title LIKE 'v280-archive-%'");
     foreach ($archives as $archive) {

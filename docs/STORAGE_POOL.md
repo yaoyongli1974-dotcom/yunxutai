@@ -86,6 +86,9 @@ php bin/storage-migrate-backends.php --from=1 --to=2 --apply --limit=50
 php bin/storage-migrate-backends.php --from=1 --to=2 --apply --resume
 php bin/storage-migrate-backends.php --from=1 --to=2 --apply --failed-only --retry
 php bin/storage-migrate-backends.php --verify-only --from=1 --to=2
+# 安全终止未提交归属的任务（必须限定 --task 或 --batch）
+php bin/storage-migrate-backends.php --cancel --task=123 --apply
+php bin/storage-migrate-backends.php --cancel --batch=mig-20261212 --apply
 # 删除源对象必须同时显式确认，且只在归属提交后执行
 php bin/storage-migrate-backends.php --from=1 --to=2 --apply --delete-source --confirm-source-delete
 
@@ -100,13 +103,13 @@ php bin/settings-reencrypt.php --apply
 
 ## 6. 厂商支持矩阵
 
-| provider | 寻址 | 签名 | 状态 |
-| --- | --- | --- | --- |
-| `cos`（腾讯云） | virtual | AWS SigV4 | 已用真实桶验证 PUT/HEAD/DELETE |
-| `s3`（AWS） | virtual | AWS SigV4 | 代码路径一致，未实测 |
-| `minio` | path | AWS SigV4 | 代码路径一致，未实测 |
-| `oss`（阿里云） | virtual | OSS4-HMAC-SHA256 | **未实现，保存/调用会被明确拒绝** |
-| `r2` / `custom` | auto | AWS SigV4 | 未实测 |
+| provider | 寻址 | 签名 | code_supported | 单元测试 | 本地协议仿真 | 真实云验证 | 生产批准 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `cos`（腾讯云） | virtual | AWS SigV4 | 是 | 是 | 是 | **否** | **否** |
+| `s3`（AWS） | virtual | AWS SigV4 | 是 | 是 | 是 | **否** | **否** |
+| `minio` | path | AWS SigV4 | 是 | 是 | 是 | **否** | **否** |
+| `oss`（阿里云） | virtual | OSS4-HMAC-SHA256 | **否（未实现）** | 否 | 否 | 否 | 否 |
+| `r2` / `custom` | auto | AWS SigV4 | 是（协议兼容） | 否 | 否 | **否** | **否** |
 
 阿里云 OSS 的签名算法与 AWS SigV4 不同，选择 `oss` 时系统会抛 `E_PROVIDER_SIGNER_UNSUPPORTED`，避免“看起来配好了但上传失败”。
 
@@ -114,7 +117,8 @@ php bin/settings-reencrypt.php --apply
 
 - 没有自动重平衡：写满后新文件会去下一个后端，旧文件不会自动搬走，需手动执行迁移命令。
 - 没有 multipart 分片上传：单对象上限由 `storage.s3.max_upload_bytes` 控制（默认 512 MiB）。
-- 后端健康巡检需要外部 cron 触发；系统不会自动定时执行。
+- 后端健康巡检、探针残留清理与容量对账需要外部 cron 触发；系统不会自动定时执行。
+- 管理后台展示最近 20 条迁移任务，支持重试与安全终止；批量迁移、verify-only 与源清理仍通过 CLI。
 - 用量统计为实时 SUM，后端数量很多时会有查询开销。
-- `public_cdn_base` 只影响预签名 URL 的 host，不会自动配置 CDN 回源。
+- 私有档案下载始终使用源站 SigV4 预签名，**不会**改用 `public_cdn_base`；该配置仅可用于明确公开的对象，不做私有鉴权绕过。
 - 生产尚未部署存储池；部署需按正式发布流程重新预检、演练与 Gate。
