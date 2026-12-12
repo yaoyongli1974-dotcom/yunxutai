@@ -144,6 +144,7 @@ $bytes = static function (?int $n): string {
                             $taskStatus = (string) $task['status'];
                             $canCancel = in_array($taskStatus, ['pending', 'source_verified', 'target_uploaded', 'target_verified', 'retryable_failed'], true);
                             $canRetry = $taskStatus === 'retryable_failed';
+                            $canResolve = $taskStatus === 'manual_review_required';
                             ?>
                             <tr>
                                 <td>#<?= (int) $task['id'] ?><br><span class="muted small"><?= $e($task['task_key']) ?></span></td>
@@ -161,6 +162,20 @@ $bytes = static function (?int $n): string {
                                             <input type="hidden" name="_token" value="<?= e(Csrf::token()) ?>">
                                             <input type="hidden" name="task_id" value="<?= (int) $task['id'] ?>">
                                             <button type="submit" class="link-button">重试</button>
+                                        </form>
+                                    <?php endif; ?>
+                                    <?php if ($canResolve): ?>
+                                        <form method="post" action="<?= e(url('/admin/storage-backends/migrations/resolve')) ?>" style="display:inline" onsubmit="return confirm('确认已人工核验源/目标对象与数据库归属，重新排队？')">
+                                            <input type="hidden" name="_token" value="<?= e(Csrf::token()) ?>">
+                                            <input type="hidden" name="task_id" value="<?= (int) $task['id'] ?>">
+                                            <input type="hidden" name="resolution" value="requeue">
+                                            <button type="submit" class="link-button">重新排队</button>
+                                        </form>
+                                        <form method="post" action="<?= e(url('/admin/storage-backends/migrations/resolve')) ?>" style="display:inline" onsubmit="return confirm('确认跳过该任务？仅当资源仍在源后端时允许；源对象会保留，数据库归属不变。')">
+                                            <input type="hidden" name="_token" value="<?= e(Csrf::token()) ?>">
+                                            <input type="hidden" name="task_id" value="<?= (int) $task['id'] ?>">
+                                            <input type="hidden" name="resolution" value="skip">
+                                            <button type="submit" class="link-button">标记跳过</button>
                                         </form>
                                     <?php endif; ?>
                                     <?php if ($canCancel): ?>

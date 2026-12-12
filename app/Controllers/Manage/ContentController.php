@@ -254,10 +254,13 @@ final class ContentController
             }
         }
         $backend = null;
-        if (\App\Services\StorageRouter::hasPool()) {
-            $backend = \App\Services\StorageRouter::pick(max(1, $incomingBytes));
+        $hasPool = \App\Services\StorageRouter::hasPool();
+        if ($hasPool) {
+            // 复用本地上传配额预留做后端容量预留，避免 pick() 的 TOCTOU 超卖。
+            $backend = \App\Services\StorageRouter::reserve($reservationKey, max(1, $incomingBytes));
             if ($backend === null) {
                 Storage::delete($stored['disk_path']);
+                \App\Services\StorageRouter::releaseBackend($reservationKey);
                 StorageQuotaService::releaseReservation($reservationKey, 'pool_full');
                 throw new \App\Core\HttpException(413, '存储池容量不足，请联系管理员扩容');
             }
@@ -273,6 +276,9 @@ final class ContentController
             }
             if (!empty($stored['transcoded_disk_path'])) {
                 Storage::delete((string) $stored['transcoded_disk_path']);
+            }
+            if ($hasPool) {
+                \App\Services\StorageRouter::releaseBackend($reservationKey);
             }
             StorageQuotaService::releaseReservation($reservationKey, 'mode_invalid');
             throw $e;
@@ -296,6 +302,9 @@ final class ContentController
             }
             if (!empty($stored['transcoded_disk_path'])) {
                 Storage::delete((string) $stored['transcoded_disk_path']);
+            }
+            if ($hasPool) {
+                \App\Services\StorageRouter::releaseBackend($reservationKey);
             }
             StorageQuotaService::releaseReservation($reservationKey, 'db_failed');
             throw $e;

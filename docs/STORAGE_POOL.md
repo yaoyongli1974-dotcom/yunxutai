@@ -45,6 +45,8 @@ v2.8 起，云叙台支持把多个对象存储后端组成一个“存储池”
 - 删除由 `ArchiveDeletionService` 编排：本地、远端、数据库记录、容量四者一致后才删除行；远端 `unknown/failed` 进入可重试状态。
 - 上传时远端同步失败会记录 `remote_sync_status=pending`，由 `bin/archive-cleanup.php` 启动时的 `StorageSyncService::retryPending()` 重试（含原始副本）。后端记录缺失的文件会被跳过并保留状态，等待人工修复。
 - 跨后端迁移使用持久状态机 `storage_object_migrations`：`pending → source_verified → target_uploaded → target_verified → metadata_committed → [source_cleanup_pending] → completed`，失败进入 `retryable_failed`，无法判定时进入 `manual_review_required`。主档案与原始副本各自独立任务，任一组件失败都不会提交归属或清理源对象。
+- `manual_review_required` 不会自动重试。人工核验源/目标对象与数据库归属后，可在后台任务面板选择“重新排队”或“标记跳过”；CLI 同等操作见第 5 节。`skip` 仅在资源仍归属源后端时允许，会保留源对象且不改变数据库归属。
+- `--resume` 只推进已存在任务，**不会**重置 `retryable_failed`；需要重试失败任务时加 `--retry`。已持久化为 `source_cleanup_pending` 的任务在 `--resume` 时会继续清理源对象，不会假报完成。
 - 目标对象完整性一律通过流式 GET 回读并计算 SHA-256 校验，不把 S3 ETag 当作内容摘要。
 - 私有档案下载始终使用源站 SigV4 预签名地址，**不经过 CDN**；`public_cdn_base` 不得用于私有资料，避免 CDN 缓存/日志绕过应用鉴权。
 
@@ -89,6 +91,9 @@ php bin/storage-migrate-backends.php --verify-only --from=1 --to=2
 # 安全终止未提交归属的任务（必须限定 --task 或 --batch）
 php bin/storage-migrate-backends.php --cancel --task=123 --apply
 php bin/storage-migrate-backends.php --cancel --batch=mig-20261212 --apply
+# 人工核验后处置 manual_review_required（必须 --task + --confirm-manual-review + --apply）
+php bin/storage-migrate-backends.php --resolve-manual-review=requeue --task=123 --confirm-manual-review --apply
+php bin/storage-migrate-backends.php --resolve-manual-review=skip --task=123 --confirm-manual-review --apply
 # 删除源对象必须同时显式确认，且只在归属提交后执行
 php bin/storage-migrate-backends.php --from=1 --to=2 --apply --delete-source --confirm-source-delete
 
@@ -100,6 +105,8 @@ php bin/storage-migrate.php --orphans
 php bin/settings-reencrypt.php --check
 php bin/settings-reencrypt.php --apply
 ```
+
+`storage-reconcile.php` 发现 orphan/missing/size mismatch 等异常时退出码为 1；`--strict` 会把仍在途的对象也视为异常；参数或后端错误退出码为 2。`--output` 写入的是本地 JSON 报告，不会修改远端对象。
 
 ## 6. 厂商支持矩阵
 
@@ -121,4 +128,6 @@ php bin/settings-reencrypt.php --apply
 - 管理后台展示最近 20 条迁移任务，支持重试与安全终止；批量迁移、verify-only 与源清理仍通过 CLI。
 - 用量统计为实时 SUM，后端数量很多时会有查询开销。
 - 私有档案下载始终使用源站 SigV4 预签名，**不会**改用 `public_cdn_base`；该配置仅可用于明确公开的对象，不做私有鉴权绕过。
+- `bin/backup.php` 只归档本地 `storage/uploads` 与核验材料，**不包含对象存储桶内独有对象**。执行 `--delete-source` 后桶可能成为唯一副本，必须提前为桶启用版本控制/跨区复制/独立备份；备份命令检测到 active/draining 后端时会输出警告。
+- 回滚顺序：先把后端置为 `draining` 停止新写入，确认 `storage_object_migrations` 中没有 `metadata_committed`/`source_cleanup_pending` 的在途任务，再回滚代码并按迁移文件注释执行 SQL 回滚；禁止在存在已提交归属任务时直接回滚表结构。
 - 生产尚未部署存储池；部署需按正式发布流程重新预检、演练与 Gate。

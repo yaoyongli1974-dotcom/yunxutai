@@ -415,6 +415,7 @@ $router->post('/admin/storage-backends/status/{id}', [AdminStorageBackendsContro
 $router->post('/admin/storage-backends/delete/{id}', [AdminStorageBackendsController::class, 'delete'], ['admin']);
 $router->post('/admin/storage-backends/migrations/retry', [AdminStorageBackendsController::class, 'retryMigration'], ['admin']);
 $router->post('/admin/storage-backends/migrations/cancel', [AdminStorageBackendsController::class, 'cancelMigration'], ['admin']);
+$router->post('/admin/storage-backends/migrations/resolve', [AdminStorageBackendsController::class, 'resolveMigration'], ['admin']);
 
 // 机构独立工作台与公开品牌页
 $router->get('/institution', [InstitutionPortalController::class, 'index'], ['auth']);
