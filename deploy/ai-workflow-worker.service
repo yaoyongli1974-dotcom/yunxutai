@@ -5,7 +5,10 @@ After=network.target mysql.service
 [Service]
 Type=simple
 WorkingDirectory=/opt/1panel/www/sites/yunxutai.cn/jidian
-ExecStart=/usr/bin/php bin/ai-workflow-worker.php --limit=5 --max-runtime=300
+# PID 文件必须由与 bin/production-preflight.php 相同的 PID 命名空间写入，
+# 否则生产预检的 queue_worker 检查会因看不到进程而判 FAIL。
+PIDFile=/opt/1panel/www/sites/yunxutai.cn/jidian/storage/runtime/ai-workflow-worker.pid
+ExecStart=/usr/bin/php bin/ai-workflow-worker.php --limit=5 --max-runtime=86400
 Restart=always
 RestartSec=5
 KillSignal=SIGTERM

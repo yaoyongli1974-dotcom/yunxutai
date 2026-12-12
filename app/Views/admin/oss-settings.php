@@ -26,7 +26,7 @@ $secretMeta = static function (string $prefix) use ($cfg): string {
     if (empty($cfg[$prefix . '_set'])) {
         return '未配置';
     }
-    return '已配置（来自' . (string) $cfg[$prefix . '_from'] . ' · ****' . (string) $cfg[$prefix . '_tail'] . '）';
+    return '已配置（来自' . (string) $cfg[$prefix . '_from'] . ' · ****' . (string) ($cfg[$prefix . '_tail'] ?? '') . '）';
 };
 ?>
 <section class="section">

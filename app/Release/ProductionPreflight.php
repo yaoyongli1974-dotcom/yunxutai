@@ -45,8 +45,15 @@ final class ProductionPreflight
         $workerPidFile = (string) ($context['worker_pid_file'] ?? '');
         if ($workerPidFile !== '' && is_file($workerPidFile)) {
             $pid = (int) trim((string) file_get_contents($workerPidFile));
+            // 容器内的 /proc 看不到宿主机 PID，posix_kill 也只作用于本 PID 命名空间。
+            // 因此：PID 文件必须由“与预检同一 PID 命名空间”的受控启动脚本写入，
+            // 只认 /proc 存活事实；看不到就如实 FAIL，绝不把外部 PID 当成存活。
             $alive = $pid > 0 && is_dir('/proc/' . $pid);
-            $add('queue_worker', $alive ? 'PASS' : 'FAIL', 'Worker PID ' . $pid . ($alive ? ' 存活' : ' 不存在'));
+            $hint = '';
+            if (!$alive && $pid > 0) {
+                $hint = '；PID 文件与预检不在同一 PID 命名空间时请改用 deploy/ai-workflow-worker.sh 在容器内启动';
+            }
+            $add('queue_worker', $alive ? 'PASS' : 'FAIL', 'Worker PID ' . $pid . ($alive ? ' 存活' : ' 不存在' . $hint));
         } else {
             $add('queue_worker', 'NOT_VERIFIED', '未提供受控 Worker PID 文件，无法在本地/CI 验证常驻队列状态');
         }

@@ -221,8 +221,10 @@ final class OssSettingsController
                 'presign_ttl' => (int) config('storage.s3.presign_ttl', 300),
                 'access_key_set' => $accessKey !== '',
                 'access_key_from' => Settings::get('storage.s3.access_key') !== null ? '后台设置' : '环境变量',
+                'access_key_tail' => $accessKey !== '' ? substr($accessKey, -4) : '',
                 'secret_key_set' => $secretKey !== '',
                 'secret_key_from' => Settings::get('storage.s3.secret_key') !== null ? '后台设置' : '环境变量',
+                'secret_key_tail' => $secretKey !== '' ? substr($secretKey, -4) : '',
             ],
         ];
     }
