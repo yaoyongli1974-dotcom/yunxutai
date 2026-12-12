@@ -496,7 +496,8 @@ final class Storage
                 'driver' => 'local',
                 'remote_sync_status' => self::REMOTE_LOCAL_ONLY,
                 'object_key' => null,
-                'backend_id' => $backend !== null ? (int) $backend['id'] : null,
+                // 未实际写入对象存储时不得归属后端，否则容量核算会向空桶计费。
+                'backend_id' => null,
                 'error' => null,
             ];
         }
@@ -515,7 +516,8 @@ final class Storage
                 'driver' => 'local',
                 'remote_sync_status' => 'pending',
                 'object_key' => null,
-                'backend_id' => $backend !== null ? (int) $backend['id'] : null,
+                // 失败时不得把文件记到该后端，否则容量核算会向空桶计费并阻断后续迁移。
+                'backend_id' => null,
                 'error' => mb_substr($e->getMessage(), 0, 200),
             ];
         }

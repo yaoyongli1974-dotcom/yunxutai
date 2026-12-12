@@ -152,7 +152,10 @@ if ($skipped === null) {
 }
 
 // 必须出现的测试日志章节标记；缺失不视为通过。
-$requiredMarkers = ['云叙台 · 集成测试', '[v2.1.6 专项测试]', '[v2.1.7 专项测试]', '[v2.1.8 专项测试]', '通过：'];
+$requiredMarkers = [
+    '云叙台 · 集成测试', '[v2.1.6 专项测试]', '[v2.1.7 专项测试]', '[v2.1.8 专项测试]',
+    '[v2.1.8 生产门禁专项测试]', '[v2.8 存储池专项测试]', '[v2.8 存储可靠性专项测试]', '通过：',
+];
 $requiredMarkersPresent = [];
 foreach ($requiredMarkers as $marker) {
     if (str_contains($logContent, $marker)) {

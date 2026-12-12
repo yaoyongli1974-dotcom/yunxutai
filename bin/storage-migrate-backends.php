@@ -45,6 +45,7 @@ if (PHP_SAPI !== 'cli') {
 $options = getopt('', [
     'from::', 'to::', 'type::', 'limit::', 'id::', 'task::', 'batch::',
     'apply', 'dry-run', 'resume', 'retry', 'verify-only', 'status', 'failed-only', 'cancel',
+    'resolve-manual-review::', 'confirm-manual-review',
     'delete-source', 'confirm-source-delete', 'allow-over-capacity', 'help', 'json',
 ]);
 
@@ -64,6 +65,9 @@ if (isset($options['help'])) {
   --retry                          先把 retryable_failed 重置为 pending 再推进
   --failed-only                    只处理 retryable_failed 任务
   --cancel                         安全终止未提交归属的任务（需 --task 或 --batch）
+  --resolve-manual-review=requeue|skip
+                                   人工核验后处置 manual_review_required 任务（需 --task）
+  --confirm-manual-review          人工处置的第二道确认（必须与 --apply 同时使用）
   --verify-only                    只做源/目标内容校验，不上传、不改归属
   --delete-source                  迁移完成后清理源对象（默认保留）
   --confirm-source-delete          删除源对象的第二道确认
@@ -147,6 +151,26 @@ if (isset($options['cancel'])) {
 ");
     }
     exit(0);
+}
+
+// ---------------------------------------------------------------- manual review resolution
+if (isset($options['resolve-manual-review'])) {
+    $resolution = strtolower(trim((string) $options['resolve-manual-review']));
+    if (!in_array($resolution, ['requeue', 'skip'], true)) {
+        fwrite(STDERR, "--resolve-manual-review 仅支持 requeue|skip。\n");
+        exit(2);
+    }
+    if ($taskId <= 0) {
+        fwrite(STDERR, "安全门：--resolve-manual-review 必须指定 --task=ID。\n");
+        exit(2);
+    }
+    if (!isset($options['confirm-manual-review']) || !isset($options['apply'])) {
+        fwrite(STDERR, "安全门：人工处置必须同时提供 --confirm-manual-review 与 --apply。\n");
+        exit(2);
+    }
+    $result = StorageMigrationService::resolveManualReview($taskId, $resolution, null);
+    fwrite(STDOUT, json_encode(['mode' => 'resolve-manual-review', 'resolution' => $resolution] + $result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) . "\n");
+    exit($result['ok'] ? 0 : 1);
 }
 
 if ($taskId > 0) {

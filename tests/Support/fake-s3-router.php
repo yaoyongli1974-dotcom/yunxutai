@@ -95,7 +95,7 @@ if ($method === 'GET' && $key === '' && isset($_GET['list-type'])) {
 }
 
 if ($method === 'PUT') {
-    if ($fail('__fake_fail_put__')) {
+    if ($fail('__fake_fail_put__') || is_file($root . '/__fail_put_all__')) {
         $send(500, [], 'injected put failure');
         exit;
     }

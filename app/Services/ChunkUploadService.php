@@ -222,6 +222,7 @@ final class ChunkUploadService
         try {
             $result = self::completeClaimed($user, $uid);
         } catch (\Throwable $e) {
+            StorageRouter::releaseBackend('chunk:' . $uid);
             Db::update('chunk_upload_sessions', [
                 'status' => 'uploading',
                 'expires_at' => date('Y-m-d H:i:s', time() + 86400),
@@ -335,9 +336,12 @@ final class ChunkUploadService
                 $transcoded = MediaProcessingService::transcodeVideoForMobile($finalAbs);
             }
             $backend = null;
-            if (StorageRouter::hasPool()) {
-                $backend = StorageRouter::pick(max(1, $actualSize));
+            $hasPool = StorageRouter::hasPool();
+            if ($hasPool) {
+                // 复用 init 阶段建立的配额预留（chunk:$uid），原子预留后端容量。
+                $backend = StorageRouter::reserve('chunk:' . $uid, max(1, $actualSize));
                 if ($backend === null) {
+                    StorageRouter::releaseBackend('chunk:' . $uid);
                     throw new HttpException(413, '存储池容量不足，请联系管理员扩容');
                 }
             }
@@ -391,6 +395,7 @@ final class ChunkUploadService
         $row = self::loadOwnedSession($user, $uid);
         if (in_array((string) $row['status'], ['uploading', 'completing'], true)) {
             Db::update('chunk_upload_sessions', ['status' => 'aborted'], 'upload_uid = ?', [$uid]);
+            StorageRouter::releaseBackend('chunk:' . $uid);
             StorageQuotaService::releaseReservation('chunk:' . $uid, 'aborted');
             self::removeDir(self::chunkDir($uid));
         }

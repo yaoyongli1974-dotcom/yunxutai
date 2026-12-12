@@ -165,6 +165,7 @@ final class ArchiveStorageService
         $size = (int) $stored['size_bytes'];
         $backend = null;
         $sync = null;
+        $lastCandidate = null;
         if (StorageRouter::hasPool()) {
             $excluded = [];
             while (true) {
@@ -172,19 +173,23 @@ final class ArchiveStorageService
                 if ($candidate === null) {
                     break;
                 }
+                $lastCandidate = $candidate;
                 $attempt = self::syncStored($stored, $candidate);
-                $backend = $candidate;
-                $sync = $attempt;
+                $sync = $attempt; // 仅用于错误信息；成功后再把 candidate 记为最终归属
                 if ($attempt['processed_ok'] === true) {
                     // 处理后的文件已写入该后端；原始副本若失败只进入 pending 重试，绝不换后端重复写入。
+                    $backend = $candidate;
                     break;
                 }
                 StorageRouter::releaseBackend($reservationKey);
                 $excluded[] = (int) $candidate['id'];
             }
-            if ($sync === null) {
-                self::compensate($stored, null, null);
-                throw new HttpException(413, '存储池容量不足，暂时无法保存该文件，请清理旧文件或增加存储后端。');
+            // 所有候选后端都失败（或没有候选）时必须失败关闭：回滚本地文件、释放容量预留，
+            // 绝不把文件记到从未成功写入的后端，也不向用户返回成功。
+            if ($backend === null || $sync === null || ($sync['processed_ok'] ?? false) !== true) {
+                StorageRouter::releaseBackend($reservationKey);
+                self::compensate($stored, $stored['disk_path'], $lastCandidate);
+                throw new HttpException(413, '存储池暂时无法写入该文件，已回滚本次上传；请稍后重试或联系管理员检查存储后端。');
             }
         } else {
             $sync = self::syncStored($stored, null);

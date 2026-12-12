@@ -130,6 +130,20 @@ try {
             run(['tar', '-czf', $target . '/verifications.tar.gz', '-C', BASE_PATH . '/storage', 'verifications'], getenv());
             echo "  核验材料已归档：" . filesize($target . '/verifications.tar.gz') . " 字节（含敏感个人信息，必须加密保管）\n";
         }
+
+        // v2.8：对象存储中的独有对象不在本地 uploads 归档内。执行过 --delete-source 后，
+        // 远端桶可能成为唯一副本，必须依赖桶版本/复制/备份，不能把本备份当作完整灾备。
+        try {
+            $poolBackends = (int) Db::value(
+                "SELECT COUNT(*) FROM storage_backends WHERE status IN ('active','draining')"
+            );
+        } catch (\Throwable $e) {
+            $poolBackends = 0;
+        }
+        if ($poolBackends > 0) {
+            echo "  警告：检测到 {$poolBackends} 个对象存储后端；本备份只包含本地 uploads，不包含远端桶对象。\n";
+            echo "        若迁移时使用过 --delete-source，请确认桶已启用版本控制/跨区复制/独立备份，否则备份不完整。\n";
+        }
     }
 
     // 统一备份对象清单（专项 F）：列明数据库、用户上传、核验材料、AI 产物与资产元数据。

@@ -197,6 +197,13 @@ final class StorageMigrationService
             return ['ok' => $ok, 'status' => $ok ? 'target_verified' : 'retryable_failed', 'error' => $ok ? null : 'E_VERIFY_FAILED', 'components' => $components];
         }
 
+        // 人工跳过是终态：不再推进该资源，避免把未迁移组件误当成可提交归属。
+        foreach ($components as $result) {
+            if ((string) $result['status'] === 'skipped') {
+                return ['ok' => false, 'status' => 'skipped', 'error' => 'E_COMPONENT_SKIPPED', 'components' => $components];
+            }
+        }
+
         // 只有所有组件都达到 target_verified/metadata_committed/completed 才允许提交归属。
         $allVerified = true;
         foreach ($components as $result) {
@@ -210,13 +217,22 @@ final class StorageMigrationService
         }
 
         // 安全终止：提交归属前必须重新检查终止请求，绝不能在上传完成后继续写归属或删源。
+        // 只有尚未提交归属的任务才响应终止；已提交/待清理任务必须继续完成清理，避免源对象泄漏。
+        $preCommitStatuses = ['pending', 'source_verified', 'target_uploaded', 'target_verified', 'retryable_failed'];
         foreach ($components as $name => $result) {
             $task = Db::fetch(
                 'SELECT id, status, cancel_requested_at FROM storage_object_migrations WHERE task_key = ? LIMIT 1',
                 [self::taskKey($type, $resourceId, (string) $name, $fromId, $toId)]
             );
-            if ($task !== null && ((string) $task['status'] === 'cancelled' || $task['cancel_requested_at'] !== null)) {
-                self::cancelTask((int) $task['id'], '提交归属前收到终止请求');
+            if ($task === null) {
+                continue;
+            }
+            $taskStatus = (string) $task['status'];
+            if ($taskStatus === 'cancelled'
+                || (in_array($taskStatus, $preCommitStatuses, true) && $task['cancel_requested_at'] !== null)) {
+                if ($taskStatus !== 'cancelled') {
+                    self::cancelTask((int) $task['id'], '提交归属前收到终止请求');
+                }
                 return [
                     'ok' => false,
                     'status' => 'cancelled',
@@ -247,15 +263,29 @@ final class StorageMigrationService
             $commitStatus = 'committed';
         }
 
-        if ($deleteSource) {
+        // 源清理请求可能来自本次 --delete-source，也可能来自此前已持久化的清理状态。
+        // 后一种情况必须继续推进清理，绝不能因为本次没带 --delete-source 就假报 completed。
+        $cleanupRequested = $deleteSource;
+        $taskRows = [];
+        foreach ($components as $name => $result) {
+            $task = Db::fetch(
+                'SELECT * FROM storage_object_migrations WHERE task_key = ? LIMIT 1',
+                [self::taskKey($type, $resourceId, (string) $name, $fromId, $toId)]
+            );
+            if ($task === null) {
+                continue;
+            }
+            $taskRows[$name] = $task;
+            if ((string) ($task['source_cleanup_status'] ?? 'not_requested') !== 'not_requested') {
+                $cleanupRequested = true;
+            }
+        }
+
+        if ($cleanupRequested) {
             $cleanup = [];
             $ok = true;
-            foreach ($components as $name => $result) {
-                $task = Db::fetch(
-                    'SELECT * FROM storage_object_migrations WHERE task_key = ? LIMIT 1',
-                    [self::taskKey($type, $resourceId, (string) $name, $fromId, $toId)]
-                );
-                if ($task === null) {
+            foreach ($taskRows as $name => $task) {
+                if (!$deleteSource && (string) $task['source_cleanup_status'] === 'not_requested') {
                     continue;
                 }
                 $cleanup[$name] = self::cleanupTask((int) $task['id']);
@@ -522,9 +552,8 @@ final class StorageMigrationService
             return ['ok' => false, 'status' => 'running', 'error' => 'E_TASK_LOCKED'];
         }
         try {
-            if ($task['cancel_requested_at'] !== null) {
-                return ['ok' => false, 'status' => (string) $task['status'], 'error' => 'E_CANCELLED'];
-            }
+            // 归属一旦提交，终止请求不再生效：必须继续完成源清理，否则源对象会永久泄漏。
+            // 未提交任务的终止由 cancelTasks / 提交前安全检查点负责。
             // 删除前先确认目标仍然完整；目标不可读时绝不删除源。
             $target = StorageBackendService::find((int) $task['target_backend_id']);
             if ($target === null) {
@@ -665,6 +694,81 @@ final class StorageMigrationService
     }
 
     /**
+     * 人工核验后显式处置 manual_review_required 任务。
+     *
+     * - requeue：清空错误/锁/终止请求，回到 pending，等待下一次 resume/retry；
+     * - skip：仅当资源归属仍在源后端时允许，标记 skipped 并保留源对象，避免误判为已迁移。
+     *
+     * @return array{ok:bool,status:string,error:?string}
+     */
+    public static function resolveManualReview(int $taskId, string $resolution, ?int $actorId = null): array
+    {
+        $resolution = strtolower(trim($resolution));
+        if (!in_array($resolution, ['requeue', 'skip'], true)) {
+            return ['ok' => false, 'status' => 'manual_review_required', 'error' => 'E_RESOLUTION_INVALID'];
+        }
+        $task = Db::fetch('SELECT * FROM storage_object_migrations WHERE id = ? LIMIT 1', [$taskId]);
+        if ($task === null) {
+            return ['ok' => false, 'status' => 'manual_review_required', 'error' => 'E_TASK_MISSING'];
+        }
+        if ((string) $task['status'] !== 'manual_review_required') {
+            return ['ok' => false, 'status' => (string) $task['status'], 'error' => 'E_NOT_MANUAL_REVIEW'];
+        }
+
+        if ($resolution === 'skip') {
+            $type = (string) $task['resource_type'];
+            if (in_array($type, ['archive_file', 'media'], true)) {
+                $resource = self::resourceRow($type, (int) $task['resource_id']);
+                $fromId = (int) $task['source_backend_id'];
+                $current = $resource === null || $resource['storage_backend_id'] === null
+                    ? null
+                    : (int) $resource['storage_backend_id'];
+                if ($resource === null || $current !== $fromId) {
+                    return ['ok' => false, 'status' => 'manual_review_required', 'error' => 'E_OWNERSHIP_COMMITTED'];
+                }
+            }
+            $affected = Db::update('storage_object_migrations', [
+                'status' => 'skipped',
+                'error_code' => null,
+                'detail' => '人工核验后标记跳过；源对象保留',
+                'locked_until' => null,
+                'cancel_requested_at' => null,
+                'completed_at' => date('Y-m-d H:i:s'),
+            ], "id = ? AND status = 'manual_review_required'", [$taskId]);
+            if ($affected !== 1) {
+                return ['ok' => false, 'status' => 'manual_review_required', 'error' => 'E_STATE_CHANGED'];
+            }
+            Audit::log('storage.backends.manual_review_skipped', 'storage_object_migration', $taskId, [
+                'resource_type' => (string) $task['resource_type'],
+                'resource_id' => (int) $task['resource_id'],
+                'component' => (string) $task['component'],
+                'from_backend' => (int) $task['source_backend_id'],
+                'to_backend' => (int) $task['target_backend_id'],
+            ], $actorId);
+            return ['ok' => true, 'status' => 'skipped', 'error' => null];
+        }
+
+        $affected = Db::update('storage_object_migrations', [
+            'status' => 'pending',
+            'error_code' => null,
+            'detail' => '人工核验后重新排队',
+            'locked_until' => null,
+            'cancel_requested_at' => null,
+        ], "id = ? AND status = 'manual_review_required'", [$taskId]);
+        if ($affected !== 1) {
+            return ['ok' => false, 'status' => 'manual_review_required', 'error' => 'E_STATE_CHANGED'];
+        }
+        Audit::log('storage.backends.manual_review_requeued', 'storage_object_migration', $taskId, [
+            'resource_type' => (string) $task['resource_type'],
+            'resource_id' => (int) $task['resource_id'],
+            'component' => (string) $task['component'],
+            'from_backend' => (int) $task['source_backend_id'],
+            'to_backend' => (int) $task['target_backend_id'],
+        ], $actorId);
+        return ['ok' => true, 'status' => 'pending', 'error' => null];
+    }
+
+    /**
      * 请求安全终止迁移任务。
      *
      * 只允许终止尚未提交数据库归属的任务；已提交归属的任务必须继续完成清理或人工处理。
@@ -728,7 +832,7 @@ final class StorageMigrationService
                 Db::update('storage_object_migrations', [
                     'cancel_requested_at' => $now,
                     'detail' => '已登记终止请求，等待安全检查点',
-                ], 'id = ?', [$id]);
+                ], "id = ? AND status IN ('pending','source_verified','target_uploaded','target_verified','retryable_failed')", [$id]);
                 $result['pending']++;
                 continue;
             }
@@ -751,8 +855,9 @@ final class StorageMigrationService
         if ($row['cancel_requested_at'] === null) {
             return false;
         }
-        if (in_array((string) $row['status'], ['metadata_committed', 'source_cleanup_pending'], true)) {
-            return true;
+        // 归属提交后终止请求不再生效：必须继续完成源清理，避免源对象泄漏。
+        if (in_array((string) $row['status'], ['metadata_committed', 'source_cleanup_pending', 'completed'], true)) {
+            return false;
         }
         self::cancelTask($taskId, '安全检查点收到终止请求');
         return true;

@@ -151,6 +151,31 @@ final class StorageBackendsController
         return Response::redirect('/admin/storage-backends');
     }
 
+    public function resolveMigration(Request $request): Response
+    {
+        Csrf::verify($request);
+        $this->guard();
+        $taskId = (int) ($request->post['task_id'] ?? 0);
+        $resolution = strtolower(trim((string) ($request->post['resolution'] ?? '')));
+        if ($taskId <= 0 || !in_array($resolution, ['requeue', 'skip'], true)) {
+            Flash::error('任务或处置方式无效。');
+            return Response::redirect('/admin/storage-backends');
+        }
+        $result = StorageMigrationService::resolveManualReview(
+            $taskId,
+            $resolution,
+            (int) (Auth::user()['id'] ?? 0)
+        );
+        if ($result['ok']) {
+            Flash::success($resolution === 'requeue'
+                ? '任务已重新排队，将在下一次恢复时继续。'
+                : '任务已标记跳过；源对象保留，数据库归属未改变。');
+        } else {
+            Flash::error('处置失败：' . (string) ($result['error'] ?? '未知错误'));
+        }
+        return Response::redirect('/admin/storage-backends');
+    }
+
     private function guard(): void
     {
         if (!Auth::isAdmin()) {
