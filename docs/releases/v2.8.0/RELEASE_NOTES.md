@@ -7,9 +7,9 @@ v2.8.0 为**存储可靠性与迁移安全专项**，全部改动已合入 `main
 | 项 | 值 |
 | --- | --- |
 | 代码版本 | `v2.8.0`（`app/bootstrap.php` `APP_VERSION`、`config.php`、`.env.example` 一致） |
-| 最新已发布正式版 | `v2.7.1` |
-| 发布状态 | 尚未发布（未创建 `v2.8.0` tag / Release） |
-| 生产部署 | 已部署到 `yunxutai.cn`（仅本地存储；跨后端迁移未启用） |
+| 发布状态 | **已发布**：tag `v2.8.0` = `07229ec`，GitHub Release 由 `release-authorization` 工作流依据 GO 门禁报告自动创建 |
+| GO 门禁证据 | CI run `48968114738`（`workflow_dispatch`，profile=full），17 项检查全 PASS，`release_authorized=true` |
+| 生产部署 | 已部署到 `yunxutai.cn`（`07229ec`，仅本地存储；跨后端迁移未启用） |
 
 ## 2. 交付内容
 
@@ -47,12 +47,13 @@ v2.8.0 为**存储可靠性与迁移安全专项**，全部改动已合入 `main
 - **`public_cdn_base` 仅保存未生效**：后台字段当前不驱动预签名链接。
 - 迁移进度条、媒体远端删除重试等体验项仍为后续工作。
 
-## 4. 发版路径
+## 4. 发版记录
 
-取得 `v2.8.0` 正式 Release 需要：
+`v2.8.0` 已按受控流程完成发布，过程留痕如下：
 
-1. 在受保护分支 `workflow_dispatch(profile=full)`，提供已批准变更单、审批与演练窗口、生产预检报告 JSON、`release_tag=v2.8.0`，并批准 `production-gate` environment。
-2. 该 run 产出四矩阵、容量长跑（≥2 份 1000 任务 / 8 worker）、崩溃恢复、备份恢复证据，并签发 HMAC 签名演练证据，门禁输出 `GO`。
-3. 创建 `v2.8.0` tag 指向该 run 的 SHA，再 `workflow_dispatch` `release-authorization.yml` 并传入 `tag` 与 `gate_run_id`。
+1. 在 `main` 上 `workflow_dispatch(profile=full)`（run `48968114738`），提供变更单 `CR-PROD-20261212-001`、审批与演练窗口、绑定 `07229ec` 的生产预检报告 JSON、`release_tag=v2.8.0`。
+2. 该 run 产出四矩阵、容量长跑（≥2 份 1000 任务 / 8 worker）、崩溃恢复、备份恢复证据，并由 `production-gate` environment 注入的密钥签发 HMAC 演练证据，门禁输出 `GO`（17/17 PASS）。
+3. 创建 `v2.8.0` tag 指向 `07229ec`，`workflow_dispatch` `release-authorization.yml`（run `48971130270`）传入 `tag=v2.8.0` 与 `gate_run_id=48968114738`，工作流复验授权后自动创建 Release。
+4. 生产部署同步到 `07229ec`，生产预检 14 项全 PASS。
 
 本仓库不提供、也不接受任何伪造或代签的审批／演练证据。
