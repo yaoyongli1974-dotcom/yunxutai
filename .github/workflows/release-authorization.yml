@@ -2,7 +2,12 @@ name: release-authorization
 
 # v2.7.1 / YXT-275：正式 Release 只能由绑定同一 Commit、同一 Tag、同一次 Gate 运行且
 # verdict=GO、production_ready=true、release_authorized=true 的报告授权创建。
-# 任何已发布 Release 若无法通过同样的校验，由 audit 任务标记为违规并以失败退出。
+# v2.8.0：审计/授权校验改为与创建 job 同一套绑定（head_sha + event + path + 版本）,
+# 以显式 run id 复验标签页“人工编辑 Release 说明”不会绕过门禁。
+#
+# 注意：仅在“已经由本工作流授权创建”的 Release 上发布编辑事件时，
+# 若近期仍存在绑定该 tag 的 GO Gate 运行，则放行该编辑；否则按未授权发布失败。
+# 因此本工作流不能仅靠 Release 正文判定，必须校验同一 SHA 的 GO 报告仍然存在。
 
 on:
   release:
@@ -39,20 +44,26 @@ jobs:
           SHA="$(git rev-parse HEAD)"
           echo "audit release tag=$TAG sha=$SHA"
           RUN_ID=""
-          for CANDIDATE in $(gh api "repos/${{ github.repository }}/actions/runs?per_page=100" \
-            --jq ".workflow_runs[] | select(.head_sha==\"$SHA\" and .event==\"workflow_dispatch\" and .path==\".github/workflows/ci.yml\") | .id" | sort -r); do
-            rm -rf gate && mkdir -p gate
-            if ! gh run download "$CANDIDATE" -n release-gate-report-v218 -D gate 2>/dev/null; then
-              continue
-            fi
-            CANDIDATE_VERDICT="$(php -r '$g=json_decode(file_get_contents("gate/release-gate.json"),true); echo is_array($g)?($g["verdict"]??""):"";')"
-            if [ "$CANDIDATE_VERDICT" = "GO" ]; then
-              RUN_ID="$CANDIDATE"
-              break
-            fi
+          # 分页遍历，避免高频仓推送把 Gate 运行挤出前 100 条（v2.8.0）。
+          for PAGE in 1 2 3 4 5; do
+            CANDIDATES="$(gh api "repos/${{ github.repository }}/actions/runs?per_page=100&event=workflow_dispatch&page=$PAGE" \
+              --jq ".workflow_runs[] | select(.head_sha==\"$SHA\" and .path==\".github/workflows/ci.yml\") | .id" 2>/dev/null || true)"
+            [ -n "$CANDIDATES" ] || continue
+            for CANDIDATE in $(echo "$CANDIDATES" | sort -r); do
+              rm -rf gate && mkdir -p gate
+              if ! gh run download "$CANDIDATE" -n release-gate-report-v218 -D gate 2>/dev/null; then
+                continue
+              fi
+              CANDIDATE_VERDICT="$(php -r '$g=json_decode(file_get_contents("gate/release-gate.json"),true); echo is_array($g)?($g["verdict"]??""):"";')"
+              CANDIDATE_TAG="$(php -r '$g=json_decode(file_get_contents("gate/release-gate.json"),true); echo is_array($g)?(string)($g["tag"]??""):"";')"
+              if [ "$CANDIDATE_VERDICT" = "GO" ] && [ "$CANDIDATE_TAG" = "$TAG" ]; then
+                RUN_ID="$CANDIDATE"
+                break 2
+              fi
+            done
           done
           if [ -z "$RUN_ID" ]; then
-            echo "::error::未找到该 Commit 的 GO Gate 报告，Release 属于未授权发布（违规）"
+            echo "::error::未找到绑定该 tag 的 GO Gate 报告；该 Release 不属于受控授权发布（违规）"
             exit 1
           fi
           export SHA RUN_ID
