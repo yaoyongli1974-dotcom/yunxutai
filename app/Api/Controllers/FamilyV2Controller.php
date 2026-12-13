@@ -7,17 +7,21 @@ use App\Api\Api;
 use App\Api\ApiException;
 use App\Api\Input;
 use App\Core\Auth;
+use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Policy;
 use App\Core\Request;
 use App\Core\Response;
+use App\Models\Memorial;
 use App\Services\AiWorkflowService;
 use App\Services\ArchiveService;
+use App\Services\ArchiveStorageService;
 use App\Services\ExhibitionService;
 use App\Services\FamilyPersonService;
 use App\Services\FamilyService;
 use App\Services\FamilyTimelineService;
 use App\Services\GenealogyService;
+use App\Services\MemoryCollectionService;
 use App\Services\NotificationService;
 
 /**
@@ -181,6 +185,22 @@ final class FamilyV2Controller extends BaseController
         return Api::ok(['items' => $items]);
     }
 
+    public function deletedPersons(Request $request, string $id): Response
+    {
+        $user = $this->user();
+        $familyId = $this->id($id);
+        $family = FamilyService::find($familyId);
+        if ($family === null || !Policy::can('person.edit', ['family_id' => $familyId, 'family' => $family], $user)) {
+            throw ApiException::notFound('家族不存在');
+        }
+        $rows = \App\Core\Db::fetchAll(
+            'SELECT id, name, deleted_at FROM family_persons
+             WHERE family_id = ? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC LIMIT 50',
+            [$familyId]
+        );
+        return Api::ok(['items' => $rows]);
+    }
+
     public function createPerson(Request $request, string $id): Response
     {
         $data = $this->personData($request);
@@ -246,6 +266,119 @@ final class FamilyV2Controller extends BaseController
         return Api::ok(['ok' => true]);
     }
 
+    // ---- 人物 / 支系 移动维护（v3.0 Batch C）----
+
+    /**
+     * 编辑人物资料。需要 familyId（服务端按 family_id 定位人物并鉴权）。
+     * 客户端通常持有 person 的 family_id；这里允许从 personId 反查其家族。
+     */
+    public function updatePerson(Request $request, string $personId): Response
+    {
+        $user = $this->user();
+        $personId = $this->id($personId);
+        $person = $this->call(fn () => FamilyPersonService::getVisible($user, $personId));
+        if ($person === null) {
+            throw ApiException::notFound('人物不存在');
+        }
+        $familyId = $this->id((string) ($person['family_id'] ?? 0));
+        $this->call(fn () => FamilyPersonService::update($user, $familyId, $personId, $this->personData($request)));
+        return Api::ok(['ok' => true]);
+    }
+
+    public function deletePerson(Request $request, string $personId): Response
+    {
+        $user = $this->user();
+        $personId = $this->id($personId);
+        $person = $this->call(fn () => FamilyPersonService::getVisible($user, $personId));
+        if ($person === null) {
+            throw ApiException::notFound('人物不存在');
+        }
+        $familyId = $this->id((string) ($person['family_id'] ?? 0));
+        $changed = $this->call(fn () => FamilyPersonService::delete($user, $familyId, $personId));
+        return Api::ok(['ok' => true, 'changed' => $changed]);
+    }
+
+    public function restorePerson(Request $request, string $personId): Response
+    {
+        $user = $this->user();
+        $personId = $this->id($personId);
+        // 已删除人物 getVisible 不可见，需直接查库定位家族。
+        $familyId = (int) \App\Core\Db::value(
+            'SELECT family_id FROM family_persons WHERE id = ? LIMIT 1',
+            [$personId]
+        );
+        if ($familyId <= 0) {
+            throw ApiException::notFound('人物不存在');
+        }
+        $changed = $this->call(fn () => FamilyPersonService::restore($user, $familyId, $personId));
+        return Api::ok(['ok' => true, 'changed' => $changed]);
+    }
+
+    public function transferPerson(Request $request, string $personId): Response
+    {
+        $user = $this->user();
+        $personId = $this->id($personId);
+        $person = $this->call(fn () => FamilyPersonService::getVisible($user, $personId));
+        if ($person === null) {
+            throw ApiException::notFound('人物不存在');
+        }
+        $familyId = $this->id((string) ($person['family_id'] ?? 0));
+        $targetFamilyId = $this->id(Input::string($request, 'target_family_id'));
+        $to = $this->call(fn () => FamilyPersonService::transfer($user, $familyId, $personId, $targetFamilyId));
+        return Api::ok(['ok' => true, 'family_id' => $to]);
+    }
+
+    public function mergePersons(Request $request, string $id, string $pid, string $dupId): Response
+    {
+        $familyId = $this->id($id);
+        $primaryId = $this->id($pid);
+        $duplicateId = $this->id($dupId);
+        $this->call(fn () => GenealogyService::mergePersons($this->user(), $familyId, $primaryId, $duplicateId));
+        return Api::ok(['ok' => true]);
+    }
+
+    public function createBranch(Request $request, string $id): Response
+    {
+        $familyId = $this->id($id);
+        $name = Input::string($request, 'name');
+        $parentRaw = Input::string($request, 'parent_id');
+        $parentId = $parentRaw !== '' ? $this->id($parentRaw) : null;
+        $branchId = $this->call(fn () => GenealogyService::createBranch($this->user(), $familyId, $name, $parentId));
+        return Api::ok(['id' => $branchId], 201);
+    }
+
+    public function branches(Request $request, string $id): Response
+    {
+        $familyId = $this->id($id);
+        $user = $this->user();
+        return Api::ok([
+            'items' => $this->call(fn () => GenealogyService::branches($user, $familyId)),
+            'can_edit' => Policy::can('person.edit', ['family_id' => $familyId], $user),
+        ]);
+    }
+
+    public function updateBranch(Request $request, string $id, string $branchId): Response
+    {
+        $name = Input::string($request, 'name');
+        $parentRaw = Input::string($request, 'parent_id');
+        $parentId = $parentRaw !== '' ? $this->id($parentRaw) : null;
+        $this->call(fn () => GenealogyService::updateBranch($this->user(), $this->id($id), $this->id($branchId), $name, $parentId));
+        return Api::ok(['ok' => true]);
+    }
+
+    public function deleteBranch(Request $request, string $id, string $branchId): Response
+    {
+        $this->call(fn () => GenealogyService::deleteBranch($this->user(), $this->id($id), $this->id($branchId)));
+        return Api::ok(['ok' => true]);
+    }
+
+    public function assignBranch(Request $request, string $id, string $pid): Response
+    {
+        $branchId = $this->id(Input::string($request, 'branch_id'));
+        $this->call(fn () => GenealogyService::assignBranch($this->user(), $this->id($id), $this->id($pid), $branchId));
+        return Api::ok(['ok' => true]);
+    }
+
     // ---- 数字档案馆 ----
 
     public function archives(Request $request, string $id): Response
@@ -305,6 +438,122 @@ final class FamilyV2Controller extends BaseController
     {
         $changed = $this->call(fn () => ArchiveService::restore($this->user(), $this->id($archiveId)));
         return Api::ok(['ok' => true, 'changed' => $changed]);
+    }
+
+    /* ------------------------------ v3.0 Batch B：档案移动维护 ------------------------------ */
+
+    /** 移动端提交档案删除申请（需 archive.delete.request 权限）。 */
+    public function deleteArchive(Request $request, string $archiveId): Response
+    {
+        $this->call(fn () => ArchiveService::requestDelete($this->user(), $this->id($archiveId)));
+        return Api::ok(['ok' => true, 'status' => 'delete_requested']);
+    }
+
+    /** 移动端拉取档案版本历史（供回滚选择）。 */
+    public function archiveVersions(Request $request, string $archiveId): Response
+    {
+        $versions = $this->call(fn () => ArchiveService::versions($this->user(), $this->id($archiveId)));
+        return Api::ok(['versions' => $versions]);
+    }
+
+    /** 移动端回滚档案到指定版本（生成新版本并写审计）。 */
+    public function rollbackArchive(Request $request, string $archiveId): Response
+    {
+        $version = $this->id(Input::string($request, 'version'));
+        $created = $this->call(fn () => ArchiveService::rollback($this->user(), $this->id($archiveId), $version));
+        return Api::ok(['ok' => true, 'version' => $created]);
+    }
+
+    /** 移动端为档案添加标签（archive.edit）。 */
+    public function addArchiveTag(Request $request, string $archiveId): Response
+    {
+        $name = trim(Input::string($request, 'name'));
+        if ($name === '') {
+            throw ApiException::validation('请填写标签名', ['name' => '请填写标签名']);
+        }
+        $this->call(fn () => ArchiveService::addTag($this->user(), $this->id($archiveId), $name));
+        return Api::ok(['ok' => true]);
+    }
+
+    /** 移动端为档案关联人物（archive.edit，人物须同家族）。 */
+    public function linkArchivePerson(Request $request, string $archiveId): Response
+    {
+        $personId = $this->id(Input::string($request, 'person_id'));
+        $relationType = Input::string($request, 'relation_type') ?: 'subject';
+        $this->call(fn () => ArchiveService::linkPerson($this->user(), $this->id($archiveId), $personId, $relationType));
+        return Api::ok(['ok' => true]);
+    }
+
+    /** 移动端批量操作档案（archive/restore/tag/request_delete，逐条计数并跳过无权项）。 */
+    public function bulkArchives(Request $request, string $familyId): Response
+    {
+        $action = Input::string($request, 'action');
+        $idsRaw = Input::all($request);
+        $ids = [];
+        foreach (['ids', 'archive_ids'] as $key) {
+            if (isset($idsRaw[$key]) && is_array($idsRaw[$key])) {
+                $ids = array_values(array_filter($idsRaw[$key], static fn ($v): bool => is_numeric($v)));
+                break;
+            }
+        }
+        if (!in_array($action, ['archive', 'restore', 'request_delete', 'tag'], true)) {
+            throw ApiException::validation('不支持的批量操作', ['action' => '不支持的批量操作']);
+        }
+        if ($ids === []) {
+            throw ApiException::validation('未选择档案', ['ids' => '未选择档案']);
+        }
+        $payload = ['action' => $action, 'ids' => $ids];
+        if ($action === 'tag') {
+            $tag = trim(Input::string($request, 'tag'));
+            if ($tag === '') {
+                throw ApiException::validation('批量打标签需填写标签名', ['tag' => '批量打标签需填写标签名']);
+            }
+            $payload['tag'] = $tag;
+        }
+        $result = $this->call(fn () => ArchiveService::bulk($this->user(), $this->id($familyId), $payload));
+        return Api::ok($result);
+    }
+
+    /* ------------------------- v3.0 Batch B：签名直传端点 ------------------------- */
+
+    /**
+     * 签发一次上传令牌（授权 + 容量/存储池预留，返回限时 upload_key）。
+     * 客户端以该 key 调用 uploadArchiveFile 完成落盘；预留到期自动回收。
+     */
+    public function archiveUploadToken(Request $request, string $archiveId): Response
+    {
+        $declared = Input::int($request, 'size', 0);
+        $token = $this->call(fn (): array => ArchiveStorageService::prepareUpload(
+            $this->user(),
+            $this->id($archiveId),
+            ['size' => $declared]
+        ));
+        return Api::ok([
+            'upload_key' => $token['upload_key'],
+            'expires_in' => $token['expires_in'],
+            'max_bytes' => $token['max_bytes'],
+            'allowed' => $token['allowed'],
+        ]);
+    }
+
+    /**
+     * 携带 upload_key 完成档案文件上传（multipart，字段名 file；兼容 wx.uploadFile）。
+     * 复用已预留的配额键，保证容量记账一次且幂等。
+     */
+    public function uploadArchiveFile(Request $request, string $archiveId): Response
+    {
+        $file = $request->files['file'] ?? null;
+        if (!is_array($file) || (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+            throw ApiException::validation('请选择要上传的文件', ['file' => '请选择要上传的文件']);
+        }
+        $uploadKey = trim((string) (($request->post['upload_key'] ?? '') ?: Input::string($request, 'upload_key')));
+        $result = $this->call(fn (): array => ArchiveStorageService::storeUploaded(
+            $this->user(),
+            $this->id($archiveId),
+            $file,
+            $uploadKey !== '' ? $uploadKey : null
+        ));
+        return Api::ok(['file' => $result], 201);
     }
 
     // ---- AI 工坊 ----
@@ -474,6 +723,134 @@ final class FamilyV2Controller extends BaseController
         return Api::ok(['ok' => true]);
     }
 
+    /** v3.0 D-1：展馆详情（含展品与章节），成员可见草稿；访客仅见公开已发布。 */
+    public function exhibition(Request $request, string $exhibitionId): Response
+    {
+        $exhibition = $this->call(fn () => ExhibitionService::visible($this->user(), $this->id($exhibitionId)));
+        if ($exhibition === null) {
+            throw ApiException::notFound('展馆不存在');
+        }
+        return Api::ok([
+            'exhibition' => $exhibition,
+            'chapters' => ExhibitionService::chapters($exhibition),
+            'items' => ExhibitionService::items((int) $exhibition['id']),
+        ]);
+    }
+
+    /** v3.0 D-1：编辑展馆基本信息（标题/简介/隐私/封面档案）。 */
+    public function updateExhibition(Request $request, string $exhibitionId): Response
+    {
+        $data = $this->exhibitionData($request, true);
+        $this->call(fn () => ExhibitionService::update($this->user(), $this->id($exhibitionId), $data));
+        return Api::ok(['ok' => true]);
+    }
+
+    /** v3.0 D-1：为展馆添加展品（archive/person/event/life_event）。 */
+    public function addExhibitionItem(Request $request, string $exhibitionId): Response
+    {
+        $type = (string) Input::string($request, 'item_type');
+        $itemId = $this->id(Input::string($request, 'item_id'));
+        $data = [
+            'caption' => Input::string($request, 'caption'),
+            'section' => Input::string($request, 'section'),
+            'sort_order' => Input::int($request, 'sort_order', 0),
+        ];
+        $newId = $this->call(fn () => ExhibitionService::addItem($this->user(), $this->id($exhibitionId), $type, $itemId, $data));
+        return Api::ok(['id' => $newId], 201);
+    }
+
+    /** v3.0 D-1：编辑展品（说明/栏目/排序）。 */
+    public function updateExhibitionItem(Request $request, string $itemId): Response
+    {
+        $data = [];
+        if (Input::string($request, 'caption') !== '' || array_key_exists('caption', Input::all($request))) {
+            $data['caption'] = Input::string($request, 'caption');
+        }
+        if (Input::string($request, 'section') !== '') {
+            $data['section'] = Input::string($request, 'section');
+        }
+        $data['sort_order'] = Input::int($request, 'sort_order', 0);
+        $this->call(fn () => ExhibitionService::updateItem($this->user(), $this->id($itemId), $data));
+        return Api::ok(['ok' => true]);
+    }
+
+    /** v3.0 D-1：从展馆移除展品（软删除，不影响原始数据）。 */
+    public function removeExhibitionItem(Request $request, string $itemId): Response
+    {
+        $this->call(fn () => ExhibitionService::removeItem($this->user(), $this->id($itemId)));
+        return Api::ok(['ok' => true]);
+    }
+
+    /** v3.0 D-1：为展馆新增策展章节（含导览旁白）。 */
+    public function addExhibitionChapter(Request $request, string $exhibitionId): Response
+    {
+        $data = [
+            'title' => Input::string($request, 'title'),
+            'subtitle' => Input::string($request, 'subtitle'),
+            'body' => Input::string($request, 'body'),
+            'narration' => Input::string($request, 'narration'),
+        ];
+        $chapter = $this->call(fn () => ExhibitionService::addChapter($this->user(), $this->id($exhibitionId), $data));
+        return Api::ok(['chapter' => $chapter], 201);
+    }
+
+    /** v3.0 D-1：下线展馆（published → offline）。 */
+    public function offlineExhibition(Request $request, string $exhibitionId): Response
+    {
+        $this->call(fn () => ExhibitionService::offline($this->user(), $this->id($exhibitionId)));
+        return Api::ok(['ok' => true]);
+    }
+
+    /** @return array<string,mixed> */
+    private function exhibitionData(Request $request, bool $withCover): array
+    {
+        $data = [];
+        foreach (['title', 'description', 'theme', 'privacy'] as $key) {
+            $value = Input::string($request, $key);
+            if ($value !== '') {
+                $data[$key] = $value;
+            }
+        }
+        if ($withCover) {
+            $cover = Input::string($request, 'cover_archive_id');
+            if ($cover !== '') {
+                $data['cover_archive_id'] = $cover;
+            }
+        }
+        return $data;
+    }
+
+    // ---- 家族管理（v3.0 D-2）----
+
+    /** v3.0 D-2：编辑家族基本信息（名称/姓氏/简介/发源地/隐私）。 */
+    public function updateFamily(Request $request, string $id): Response
+    {
+        $data = [];
+        foreach (['name', 'surname', 'description', 'origin_place', 'privacy'] as $key) {
+            if (array_key_exists($key, Input::all($request))) {
+                $data[$key] = Input::string($request, $key);
+            }
+        }
+        $proposal = $this->call(fn () => FamilyService::update($this->user(), $this->id($id), $data));
+        return Api::ok(['ok' => true, 'privacy_proposal' => $proposal]);
+    }
+
+    /** v3.0 D-2：家族状态管理（archive/suspend/restore）。 */
+    public function familyStatus(Request $request, string $id, string $action): Response
+    {
+        $familyId = $this->id($id);
+        $user = $this->user();
+        $this->call(function () use ($user, $familyId, $action): void {
+            match ($action) {
+                'archive' => FamilyService::archive($user, $familyId),
+                'suspend' => FamilyService::suspend($user, $familyId),
+                'restore' => FamilyService::restore($user, $familyId),
+                default => throw new HttpException(422, '不支持的状态操作'),
+            };
+        });
+        return Api::ok(['ok' => true, 'action' => $action]);
+    }
+
     // ---- 通知 ----
 
     public function notifications(Request $request): Response
@@ -495,6 +872,111 @@ final class FamilyV2Controller extends BaseController
     public function readAllNotifications(Request $request): Response
     {
         return Api::ok(['updated' => NotificationService::markAllRead((int) $this->user()['id'])]);
+    }
+
+    /**
+     * GET /api/v1/me/todos —— 事务中心聚合：待审核关系、待审记忆投稿、待接受家族邀请、可恢复草稿纪念馆。
+     * 只读聚合，不修改任何业务数据；各项均按当前用户权限过滤。
+     */
+    public function todos(Request $request): Response
+    {
+        $user = $this->user();
+        $userId = (int) $user['id'];
+
+        // 我作为 owner/admin 的 active 家族：待审关系与待审记忆投稿（限我为馆主/管理员的纪念馆）。
+        $managedFamilies = [];
+        foreach (FamilyService::forUser($user) as $family) {
+            $role = (string) ($family['member_role'] ?? '');
+            if (in_array($role, ['owner', 'admin'], true)) {
+                $managedFamilies[(int) $family['id']] = (string) $family['name'];
+            }
+        }
+
+        $pendingRelationships = [];
+        $pendingSubmissions = [];
+        if ($managedFamilies !== []) {
+            $familyIds = array_keys($managedFamilies);
+            $placeholders = implode(',', array_fill(0, count($familyIds), '?'));
+            $relRows = Db::fetchAll(
+                "SELECT r.id, r.family_id, r.relationship_type, r.status, a.name AS person_a_name, b.name AS person_b_name
+                 FROM person_relationships r
+                 LEFT JOIN family_persons a ON a.id = r.person_a_id
+                 LEFT JOIN family_persons b ON b.id = r.person_b_id
+                 WHERE r.family_id IN ($placeholders) AND r.status = 'pending'
+                 ORDER BY r.id DESC LIMIT 50",
+                $familyIds
+            );
+            foreach ($relRows as $row) {
+                $pendingRelationships[] = [
+                    'id' => (int) $row['id'],
+                    'family_id' => (int) $row['family_id'],
+                    'family_name' => $managedFamilies[(int) $row['family_id']] ?? '',
+                    'relationship_type' => (string) $row['relationship_type'],
+                    'person_a_name' => (string) ($row['person_a_name'] ?? ''),
+                    'person_b_name' => (string) ($row['person_b_name'] ?? ''),
+                ];
+            }
+
+            $memorialRows = Db::fetchAll(
+                "SELECT m.id, m.title, m.family_id FROM memorials m
+                 WHERE m.family_id IN ($placeholders) AND m.status = 'active' ORDER BY m.id DESC LIMIT 50",
+                $familyIds
+            );
+            foreach ($memorialRows as $memorial) {
+                foreach (MemoryCollectionService::submissionsForMemorial((int) $memorial['id'], 'pending') as $sub) {
+                    $pendingSubmissions[] = [
+                        'id' => (int) $sub['id'],
+                        'memorial_id' => (int) $memorial['id'],
+                        'memorial_title' => (string) $memorial['title'],
+                        'family_name' => $managedFamilies[(int) $memorial['family_id']] ?? '',
+                        'title' => (string) ($sub['title'] ?? ''),
+                        'contributor_name' => (string) ($sub['contributor_name'] ?? ''),
+                    ];
+                }
+            }
+        }
+
+        // 待我接受的家族邀请（按登录邮箱匹配；family_invitations 仅有 email 一列）。
+        $email = strtolower(trim((string) ($user['email'] ?? '')));
+        $invites = $email === '' ? [] : Db::fetchAll(
+            "SELECT i.id, i.family_id, i.role, f.name AS family_name
+             FROM family_invitations i JOIN families f ON f.id = i.family_id
+             WHERE i.status = 'pending' AND i.email <> '' AND LOWER(i.email) = ?
+             ORDER BY i.id DESC LIMIT 50",
+            [$email]
+        );
+        $pendingInvitations = array_map(static fn (array $row): array => [
+            'id' => (int) $row['id'],
+            'family_id' => (int) $row['family_id'],
+            'family_name' => (string) $row['family_name'],
+            'role' => (string) $row['role'],
+        ], $invites);
+
+        // 我可恢复的草稿/停用纪念馆（我作为 owner 的 draft 馆）。
+        $draftMemorials = [];
+        foreach (Memorial::forUser($userId) as $memorial) {
+            if ((string) ($memorial['status'] ?? '') === 'draft') {
+                $draftMemorials[] = [
+                    'id' => (int) $memorial['id'],
+                    'slug' => (string) ($memorial['slug'] ?? ''),
+                    'title' => (string) ($memorial['title'] ?? ''),
+                ];
+            }
+        }
+
+        return Api::ok([
+            'pending_relationships' => $pendingRelationships,
+            'pending_submissions' => $pendingSubmissions,
+            'pending_invitations' => $pendingInvitations,
+            'draft_memorials' => $draftMemorials,
+            'counts' => [
+                'pending_relationships' => count($pendingRelationships),
+                'pending_submissions' => count($pendingSubmissions),
+                'pending_invitations' => count($pendingInvitations),
+                'draft_memorials' => count($draftMemorials),
+                'total' => count($pendingRelationships) + count($pendingSubmissions) + count($pendingInvitations) + count($draftMemorials),
+            ],
+        ]);
     }
 
     public function createOralSession(Request $request, string $id): Response

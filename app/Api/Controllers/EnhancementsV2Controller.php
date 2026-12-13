@@ -245,6 +245,18 @@ final class EnhancementsV2Controller extends BaseController
         ], 201);
     }
 
+    public function revokeCalendarSubscription(Request $request, string $id): Response
+    {
+        $user = Auth::user();
+        if ($user === null) {
+            throw ApiException::unauthorized('请先登录');
+        }
+        $this->call(static function () use ($user, $id): void {
+            \App\Services\CalendarSubscriptionService::revoke((int) $user['id'], (int) $id);
+        });
+        return Api::ok(['ok' => true]);
+    }
+
     /** 基于已审核家族档案的 AI 家族问答（严格溯源 RAG）。 */
     public function qa(Request $request, string $id): Response
     {

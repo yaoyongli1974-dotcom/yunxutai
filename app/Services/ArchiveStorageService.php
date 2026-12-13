@@ -68,6 +68,44 @@ final class ArchiveStorageService
     }
 
     /**
+     * 签发上传令牌（v3.0 小程序签名直传的第一步）。
+     *
+     * 先完成资源级授权、权限校验与容量/存储池预留，返回一次性、限时的 upload_key；
+     * 客户端随后以该 key 调用 storeUploaded 完成落盘，服务端复用同一预留完成记账，
+     * 未在预留期内完成则自动过期回收。本方法不落盘，只做预检与预留。
+     *
+     * @param array<string,mixed>|null $user
+     * @param array<string,mixed> $upload  $_FILES 单项（仅读取 size 估算容量）
+     * @return array<string,mixed>
+     */
+    public static function prepareUpload(?array $user, int $archiveId, array $upload): array
+    {
+        $archive = self::archiveForUpload($user, $archiveId);
+        $declaredSize = max(1, (int) ($upload['size'] ?? 0));
+        $key = 'archive:' . $archiveId . ':' . bin2hex(random_bytes(12));
+
+        EntitlementService::assertCanWrite('family', (int) $archive['family_id'], $declaredSize);
+        $reservation = StorageQuotaService::reserve(
+            'family',
+            (int) $archive['family_id'],
+            $declaredSize,
+            $key,
+            'archive',
+            3600,
+            $archiveId
+        );
+
+        return [
+            'upload_key' => $key,
+            'expires_in' => 3600,
+            'declared_size' => $declaredSize,
+            'max_bytes' => (int) config('uploads.video_max_bytes'),
+            'allowed' => array_keys((array) config('uploads.allowed')),
+            'reserved' => $reservation,
+        ];
+    }
+
+    /**
      * 已落盘临时文件入口（分片合并结果、导入文件、重试）。
      *
      * @param array<string,mixed>|null $user
