@@ -76,6 +76,51 @@ final class ExhibitionController
         ]);
     }
 
+    public function update(Request $request, string $id): Response
+    {
+        Csrf::verify($request);
+        try {
+            ExhibitionService::update(Auth::user(), (int) $id, [
+                'title' => (string) $request->input('title', ''),
+                'description' => (string) $request->input('description', ''),
+                'privacy' => (string) $request->input('privacy', 'family'),
+                'cover_archive_id' => (int) $request->input('cover_archive_id', 0),
+            ]);
+            Flash::success('展览信息已保存。');
+        } catch (HttpException $e) {
+            Flash::error($e->getMessage());
+        }
+        return Response::redirect(url('/exhibitions/' . (int) $id));
+    }
+
+    public function updateItem(Request $request, string $id, string $itemId): Response
+    {
+        Csrf::verify($request);
+        try {
+            ExhibitionService::updateItem(Auth::user(), (int) $itemId, [
+                'caption' => (string) $request->input('caption', ''),
+                'section' => (string) $request->input('section', 'default'),
+                'sort_order' => (int) $request->input('sort_order', 0),
+            ]);
+            Flash::success('展品说明与排序已保存。');
+        } catch (HttpException $e) {
+            Flash::error($e->getMessage());
+        }
+        return Response::redirect(url('/exhibitions/' . (int) $id));
+    }
+
+    public function removeItem(Request $request, string $id, string $itemId): Response
+    {
+        Csrf::verify($request);
+        try {
+            ExhibitionService::removeItem(Auth::user(), (int) $itemId);
+            Flash::success('展品已从展览中移除（原始资料未删除）。');
+        } catch (HttpException $e) {
+            Flash::error($e->getMessage());
+        }
+        return Response::redirect(url('/exhibitions/' . (int) $id));
+    }
+
     public function addItem(Request $request, string $id): Response
     {
         Csrf::verify($request);

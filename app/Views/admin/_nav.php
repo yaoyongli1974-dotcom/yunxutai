@@ -6,6 +6,9 @@ $navGroups = [
     ],
     '内容与合规' => [
         'memorials' => ['/admin/memorials', '纪念馆'],
+        'families' => ['/admin/families', '家族空间'],
+        'archives' => ['/admin/archives', '档案'],
+        'exhibitions' => ['/admin/exhibitions', '展馆'],
         'verifications' => ['/admin/verifications', '身份核验'],
         'moderation' => ['/admin/moderation', '内容审核'],
         'reports' => ['/admin/reports', '举报处理'],
@@ -31,6 +34,7 @@ $navGroups = [
         'wechat-settings' => ['/admin/wechat-settings', '小程序与公众号'],
         'governance' => ['/admin/governance', '运维治理'],
         'institutions' => ['/admin/institutions', '机构管理'],
+        'quotas' => ['/admin/quotas', '存储配额'],
         'logs' => ['/admin/logs', '操作日志'],
     ],
 ];

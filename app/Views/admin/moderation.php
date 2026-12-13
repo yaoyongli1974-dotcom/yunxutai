@@ -130,6 +130,101 @@ $mediaKinds = ['photo' => '照片', 'video' => '视频', 'audio' => '音频', 'd
             <div class="admin-panel">
                 <div class="admin-panel__head">
                     <div>
+                        <h2>待审祭奠记录</h2>
+                        <p class="muted">共 <?= count($pendingTributes) ?> 条待处理（最多显示 50 条）。</p>
+                    </div>
+                </div>
+                <?php if ($pendingTributes === []): ?>
+                    <p class="admin-empty">暂无待审祭奠记录。</p>
+                <?php else: ?>
+                    <form id="batch-tributes-form" method="post" action="<?= e(url('/admin/moderation/tributes/batch')) ?>" class="admin-inline-form admin-batch-bar">
+                        <?= csrf_field() ?>
+                        <button class="button button--small" type="submit" name="status" value="visible">批量通过展示</button>
+                        <button class="button button--small button--ghost" type="submit" name="status" value="hidden">批量隐藏</button>
+                        <span class="muted">勾选后批量处理，每次最多 50 条。</span>
+                    </form>
+                    <div class="admin-table-wrap">
+                        <table class="admin-table">
+                            <thead><tr><th class="admin-col-check">选</th><th>祭奠内容</th><th>纪念馆</th><th>时间</th><th>审核</th></tr></thead>
+                            <tbody>
+                            <?php foreach ($pendingTributes as $tribute): ?>
+                                <tr>
+                                    <td><input type="checkbox" name="ids[]" value="<?= (int) $tribute['id'] ?>" form="batch-tributes-form" aria-label="选择祭奠记录 <?= (int) $tribute['id'] ?>"></td>
+                                    <td>
+                                        <strong><?= e((string) ($tribute['type'])) ?></strong>
+                                        <?php if (!empty($tribute['note'])): ?><p><?= e(excerpt_text((string) $tribute['note'], 160)) ?></p><?php endif; ?>
+                                        <p class="muted"><?= (int) $tribute['is_anonymous'] === 1 ? '匿名' : e((string) ($tribute['author_display'] ?? '访客')) ?></p>
+                                    </td>
+                                    <td>
+                                        <a href="<?= e(url('/admin/memorials/' . (int) $tribute['memorial_id'])) ?>"><?= e((string) $tribute['full_name']) ?></a>
+                                        <p class="muted">/m/<?= e((string) $tribute['slug']) ?></p>
+                                    </td>
+                                    <td class="muted"><?= e(format_datetime((string) $tribute['created_at'])) ?></td>
+                                    <td>
+                                        <form class="admin-actions" method="post" action="<?= e(url('/admin/moderation/tributes/' . (int) $tribute['id'])) ?>">
+                                            <?= csrf_field() ?>
+                                            <button class="button button--small" type="submit" name="status" value="visible">通过并展示</button>
+                                            <button class="button button--small button--ghost" type="submit" name="status" value="hidden">隐藏</button>
+                                        </form>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                <?php endif; ?>
+            </div>
+
+            <div class="admin-panel">
+                <div class="admin-panel__head">
+                    <div>
+                        <h2>待审记忆征集投稿</h2>
+                        <p class="muted">共 <?= count($pendingSubmissions) ?> 篇待处理（最多显示 50 篇）。</p>
+                    </div>
+                </div>
+                <?php if ($pendingSubmissions === []): ?>
+                    <p class="admin-empty">暂无待审投稿。</p>
+                <?php else: ?>
+                    <div class="admin-table-wrap">
+                        <table class="admin-table">
+                            <thead><tr><th>投稿</th><th>纪念馆</th><th>时间</th><th>审核</th></tr></thead>
+                            <tbody>
+                            <?php foreach ($pendingSubmissions as $submission): ?>
+                                <tr>
+                                    <td>
+                                        <strong><?= e((string) ($submission['title'] ?: '（无标题投稿）')) ?></strong>
+                                        <p class="muted"><?= e((string) $submission['contributor_name']) ?><?= !empty($submission['relation']) ? ' · ' . e((string) $submission['relation']) : '' ?></p>
+                                        <p><?= e(excerpt_text((string) ($submission['content'] ?? ''), 160)) ?></p>
+                                    </td>
+                                    <td>
+                                        <a href="<?= e(url('/admin/memorials/' . (int) $submission['memorial_id'])) ?>"><?= e((string) $submission['full_name']) ?></a>
+                                        <p class="muted">/m/<?= e((string) $submission['slug']) ?></p>
+                                    </td>
+                                    <td class="muted"><?= e(format_datetime((string) $submission['created_at'])) ?></td>
+                                    <td>
+                                        <form class="admin-inline-form" method="post" action="<?= e(url('/admin/moderation/submissions/' . (int) $submission['id'])) ?>">
+                                            <?= csrf_field() ?>
+                                            <label class="field">
+                                                <span>审核说明（驳回时建议填写）</span>
+                                                <textarea name="review_note" maxlength="255" placeholder="最多 255 字"></textarea>
+                                            </label>
+                                            <div class="admin-actions">
+                                                <button class="button button--small" type="submit" name="action" value="approve">通过</button>
+                                                <button class="button button--small button--ghost" type="submit" name="action" value="reject">驳回</button>
+                                            </div>
+                                        </form>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                <?php endif; ?>
+            </div>
+
+            <div class="admin-panel">
+                <div class="admin-panel__head">
+                    <div>
                         <h2>已隐藏媒体</h2>
                         <p class="muted">隐藏后前台与直链均不可访问，可在此复核恢复。</p>
                     </div>

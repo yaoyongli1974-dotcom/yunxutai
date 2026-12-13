@@ -35,6 +35,35 @@ $familyId=(int)$family['id'];
 
     <?php if ($canEdit): ?>
     <section class="section section--tight">
+        <h2>编辑展览信息</h2>
+        <form class="form card" method="post" action="<?= e(url('/exhibitions/' . (int) $exhibition['id'] . '/edit')) ?>">
+            <?= csrf_field() ?>
+            <div class="field"><label>展览标题</label><input name="title" required maxlength="180" value="<?= e((string) $exhibition['title']) ?>"></div>
+            <div class="field"><label>展览简介</label><textarea name="description" rows="3" maxlength="4000"><?= e((string) ($exhibition['description'] ?? '')) ?></textarea></div>
+            <div class="grid grid--2">
+                <div class="field"><label>访问范围</label>
+                    <select name="privacy">
+                        <?php foreach (['private' => '私密', 'family' => '家族内', 'public' => '公开'] as $pv => $pl): ?>
+                            <option value="<?= e($pv) ?>"<?= ($exhibition['privacy'] ?? '') === $pv ? ' selected' : '' ?>><?= e($pl) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="field"><label>封面档案（选填）</label>
+                    <select name="cover_archive_id">
+                        <option value="0">不设封面</option>
+                        <?php foreach ($archives as $archive): ?>
+                            <option value="<?= (int) $archive['id'] ?>"<?= (int) ($exhibition['cover_archive_id'] ?? 0) === (int) $archive['id'] ? ' selected' : '' ?>><?= e($archive['title']) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+            </div>
+            <button class="button button--small" type="submit">保存展览信息</button>
+        </form>
+    </section>
+    <?php endif; ?>
+
+    <?php if ($canEdit): ?>
+    <section class="section section--tight">
         <h2>展馆视觉主题与背景音乐</h2>
         <form class="form card" method="post" action="<?= e(url('/exhibitions/' . (int) $exhibition['id'] . '/theme')) ?>">
             <?= csrf_field() ?>
@@ -130,8 +159,27 @@ $familyId=(int)$family['id'];
         <?php foreach ($items as $item): ?>
         <div class="card" style="margin-bottom:.5rem;">
             <p><?= e($item['label']) ?></p>
+            <?php if (!empty($item['caption'])): ?>
+            <p class="muted small"><?= e((string) $item['caption']) ?></p>
+            <?php endif; ?>
             <?php if ($canEdit): ?>
-            <p class="small muted">栏目：<?= e($item['section']) ?></p>
+            <p class="small muted">栏目：<?= e($item['section']) ?> · 排序：<?= (int) $item['sort_order'] ?></p>
+            <details>
+                <summary class="small">编辑展品</summary>
+                <form class="form" method="post" action="<?= e(url('/exhibitions/' . (int) $exhibition['id'] . '/items/' . (int) $item['id'] . '/edit')) ?>">
+                    <?= csrf_field() ?>
+                    <div class="grid grid--2">
+                        <div class="field"><label>栏目</label><input name="section" maxlength="80" value="<?= e((string) $item['section']) ?>"></div>
+                        <div class="field"><label>排序（数字越小越靠前）</label><input type="number" name="sort_order" min="0" value="<?= (int) $item['sort_order'] ?>"></div>
+                    </div>
+                    <div class="field"><label>展品说明</label><input name="caption" maxlength="255" value="<?= e((string) ($item['caption'] ?? '')) ?>" placeholder="选填，一句话说明这件藏品的意义"></div>
+                    <button class="button button--small" type="submit">保存展品</button>
+                </form>
+                <form method="post" action="<?= e(url('/exhibitions/' . (int) $exhibition['id'] . '/items/' . (int) $item['id'] . '/delete')) ?>" onsubmit="return confirm('从展览中移除该展品？原始资料不会被删除。');">
+                    <?= csrf_field() ?>
+                    <button class="button button--small button--ghost" type="submit">从展览移除</button>
+                </form>
+            </details>
             <?php endif; ?>
         </div>
         <?php endforeach; ?>

@@ -95,6 +95,32 @@ final class BatchProcessor
     }
 
     /**
+     * 批量祭奠记录审核：仅处理 pending，规则与单条审核一致，带 batch 审计标记。
+     *
+     * @param list<int> $ids
+     * @return array{done: int, skipped: int}
+     */
+    public static function processTributes(array $ids, string $status, int $adminId): array
+    {
+        /** @param array<string, mixed> $row */
+        $skip = static fn (array $row): bool => (string) $row['status'] !== 'pending';
+        /** @param array<string, mixed> $row */
+        $apply = static function (int $id, array $row) use ($status, $adminId): void {
+            Db::update('tributes', [
+                'status' => $status,
+                'audited_by' => $adminId,
+                'audited_at' => date('Y-m-d H:i:s'),
+            ], 'id = ?', [$id]);
+            Audit::log('admin.tribute.status', 'tribute', $id, [
+                'status' => $status,
+                'memorial_id' => (int) $row['memorial_id'],
+                'batch' => true,
+            ]);
+        };
+        return self::run('tributes', $ids, $skip, $apply);
+    }
+
+    /**
      * 共享骨架：一次预加载替代逐行 find，按 id 顺序处理并统计成功/跳过数。
      *
      * @param list<int> $ids

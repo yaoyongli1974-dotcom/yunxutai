@@ -39,6 +39,54 @@ final class ExhibitionService
         return $id;
     }
 
+    /** 编辑展览基本信息：标题/简介/隐私/封面档案。 */
+    public static function update(?array $user, int $id, array $data): void
+    {
+        $exhibition = self::find($id);
+        if ($exhibition === null) {
+            throw new HttpException(404, '展馆不存在');
+        }
+        $familyId = (int) $exhibition['family_id'];
+        Policy::require('exhibition.edit', ['family_id' => $familyId, 'resource' => null], $user);
+
+        $fields = [];
+        if (array_key_exists('title', $data)) {
+            $title = trim((string) $data['title']);
+            if ($title === '') {
+                throw new HttpException(422, '请填写展馆标题');
+            }
+            $fields['title'] = mb_substr($title, 0, 180);
+        }
+        if (array_key_exists('description', $data)) {
+            $fields['description'] = mb_substr(trim((string) $data['description']), 0, 4000);
+        }
+        if (array_key_exists('privacy', $data)) {
+            $privacy = (string) $data['privacy'];
+            if (!in_array($privacy, ['private', 'family', 'public'], true)) {
+                throw new HttpException(422, '无效的隐私设置');
+            }
+            $fields['privacy'] = $privacy;
+        }
+        if (array_key_exists('cover_archive_id', $data)) {
+            $coverId = (int) $data['cover_archive_id'];
+            if ($coverId > 0) {
+                if (!self::itemAccessible($user, $familyId, 'archive', $coverId)) {
+                    throw new HttpException(404, '封面档案不存在或不属于该家族');
+                }
+                $fields['cover_archive_id'] = $coverId;
+            } else {
+                $fields['cover_archive_id'] = null;
+            }
+        }
+        if ($fields === []) {
+            throw new HttpException(422, '没有需要保存的展览信息');
+        }
+        Db::update('exhibitions', $fields, 'id = ?', [$id]);
+        Audit::log('exhibition.updated', 'exhibition', $id, [
+            'family_id' => $familyId, 'fields' => array_keys($fields),
+        ], (int) ($user['id'] ?? 0));
+    }
+
     public static function find(int $id): ?array
     {
         return Db::fetch('SELECT * FROM exhibitions WHERE id = ? LIMIT 1', [$id]);
@@ -115,6 +163,56 @@ final class ExhibitionService
         Policy::require('exhibition.edit', ['family_id' => (int) $exhibition['family_id'], 'resource' => null], $user);
         Db::update('exhibition_items', ['status' => 'hidden'], 'id = ?', [$itemId]);
         Audit::log('exhibition.item.hidden', 'exhibition_item', $itemId, [], (int) ($user['id'] ?? 0));
+    }
+
+    /** 编辑展品：说明(caption)/排序(sort_order)/栏目(section)。 */
+    public static function updateItem(?array $user, int $itemId, array $data): void
+    {
+        $item = Db::fetch('SELECT * FROM exhibition_items WHERE id = ? LIMIT 1', [$itemId]);
+        if ($item === null) {
+            throw new HttpException(404, '展馆内容不存在');
+        }
+        $exhibition = self::find((int) $item['exhibition_id']);
+        if ($exhibition === null) {
+            throw new HttpException(404, '展馆不存在');
+        }
+        Policy::require('exhibition.edit', ['family_id' => (int) $exhibition['family_id'], 'resource' => null], $user);
+
+        $fields = [];
+        if (array_key_exists('caption', $data)) {
+            $fields['caption'] = mb_substr(trim((string) $data['caption']), 0, 255);
+        }
+        if (array_key_exists('section', $data)) {
+            $fields['section'] = mb_substr(trim((string) $data['section']) ?: 'default', 0, 80);
+        }
+        if (array_key_exists('sort_order', $data)) {
+            $fields['sort_order'] = max(0, (int) $data['sort_order']);
+        }
+        if ($fields === []) {
+            throw new HttpException(422, '没有需要保存的展品修改');
+        }
+        Db::update('exhibition_items', $fields, 'id = ?', [$itemId]);
+        Audit::log('exhibition.item.updated', 'exhibition_item', $itemId, [
+            'exhibition_id' => (int) $item['exhibition_id'], 'fields' => array_keys($fields),
+        ], (int) ($user['id'] ?? 0));
+    }
+
+    /** 从展馆移除展品（软删除，置为 hidden，不影响原始档案/人物数据）。 */
+    public static function removeItem(?array $user, int $itemId): void
+    {
+        $item = Db::fetch('SELECT * FROM exhibition_items WHERE id = ? LIMIT 1', [$itemId]);
+        if ($item === null) {
+            throw new HttpException(404, '展馆内容不存在');
+        }
+        $exhibition = self::find((int) $item['exhibition_id']);
+        if ($exhibition === null) {
+            throw new HttpException(404, '展馆不存在');
+        }
+        Policy::require('exhibition.edit', ['family_id' => (int) $exhibition['family_id'], 'resource' => null], $user);
+        Db::update('exhibition_items', ['status' => 'hidden'], 'id = ?', [$itemId]);
+        Audit::log('exhibition.item.removed', 'exhibition_item', $itemId, [
+            'exhibition_id' => (int) $item['exhibition_id'],
+        ], (int) ($user['id'] ?? 0));
     }
 
     public static function items(int $exhibitionId): array
