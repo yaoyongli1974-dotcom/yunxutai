@@ -26,4 +26,23 @@
             <a class="text-link" href="<?= e(url('/families/' . (int) $family['id'] . '/persons/merge')) ?>">前往人工核对与合并</a>
         </div>
     <?php endif; ?>
+    <?php if (($deletedPersons ?? []) !== []): ?>
+        <section class="card" style="margin-top:1.5rem;">
+            <h2>已删除人物（可恢复）</h2>
+            <p class="small muted">以下人物已被软删除，不在谱系中显示，管理员可恢复。</p>
+            <table class="table"><thead><tr><th>姓名</th><th>删除时间</th><th>操作</th></tr></thead><tbody>
+            <?php foreach ($deletedPersons as $dp): ?>
+                <tr>
+                    <td><?= e($dp['name']) ?></td>
+                    <td><?= e((string) $dp['deleted_at']) ?></td>
+                    <td>
+                        <form method="post" action="<?= e(url('/families/' . (int) $family['id'] . '/persons/' . (int) $dp['id'] . '/restore')) ?>" style="display:inline;">
+                            <?= csrf_field() ?><button class="button button--small" type="submit">恢复</button>
+                        </form>
+                    </td>
+                </tr>
+            <?php endforeach; ?>
+            </tbody></table>
+        </section>
+    <?php endif; ?>
 </div>

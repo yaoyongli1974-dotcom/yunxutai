@@ -116,6 +116,33 @@ final class FamilyTimelineService
         return null;
     }
 
+    /**
+     * 已归档事件（供编辑者恢复）；需 timeline.edit。按隐私过滤保持与可见性一致。
+     * @param array<string,mixed>|null $user
+     * @return list<array<string,mixed>>
+     */
+    public static function archivedEvents(?array $user, int $familyId): array
+    {
+        $family = FamilyService::find($familyId);
+        if ($family === null) {
+            return [];
+        }
+        if (!Policy::can('timeline.edit', ['family_id' => $familyId, 'family' => $family], $user)) {
+            return [];
+        }
+        $allowed = self::allowedPrivacies($user, $family);
+        if ($allowed === []) {
+            return [];
+        }
+        $placeholders = implode(',', array_fill(0, count($allowed), '?'));
+        return Db::fetchAll(
+            "SELECT e.* FROM family_events e
+             WHERE e.family_id = ? AND e.status = ? AND e.privacy IN ({$placeholders})
+             ORDER BY e.event_date DESC, e.id DESC LIMIT 200",
+            array_merge([$familyId, 'archived'], $allowed)
+        );
+    }
+
     public static function persons(int $eventId): array
     {
         return Db::fetchAll(
@@ -135,6 +162,72 @@ final class FamilyTimelineService
         Policy::require('timeline.edit', ['family_id' => (int) $event['family_id'], 'resource' => null], $user);
         Db::update('family_events', ['status' => 'archived'], 'id = ?', [$id]);
         Audit::log('timeline.event.archived', 'family_event', $id, ['family_id' => (int) $event['family_id']], (int) ($user['id'] ?? 0));
+    }
+
+    /** 恢复已归档事件为 active；重复恢复返回 false。 */
+    public static function restore(?array $user, int $id): bool
+    {
+        $event = Db::fetch('SELECT * FROM family_events WHERE id = ? LIMIT 1', [$id]);
+        if ($event === null) {
+            throw new HttpException(404, '事件不存在');
+        }
+        Policy::require('timeline.edit', ['family_id' => (int) $event['family_id'], 'resource' => null], $user);
+        if ((string) $event['status'] === 'active') {
+            return false;
+        }
+        Db::update('family_events', ['status' => 'active'], 'id = ?', [$id]);
+        Audit::log('timeline.event.restored', 'family_event', $id, ['family_id' => (int) $event['family_id']], (int) ($user['id'] ?? 0));
+        return true;
+    }
+
+    /** 编辑事件主体字段并重设关联人物（清空后按可见性重建）。 */
+    public static function update(?array $user, int $id, array $data): void
+    {
+        $event = Db::fetch('SELECT * FROM family_events WHERE id = ? LIMIT 1', [$id]);
+        if ($event === null) {
+            throw new HttpException(404, '事件不存在');
+        }
+        $familyId = (int) $event['family_id'];
+        Policy::require('timeline.edit', ['family_id' => $familyId, 'resource' => null], $user);
+        $title = trim((string) ($data['title'] ?? ''));
+        $date = trim((string) ($data['event_date'] ?? ''));
+        if ($title === '' || preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) !== 1) {
+            throw new HttpException(422, '请填写事件标题与有效日期');
+        }
+        $privacy = (string) ($data['privacy'] ?? $event['privacy']);
+        if (!in_array($privacy, ['private', 'family', 'public'], true)) {
+            throw new HttpException(422, '无效的隐私设置');
+        }
+        $source = (string) ($data['source_type'] ?? $event['source_type']);
+        if (!in_array($source, self::SOURCES, true)) {
+            throw new HttpException(422, '无效的事件来源');
+        }
+        Db::transaction(static function () use ($user, $id, $data, $title, $date, $privacy, $source): void {
+            Db::update('family_events', [
+                'title' => mb_substr($title, 0, 180),
+                'description' => mb_substr(trim((string) ($data['description'] ?? '')), 0, 4000),
+                'event_date' => $date,
+                'end_date' => !empty($data['end_date']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $data['end_date']) === 1 ? (string) $data['end_date'] : null,
+                'location' => mb_substr(trim((string) ($data['location'] ?? '')), 0, 180),
+                'event_type' => mb_substr(trim((string) ($data['event_type'] ?? 'other')) ?: 'other', 0, 40),
+                'privacy' => $privacy,
+                'source_type' => $source,
+                'source_id' => !empty($data['source_id']) ? (int) $data['source_id'] : null,
+            ], 'id = ?', [$id]);
+            if (array_key_exists('person_ids', $data)) {
+                Db::query('DELETE FROM family_event_persons WHERE event_id = ?', [$id]);
+                foreach ((array) $data['person_ids'] as $personId) {
+                    $personId = (int) $personId;
+                    if ($personId > 0 && FamilyPersonService::getVisible($user, $personId) !== null) {
+                        Db::insert('family_event_persons', [
+                            'event_id' => $id, 'person_id' => $personId,
+                            'created_by' => (int) ($user['id'] ?? 0),
+                        ]);
+                    }
+                }
+            }
+        });
+        Audit::log('timeline.event.updated', 'family_event', $id, ['family_id' => $familyId], (int) ($user['id'] ?? 0));
     }
 
     /** 纪念日提醒：只发给事件创建者， preference 由 NotificationService 决定。 */

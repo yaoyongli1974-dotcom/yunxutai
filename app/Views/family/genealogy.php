@@ -112,10 +112,51 @@
         <form class="form form--quiet" method="post" action="<?= e(url('/families/' . (int) $family['id'] . '/genealogy/branches')) ?>">
             <?= csrf_field() ?>
             <label class="field">名称 <input name="name" required maxlength="190"></label>
-            <label class="field">上级支系 ID（可空） <input name="parent_id" type="number" min="1"></label>
+            <label class="field">上级支系（可空）
+                <select name="parent_id">
+                    <option value="">无</option>
+                    <?php foreach ($branches as $branch): ?><option value="<?= (int) $branch['id'] ?>"><?= e($branch['name']) ?></option><?php endforeach; ?>
+                </select>
+            </label>
             <button class="button button--small" type="submit">创建支系</button>
         </form>
     </section>
+
+    <?php if ($branches !== []): ?>
+    <section class="card" style="margin-top:1rem;">
+        <h2>支系维护</h2>
+        <table class="table"><thead><tr><th>支系</th><th>上级</th><th>操作</th></tr></thead><tbody>
+        <?php
+        $branchNames = [];
+        foreach ($branches as $branch) { $branchNames[(int) $branch['id']] = (string) $branch['name']; }
+        foreach ($branches as $branch):
+            $bid = (int) $branch['id'];
+        ?>
+            <tr>
+                <td>
+                    <form method="post" action="<?= e(url('/families/' . (int) $family['id'] . '/genealogy/branches/' . $bid . '/edit')) ?>" style="display:flex;gap:0.4rem;align-items:center;">
+                        <?= csrf_field() ?>
+                        <input name="name" value="<?= e($branch['name']) ?>" required maxlength="190" style="max-width:160px;">
+                        <select name="parent_id">
+                            <option value="">无上级</option>
+                            <?php foreach ($branches as $parent): if ((int) $parent['id'] === $bid) { continue; } ?>
+                                <option value="<?= (int) $parent['id'] ?>" <?= (int) $parent['id'] === (int) ($branch['parent_branch_id'] ?? 0) ? 'selected' : '' ?>><?= e($parent['name']) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                        <button class="button button--small button--ghost" type="submit">保存</button>
+                    </form>
+                </td>
+                <td><?= e($branchNames[(int) ($branch['parent_branch_id'] ?? 0)] ?? '—') ?></td>
+                <td>
+                    <form method="post" action="<?= e(url('/families/' . (int) $family['id'] . '/genealogy/branches/' . $bid . '/delete')) ?>" style="display:inline;" onsubmit="return confirm('删除支系不会删除人物，仅解除支系归属。确认删除？');">
+                        <?= csrf_field() ?><button class="button button--small button--danger" type="submit">删除</button>
+                    </form>
+                </td>
+            </tr>
+        <?php endforeach; ?>
+        </tbody></table>
+    </section>
+    <?php endif; ?>
     <?php endif; ?>
 
     <section class="card" style="margin-top:1rem;">

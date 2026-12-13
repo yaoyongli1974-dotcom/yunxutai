@@ -386,6 +386,46 @@ final class FamilyService
         );
     }
 
+    /**
+     * 用户在其它家族中可管理人物（owner/admin）的 active 家族，用于人物转移下拉。
+     * @param array<string,mixed> $user
+     * @return list<array<string,mixed>>
+     */
+    public static function manageableFamilies(?array $user, int $excludeFamilyId = 0): array
+    {
+        $userId = isset($user['id']) ? (int) $user['id'] : 0;
+        if ($userId <= 0) {
+            return [];
+        }
+        return Db::fetchAll(
+            "SELECT f.id, f.name FROM family_members fm JOIN families f ON f.id = fm.family_id
+             WHERE fm.user_id = ? AND fm.status = 'active' AND f.status = 'active'
+               AND fm.role IN ('owner','admin') AND f.id <> ?
+             ORDER BY f.id LIMIT 100",
+            [$userId, $excludeFamilyId]
+        );
+    }
+
+    /**
+     * 用户可恢复的已归档/停用家族（owner/admin）。这些家族 forUser() 不返回，需单独展示以便恢复。
+     * @param array<string,mixed> $user
+     * @return list<array<string,mixed>>
+     */
+    public static function restorableForUser(?array $user): array
+    {
+        $userId = isset($user['id']) ? (int) $user['id'] : 0;
+        if ($userId <= 0) {
+            return [];
+        }
+        return Db::fetchAll(
+            "SELECT f.*, fm.role AS member_role FROM family_members fm JOIN families f ON f.id = fm.family_id
+             WHERE fm.user_id = ? AND fm.status = 'active' AND f.status IN ('archived','suspended')
+               AND fm.role IN ('owner','admin')
+             ORDER BY f.id LIMIT 100",
+            [$userId]
+        );
+    }
+
     private static function requireFamily(int $id): array
     {
         $family = self::find($id);
@@ -393,6 +433,73 @@ final class FamilyService
             throw new HttpException(404, '家族不存在');
         }
         return $family;
+    }
+
+    /**
+     * 归档家族：仅 owner 可操作；归档后家族及其资源对成员与访客不再可见（find/Policy 均只认 active）。
+     * 归档不删除任何数据，可经 restore() 还原。
+     * @param array<string,mixed> $user
+     */
+    public static function archive(array $user, int $id): void
+    {
+        self::changeStatus($user, $id, 'archived', ['owner']);
+    }
+
+    /** 停用家族：owner/admin 可操作；停用期间成员与访客均不可见，可恢复。 */
+    public static function suspend(array $user, int $id): void
+    {
+        self::changeStatus($user, $id, 'suspended', ['owner', 'admin']);
+    }
+
+    /**
+     * 恢复家族为 active。归档/停用的家族 find() 不返回，故此处直接查库并仅凭
+     * owner_user_id 或 active 成员中的 owner/admin 授权，绕过 status='active' 门槛。
+     * @param array<string,mixed> $user
+     */
+    public static function restore(array $user, int $id): bool
+    {
+        $family = Db::fetch('SELECT * FROM families WHERE id = ? LIMIT 1', [$id]);
+        if ($family === null) {
+            throw new HttpException(404, '家族不存在');
+        }
+        $userId = (int) ($user['id'] ?? 0);
+        $role = Db::value(
+            "SELECT role FROM family_members WHERE family_id = ? AND user_id = ? AND status = 'active' LIMIT 1",
+            [$id, $userId]
+        );
+        $authorized = (int) $family['owner_user_id'] === $userId
+            || in_array((string) $role, ['owner', 'admin'], true);
+        if (!$authorized) {
+            throw new HttpException(404, '家族不存在或无权访问');
+        }
+        if ((string) $family['status'] === 'active') {
+            return false;
+        }
+        Db::update('families', ['status' => 'active'], 'id = ?', [$id]);
+        Audit::log('family.restore', 'family', $id, ['from' => (string) $family['status']], $userId);
+        Policy::clearCache();
+        return true;
+    }
+
+    /**
+     * @param array<string,mixed> $user
+     * @param list<string> $allowedRoles
+     */
+    private static function changeStatus(array $user, int $id, string $status, array $allowedRoles): void
+    {
+        $family = self::requireFamily($id);
+        $role = Policy::familyRole($id, (int) ($user['id'] ?? 0));
+        if (!in_array((string) $role, $allowedRoles, true)) {
+            throw new HttpException(404, '家族不存在或无权操作');
+        }
+        if ((string) $family['status'] === $status) {
+            return;
+        }
+        Db::update('families', ['status' => $status], 'id = ?', [$id]);
+        Audit::log('family.status', 'family', $id, [
+            'from' => (string) $family['status'], 'to' => $status,
+        ], (int) $user['id']);
+        Policy::clearCache();
     }
 
     private static function nullable(mixed $value, int $max = 65535): ?string

@@ -16,6 +16,10 @@ use App\Controllers\Admin\AiJobController as AdminAiJobController;
 use App\Controllers\Admin\AiOrderController as AdminAiOrderController;
 use App\Controllers\Admin\AiServiceController as AdminAiServiceController;
 use App\Controllers\Admin\AuthSettingsController as AdminAuthSettingsController;
+use App\Controllers\Admin\FamilyController as AdminFamilyController;
+use App\Controllers\Admin\ArchiveController as AdminArchiveController;
+use App\Controllers\Admin\ExhibitionController as AdminExhibitionController;
+use App\Controllers\Admin\QuotaController as AdminQuotaController;
 use App\Controllers\Admin\WechatSettingsController as AdminWechatSettingsController;
 use App\Controllers\Admin\GovernanceController as AdminGovernanceController;
 use App\Controllers\Admin\InstitutionController as AdminInstitutionController;
@@ -172,6 +176,9 @@ $router->post('/families/{id}/members/{userId}/role', [FamilyController::class, 
 $router->post('/families/{id}/members/{userId}/remove', [FamilyController::class, 'removeMember'], ['auth']);
 $router->post('/families/{id}/invitations/{invitationId}/revoke', [FamilyController::class, 'revokeInvitation'], ['auth']);
 $router->post('/families/{id}/leave', [FamilyController::class, 'leave'], ['auth']);
+$router->post('/families/{id}/status/archive', [FamilyController::class, 'archive'], ['auth']);
+$router->post('/families/{id}/status/suspend', [FamilyController::class, 'suspend'], ['auth']);
+$router->post('/families/{id}/status/restore', [FamilyController::class, 'restore'], ['auth']);
 $router->post('/families/{id}/export-zip', [ManageStewardshipController::class, 'exportFamily'], ['auth']);
 $router->get('/families/{id}/chronicle', [FamilyController::class, 'chronicle'], ['auth']);
 $router->post('/families/{id}/chronicle/archive', [FamilyController::class, 'archiveChronicle'], ['auth']);
@@ -200,6 +207,9 @@ $router->get('/families/{id}/persons/{personId}/edit', [FamilyPersonController::
 $router->post('/families/{id}/persons/{personId}/edit', [FamilyPersonController::class, 'update'], ['auth']);
 $router->post('/families/{id}/persons/{personId}/memorial', [FamilyPersonController::class, 'linkMemorial'], ['auth']);
 $router->post('/families/{id}/persons/{personId}/branch', [GenealogyController::class, 'assignBranch'], ['auth']);
+$router->post('/families/{id}/persons/{personId}/delete', [FamilyPersonController::class, 'delete'], ['auth']);
+$router->post('/families/{id}/persons/{personId}/restore', [FamilyPersonController::class, 'restore'], ['auth']);
+$router->post('/families/{id}/persons/{personId}/transfer', [FamilyPersonController::class, 'transfer'], ['auth']);
 
 $router->get('/families/{id}/genealogy', [GenealogyController::class, 'index'], ['auth']);
 $router->get('/families/{id}/genealogy/graph', [GenealogyController::class, 'graph'], ['auth']);
@@ -212,6 +222,8 @@ $router->post('/families/{id}/genealogy/relationships', [GenealogyController::cl
 $router->post('/families/{id}/genealogy/relationships/{relationId}/review', [GenealogyController::class, 'review'], ['auth']);
 $router->post('/families/{id}/genealogy/relationships/{relationId}/revoke', [GenealogyController::class, 'revoke'], ['auth']);
 $router->post('/families/{id}/genealogy/branches', [GenealogyController::class, 'createBranch'], ['auth']);
+$router->post('/families/{id}/genealogy/branches/{branchId}/edit', [GenealogyController::class, 'updateBranch'], ['auth']);
+$router->post('/families/{id}/genealogy/branches/{branchId}/delete', [GenealogyController::class, 'deleteBranch'], ['auth']);
 
 // 纪念馆管理
 $router->get('/manage', static fn () => Response::redirect('/dashboard'), ['auth']);
@@ -295,13 +307,18 @@ $router->post('/ai/segments/{id}/review', [AiWorkshopController::class, 'reviewS
 $router->get('/families/{id}/timeline', [TimelineController::class, 'index'], ['auth']);
 $router->post('/families/{id}/timeline', [TimelineController::class, 'store'], ['auth']);
 $router->post('/family-events/{id}/archive', [TimelineController::class, 'archive'], ['auth']);
+$router->post('/family-events/{id}/edit', [TimelineController::class, 'update'], ['auth']);
+$router->post('/family-events/{id}/restore', [TimelineController::class, 'restore'], ['auth']);
 $router->get('/families/{id}/exhibitions', [ExhibitionController::class, 'index'], ['auth']);
 $router->post('/families/{id}/exhibitions', [ExhibitionController::class, 'store'], ['auth']);
 $router->get('/exhibitions/share/{token}/qr.svg', [ExhibitionController::class, 'shareQr']);
 $router->get('/exhibitions/share/{token}', [ExhibitionController::class, 'viewShared']);
 $router->post('/exhibitions/share/{token}/unlock', [ExhibitionController::class, 'unlockShared']);
 $router->get('/exhibitions/{id}', [ExhibitionController::class, 'show'], ['auth']);
+$router->post('/exhibitions/{id}/edit', [ExhibitionController::class, 'update'], ['auth']);
 $router->post('/exhibitions/{id}/items', [ExhibitionController::class, 'addItem'], ['auth']);
+$router->post('/exhibitions/{id}/items/{itemId}/edit', [ExhibitionController::class, 'updateItem'], ['auth']);
+$router->post('/exhibitions/{id}/items/{itemId}/delete', [ExhibitionController::class, 'removeItem'], ['auth']);
 $router->post('/exhibitions/{id}/chapters', [ExhibitionController::class, 'addChapter'], ['auth']);
 $router->post('/exhibitions/{id}/share', [ExhibitionController::class, 'createShare'], ['auth']);
 $router->post('/exhibitions/{id}/share/revoke', [ExhibitionController::class, 'revokeShare'], ['auth']);
@@ -317,10 +334,13 @@ $router->post('/notifications/preferences', [NotificationController::class, 'sav
 $router->get('/families/{id}/archives', [ArchiveController::class, 'index'], ['auth']);
 $router->get('/families/{id}/archives/new', [ArchiveController::class, 'create'], ['auth']);
 $router->post('/families/{id}/archives/new', [ArchiveController::class, 'store'], ['auth']);
+$router->post('/families/{id}/archives/bulk', [ArchiveController::class, 'bulk'], ['auth']);
 $router->get('/archives/files/{id}/download', [ArchiveController::class, 'download'], ['auth']);
 $router->get('/archives/voice-notes/{noteId}/play', [ArchiveController::class, 'playVoiceNote'], ['auth']);
 $router->get('/archives/{id}', [ArchiveController::class, 'show'], ['auth']);
 $router->post('/archives/{id}/edit', [ArchiveController::class, 'update'], ['auth']);
+$router->post('/archives/{id}/restore', [ArchiveController::class, 'restore'], ['auth']);
+$router->post('/archives/{id}/rollback', [ArchiveController::class, 'rollback'], ['auth']);
 $router->post('/archives/{id}/files', [ArchiveController::class, 'upload'], ['auth']);
 $router->post('/archives/{id}/voice-notes', [ArchiveController::class, 'addVoiceNote'], ['auth']);
 $router->post('/archives/{id}/tags', [ArchiveController::class, 'addTag'], ['auth']);
@@ -349,6 +369,25 @@ $router->post('/admin/moderation/media/batch', [AdminModerationController::class
 $router->post('/admin/moderation/messages/{id}', [AdminModerationController::class, 'messageStatus'], ['admin']);
 $router->post('/admin/moderation/articles/{id}', [AdminModerationController::class, 'articleStatus'], ['admin']);
 $router->post('/admin/moderation/media/{id}', [AdminModerationController::class, 'mediaStatus'], ['admin']);
+$router->post('/admin/moderation/tributes/batch', [AdminModerationController::class, 'tributeBatch'], ['admin']);
+$router->post('/admin/moderation/tributes/{id}', [AdminModerationController::class, 'tributeStatus'], ['admin']);
+$router->post('/admin/moderation/submissions/{id}', [AdminModerationController::class, 'submissionStatus'], ['admin']);
+
+$router->get('/admin/families', [AdminFamilyController::class, 'index'], ['admin']);
+$router->get('/admin/families/{id}', [AdminFamilyController::class, 'show'], ['admin']);
+$router->post('/admin/families/{id}/suspend', [AdminFamilyController::class, 'suspend'], ['admin']);
+$router->post('/admin/families/{id}/restore', [AdminFamilyController::class, 'restore'], ['admin']);
+
+$router->get('/admin/archives', [AdminArchiveController::class, 'index'], ['admin']);
+$router->get('/admin/archives/{id}', [AdminArchiveController::class, 'show'], ['admin']);
+$router->post('/admin/archives/{id}/delete-decision', [AdminArchiveController::class, 'decideDelete'], ['admin']);
+
+$router->get('/admin/exhibitions', [AdminExhibitionController::class, 'index'], ['admin']);
+$router->get('/admin/exhibitions/{id}', [AdminExhibitionController::class, 'show'], ['admin']);
+$router->post('/admin/exhibitions/{id}/offline', [AdminExhibitionController::class, 'offline'], ['admin']);
+
+$router->get('/admin/quotas', [AdminQuotaController::class, 'index'], ['admin']);
+$router->get('/admin/quotas/{type}/{id}', [AdminQuotaController::class, 'show'], ['admin']);
 
 $router->get('/admin/reports', [AdminReportController::class, 'index'], ['admin']);
 $router->get('/admin/reports/{id}', [AdminReportController::class, 'show'], ['admin']);

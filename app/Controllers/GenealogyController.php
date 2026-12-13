@@ -135,6 +135,37 @@ final class GenealogyController
         return Response::redirect('/families/' . $familyId . '/genealogy');
     }
 
+    public function updateBranch(Request $request, string $id, string $branchId): Response
+    {
+        Csrf::verify($request);
+        $familyId = (int) $id;
+        $this->family($request, $familyId, 'person.edit');
+        try {
+            GenealogyService::updateBranch(
+                Auth::user(), $familyId, (int) $branchId, (string) $request->input('name', ''),
+                (int) $request->input('parent_id', 0) ?: null
+            );
+            Flash::success('支系已更新。');
+        } catch (HttpException $e) {
+            Flash::error($e->getMessage());
+        }
+        return Response::redirect('/families/' . $familyId . '/genealogy');
+    }
+
+    public function deleteBranch(Request $request, string $id, string $branchId): Response
+    {
+        Csrf::verify($request);
+        $familyId = (int) $id;
+        $this->family($request, $familyId, 'person.edit');
+        try {
+            GenealogyService::deleteBranch(Auth::user(), $familyId, (int) $branchId);
+            Flash::success('支系已删除；相关人物已脱离该支系归属。');
+        } catch (HttpException $e) {
+            Flash::error($e->getMessage());
+        }
+        return Response::redirect('/families/' . $familyId . '/genealogy');
+    }
+
     public function assignBranch(Request $request, string $id, string $personId): Response
     {
         Csrf::verify($request);

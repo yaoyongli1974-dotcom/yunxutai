@@ -274,6 +274,56 @@ final class GenealogyService
     }
 
     /** @param array<string,mixed> $user */
+    public static function updateBranch(array $user, int $familyId, int $branchId, string $name, ?int $parentId): void
+    {
+        self::family($user, $familyId, 'person.edit');
+        $branch = Db::fetch(
+            'SELECT * FROM family_branches WHERE id = ? AND family_id = ? LIMIT 1',
+            [$branchId, $familyId]
+        );
+        if ($branch === null) {
+            throw new HttpException(404, '支系不存在');
+        }
+        $name = trim($name);
+        if ($name === '' || mb_strlen($name) > 190) {
+            throw new HttpException(422, '支系名称不合法');
+        }
+        if ($parentId === $branchId) {
+            throw new HttpException(422, '上级支系不能是自身');
+        }
+        if ($parentId !== null && (int) Db::value(
+            'SELECT COUNT(*) FROM family_branches WHERE id = ? AND family_id = ?', [$parentId, $familyId]
+        ) === 0) {
+            throw new HttpException(404, '上级支系不存在');
+        }
+        Db::update('family_branches', ['name' => $name, 'parent_branch_id' => $parentId], 'id = ? AND family_id = ?', [$branchId, $familyId]);
+        Audit::log('branch.update', 'family', $familyId, ['branch_id' => $branchId], (int) $user['id']);
+    }
+
+    /**
+     * 删除支系：先解除成员与子支系的引用（子支系 parent 置空），再删除支系本身。
+     * 人物档案不删除，仅脱离支系归属。
+     * @param array<string,mixed> $user
+     */
+    public static function deleteBranch(array $user, int $familyId, int $branchId): void
+    {
+        self::family($user, $familyId, 'person.edit');
+        $branch = Db::fetch(
+            'SELECT id FROM family_branches WHERE id = ? AND family_id = ? LIMIT 1',
+            [$branchId, $familyId]
+        );
+        if ($branch === null) {
+            throw new HttpException(404, '支系不存在');
+        }
+        Db::transaction(static function () use ($familyId, $branchId): void {
+            Db::query('UPDATE family_branches SET parent_branch_id = NULL WHERE parent_branch_id = ? AND family_id = ?', [$branchId, $familyId]);
+            Db::query('DELETE FROM person_branch_members WHERE branch_id = ? AND family_id = ?', [$branchId, $familyId]);
+            Db::query('DELETE FROM family_branches WHERE id = ? AND family_id = ?', [$branchId, $familyId]);
+        });
+        Audit::log('branch.delete', 'family', $familyId, ['branch_id' => $branchId], (int) $user['id']);
+    }
+
+    /** @param array<string,mixed> $user */
     public static function assignBranch(array $user, int $familyId, int $personId, int $branchId): void
     {
         self::family($user, $familyId, 'person.edit');

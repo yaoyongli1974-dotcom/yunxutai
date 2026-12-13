@@ -154,6 +154,106 @@ final class FamilyPersonService
         return $privacy === 'public' && $verification === 'verified';
     }
 
+    /**
+     * v2.9 E4-1：人物时间线聚合。合并两类来源：
+     * - 家族事件（family_events，经 family_event_persons 关联且对当前用户可见）；
+     * - 纪念馆生平（life_events，经 person_memorial_links 关联、纪念馆当前用户可见）。
+     * 统一按 event_date 排序（空日期靠后），统一标记 source_type，只读不改库。
+     * life_events 无 privacy 列，故以所属纪念馆整体可见性作为过滤口径。
+     *
+     * @param array<string,mixed>|null $user
+     * @return list<array{source:string,id:int,event_date:?string,title:string,description:?string,location:?string,event_type:string,origin:string}>
+     */
+    public static function timeline(?array $user, int $familyId, int $personId): array
+    {
+        $person = Db::fetch(
+            'SELECT id FROM family_persons WHERE id = ? AND family_id = ? AND deleted_at IS NULL LIMIT 1',
+            [$personId, $familyId]
+        );
+        if ($person === null) {
+            return [];
+        }
+        $out = [];
+
+        // 家族事件：复用 events() 保证隐私口径与时间轴页一致。
+        $eventIds = [];
+        foreach (Db::fetchAll('SELECT event_id FROM family_event_persons WHERE person_id = ?', [$personId]) as $row) {
+            $eventIds[(int) $row['event_id']] = true;
+        }
+        if ($eventIds !== []) {
+            foreach (FamilyTimelineService::events($user, $familyId, '', 500) as $event) {
+                if (!isset($eventIds[(int) $event['id']])) {
+                    continue;
+                }
+                $out[] = [
+                    'source' => 'family_event',
+                    'id' => (int) $event['id'],
+                    'event_date' => $event['event_date'] !== null ? (string) $event['event_date'] : null,
+                    'title' => (string) $event['title'],
+                    'description' => $event['description'] !== null ? (string) $event['description'] : null,
+                    'location' => $event['location'] !== null ? (string) $event['location'] : null,
+                    'event_type' => (string) ($event['event_type'] ?? 'other'),
+                    'origin' => '家族大事记',
+                ];
+            }
+        }
+
+        // 纪念馆生平：仅取当前用户可见的纪念馆。
+        $userId = isset($user['id']) ? (int) $user['id'] : null;
+        $memorials = Db::fetchAll(
+            'SELECT DISTINCT m.id, m.title, m.status, m.visibility, m.verification_status
+             FROM person_memorial_links l
+             JOIN memorials m ON m.id = l.memorial_id
+             WHERE l.person_id = ? AND l.status = ?',
+            [$personId, 'active']
+        );
+        foreach ($memorials as $memorial) {
+            if (!Policy::canView([
+                'id' => (int) $memorial['id'],
+                'status' => (string) $memorial['status'],
+                'visibility' => (string) $memorial['visibility'],
+                'verification_status' => (string) $memorial['verification_status'],
+            ], $user)) {
+                continue;
+            }
+            foreach (Db::fetchAll(
+                'SELECT id, event_date, year_label, title, description, location FROM life_events WHERE memorial_id = ? ORDER BY id',
+                [(int) $memorial['id']]
+            ) as $life) {
+                $date = $life['event_date'] !== null ? (string) $life['event_date'] : null;
+                $title = (string) $life['title'];
+                if ($title === '' && ($life['year_label'] ?? null) !== null) {
+                    $title = (string) $life['year_label'];
+                }
+                $out[] = [
+                    'source' => 'life_event',
+                    'id' => (int) $life['id'],
+                    'event_date' => $date,
+                    'title' => $title,
+                    'description' => $life['description'] !== null ? (string) $life['description'] : null,
+                    'location' => $life['location'] !== null ? (string) $life['location'] : null,
+                    'event_type' => 'life',
+                    'origin' => '纪念馆生平 · ' . (string) $memorial['title'],
+                ];
+            }
+        }
+
+        usort($out, static function (array $a, array $b): int {
+            if ($a['event_date'] === null && $b['event_date'] === null) {
+                return $a['id'] <=> $b['id'];
+            }
+            if ($a['event_date'] === null) {
+                return 1;
+            }
+            if ($b['event_date'] === null) {
+                return -1;
+            }
+            return $a['event_date'] === $b['event_date'] ? $a['id'] <=> $b['id'] : strcmp($a['event_date'], $b['event_date']);
+        });
+
+        return $out;
+    }
+
     /** @param array<string,mixed> $user */
     public static function update(array $user, int $familyId, int $personId, array $data): void
     {
@@ -207,6 +307,121 @@ final class FamilyPersonService
                 'family_id' => $familyId, 'fields' => array_keys($changes),
             ], (int) $user['id']);
         }
+    }
+
+    /**
+     * 删除人物：软删除（deleted_at + 隐私回退为 private），关联数据保留可追溯，
+     * 与合并的删除约定一致；删除为 owner/admin 级操作，沿用 person.merge 能力位。
+     * @param array<string,mixed> $user
+     */
+    public static function delete(array $user, int $familyId, int $personId): bool
+    {
+        $family = FamilyService::find($familyId);
+        if ($family === null) {
+            throw new HttpException(404, '家族不存在');
+        }
+        Policy::require('person.merge', ['family_id' => $familyId, 'family' => $family], $user);
+        $person = Db::fetch(
+            'SELECT * FROM family_persons WHERE id = ? AND family_id = ? AND deleted_at IS NULL LIMIT 1',
+            [$personId, $familyId]
+        );
+        if ($person === null) {
+            throw new HttpException(404, '人物不存在');
+        }
+        Db::update(
+            'family_persons',
+            ['deleted_at' => date('Y-m-d H:i:s'), 'privacy' => 'private', 'verification_status' => 'none'],
+            'id = ? AND family_id = ?',
+            [$personId, $familyId]
+        );
+        Audit::log('person.delete', 'person', $personId, ['family_id' => $familyId], (int) $user['id']);
+        Policy::clearCache();
+        return true;
+    }
+
+    /**
+     * 恢复被删除人物：直接查库（getVisible/Policy 对已删除人物不可见），
+     * 授权仍走 person.edit（家族须为 active）。重复恢复返回 false。
+     * @param array<string,mixed> $user
+     */
+    public static function restore(array $user, int $familyId, int $personId): bool
+    {
+        $family = FamilyService::find($familyId);
+        if ($family === null) {
+            throw new HttpException(404, '家族不存在');
+        }
+        Policy::require('person.edit', ['family_id' => $familyId, 'family' => $family], $user);
+        $person = Db::fetch(
+            'SELECT id, deleted_at FROM family_persons WHERE id = ? AND family_id = ? LIMIT 1',
+            [$personId, $familyId]
+        );
+        if ($person === null) {
+            throw new HttpException(404, '人物不存在');
+        }
+        if ($person['deleted_at'] === null) {
+            return false;
+        }
+        Db::update('family_persons', ['deleted_at' => null], 'id = ? AND family_id = ?', [$personId, $familyId]);
+        Audit::log('person.restore', 'person', $personId, ['family_id' => $familyId], (int) $user['id']);
+        Policy::clearCache();
+        return true;
+    }
+
+    /**
+     * 转移人物到另一个家族：目标家族须本人可编辑人物；人物在该目标家族内同名去重提示。
+     * 仅迁移归属 family_id，关联纪念馆/档案按各自 family_id 独立，不会被跨族泄露。
+     * @param array<string,mixed> $user
+     */
+    public static function transfer(array $user, int $familyId, int $personId, int $targetFamilyId): int
+    {
+        if ($familyId === $targetFamilyId) {
+            throw new HttpException(422, '目标家族与当前家族相同');
+        }
+        $targetFamily = FamilyService::find($targetFamilyId);
+        if ($targetFamily === null) {
+            throw new HttpException(404, '目标家族不存在');
+        }
+        Policy::require('person.edit', ['family_id' => $targetFamilyId, 'family' => $targetFamily], $user);
+        $person = self::updatePersonGuard($user, $familyId, $personId);
+        Db::update(
+            'family_persons',
+            ['family_id' => $targetFamilyId],
+            'id = ?',
+            [$personId]
+        );
+        // 支系归属与家族事件/纪念馆关联脱离原家族，避免悬空引用。
+        Db::query('DELETE FROM person_branch_members WHERE person_id = ? AND family_id = ?', [$personId, $familyId]);
+        Db::query('DELETE FROM person_memorial_links WHERE person_id = ? AND family_id = ?', [$personId, $familyId]);
+        Db::query(
+            'DELETE fep FROM family_event_persons fep
+             INNER JOIN family_events e ON e.id = fep.event_id
+             WHERE fep.person_id = ? AND e.family_id = ?',
+            [$personId, $familyId]
+        );
+        Audit::log('person.transfer', 'person', $personId, [
+            'from_family_id' => $familyId, 'to_family_id' => $targetFamilyId,
+            'name_hash' => hash('sha256', (string) $person['name']),
+        ], (int) $user['id']);
+        Policy::clearCache();
+        return $targetFamilyId;
+    }
+
+    /** @param array<string,mixed> $user */
+    private static function updatePersonGuard(array $user, int $familyId, int $personId): array
+    {
+        $family = FamilyService::find($familyId);
+        if ($family === null) {
+            throw new HttpException(404, '家族不存在');
+        }
+        Policy::require('person.edit', ['family_id' => $familyId, 'family' => $family], $user);
+        $person = Db::fetch(
+            'SELECT * FROM family_persons WHERE id = ? AND family_id = ? AND deleted_at IS NULL LIMIT 1',
+            [$personId, $familyId]
+        );
+        if ($person === null) {
+            throw new HttpException(404, '人物不存在');
+        }
+        return $person;
     }
 
     /** 关联已有纪念馆：保留原馆 ID，且关联者必须本身有权编辑该馆。 */

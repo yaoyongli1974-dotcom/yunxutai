@@ -27,4 +27,23 @@
             <?php endforeach; ?>
         </div>
     <?php endif; ?>
+    <?php if (($restorableFamilies ?? []) !== []): ?>
+        <section class="card" style="margin-top:1.5rem;">
+            <h2>已归档 / 停用的家族</h2>
+            <p class="small muted">以下家族当前不可访问，你作为负责人/管理员可恢复为启用状态。</p>
+            <table class="table"><thead><tr><th>家族</th><th>状态</th><th>操作</th></tr></thead><tbody>
+            <?php foreach ($restorableFamilies as $rf): ?>
+                <tr>
+                    <td><?= e((string) $rf['name']) ?></td>
+                    <td><?= e((string) $rf['status']) ?></td>
+                    <td>
+                        <form method="post" action="<?= e(url('/families/' . (int) $rf['id'] . '/status/restore')) ?>" style="display:inline;">
+                            <?= csrf_field() ?><button class="button button--small" type="submit">恢复启用</button>
+                        </form>
+                    </td>
+                </tr>
+            <?php endforeach; ?>
+            </tbody></table>
+        </section>
+    <?php endif; ?>
 </div>
