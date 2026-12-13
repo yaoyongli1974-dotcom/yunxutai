@@ -39,8 +39,8 @@ return static function (Router $router): void {
 
     // 内容读取
     $router->get('/api/v1/memorials', Api::route([MemorialController::class, 'index']));
-    $router->get('/api/v1/memorials/{slug}', Api::route([MemorialController::class, 'show']));
-    $router->get('/api/v1/memorials/{slug}/articles/{id}', Api::route([MemorialController::class, 'article']));
+    $router->get('/api/v1/memorials/{slug}', Api::route([MemorialController::class, 'show']), ['api-optional-auth']);
+    $router->get('/api/v1/memorials/{slug}/articles/{id}', Api::route([MemorialController::class, 'article']), ['api-optional-auth']);
 
     // 互动
     $router->post('/api/v1/memorials/{slug}/tribute', Api::route([TributeController::class, 'tribute']), ['api-auth']);

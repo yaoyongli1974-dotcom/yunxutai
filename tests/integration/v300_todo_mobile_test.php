@@ -116,12 +116,31 @@ test('v3.0 纪念馆详情返回所属家族', function (): void {
         MemorialService::validate(['full_name' => '家族关联者', 'gender' => 'male', 'visibility' => 'public', 'slug' => 'v30-famlink-' . bin2hex(random_bytes(3)), 'declaration' => true])['data'],
         (int) $owner['id']
     );
-    // 公开可游客访问：置为 active + 已核验 + public，并归属家族
     \App\Core\Db::update('memorials', ['family_id' => $familyId, 'status' => 'active', 'visibility' => 'public', 'verification_status' => 'verified'], 'id = ?', [$memorialId]);
     $slug = (string) \App\Core\Db::value('SELECT slug FROM memorials WHERE id = ?', [$memorialId]);
 
+    // 游客可见并返回归属家族
     $res = api('GET', '/api/v1/memorials/' . $slug);
     check($res['status'] === 200, '纪念馆详情应返回 200，实际 ' . $res['status']);
     check((int) ($res['data']['data']['summary']['family_id'] ?? 0) === $familyId, '应返回归属家族 id');
     check((string) ($res['data']['data']['summary']['family_name'] ?? '') !== '', '应返回归属家族名');
+});
+
+test('v3.0 私密草稿馆 owner 可读详情并得到管理角色', function (): void {
+    $owner = make_family_user('v30-privowner');
+    $memorialId = MemorialService::create(
+        MemorialService::validate(['full_name' => '私密草稿者', 'gender' => 'male', 'visibility' => 'private', 'slug' => 'v30-priv-' . bin2hex(random_bytes(3)), 'declaration' => true])['data'],
+        (int) $owner['id']
+    );
+    $slug = (string) \App\Core\Db::value('SELECT slug FROM memorials WHERE id = ?', [$memorialId]);
+
+    // 游客不可见
+    $guest = api('GET', '/api/v1/memorials/' . $slug);
+    check($guest['status'] === 404, '游客读私密草稿应 404，实际 ' . $guest['status']);
+
+    // owner 带 token 可见，并返回 role=owner（前端据 canManage 显示馆内管理）
+    $token = v29_api_login((string) $owner['email'], 'FamilyTest@123');
+    $res = api('GET', '/api/v1/memorials/' . $slug, null, $token);
+    check($res['status'] === 200, 'owner 读私密草稿应 200，实际 ' . $res['status']);
+    check(($res['data']['data']['summary']['role'] ?? '') === 'owner', 'owner 详情应返回 role=owner');
 });
