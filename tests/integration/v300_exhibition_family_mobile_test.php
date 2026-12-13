@@ -106,6 +106,22 @@ test('v3.0 D-2 家族信息编辑保存', function (): void {
     check((string) $row['origin_place'] === '新发源地', '发源地应更新');
 });
 
+test('v3.0 D-2 家族详情私密馆 owner 可读', function (): void {
+    $owner = make_family_user('v30-d2-detail');
+    $familyId = v29_make_family($owner, 'd2detail', 'private');
+    $token = v29_api_login((string) $owner['email'], 'FamilyTest@123');
+
+    $res = api('GET', '/api/v1/families/' . $familyId, null, $token);
+    check($res['status'] === 200, '私密家族 owner 读取详情应返回 200，实际 ' . $res['status']);
+    check((int) ($res['data']['data']['family']['id'] ?? 0) === $familyId, '应返回对应家族');
+
+    // 非成员读取私密家族应 404
+    $other = make_family_user('v30-d2-detail-x');
+    $otherToken = v29_api_login((string) $other['email'], 'FamilyTest@123');
+    $denied = api('GET', '/api/v1/families/' . $familyId, null, $otherToken);
+    check($denied['status'] === 404, '非成员读取私密家族应 404，实际 ' . $denied['status']);
+});
+
 test('v3.0 D-2 家族停用与恢复', function (): void {
     $owner = make_family_user('v30-d2-status');
     $familyId = v29_make_family($owner, 'd2status');

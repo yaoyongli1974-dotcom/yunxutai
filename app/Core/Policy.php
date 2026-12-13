@@ -252,7 +252,7 @@ final class Policy
         if ($resource === null) {
             return false;
         }
-        $familyId = (int) $resource['family_id'];
+        $familyId = $type === 'family' ? $id : (int) $resource['family_id'];
         $family = Db::fetch(
             "SELECT privacy, status FROM families WHERE id = ? AND status = 'active' LIMIT 1",
             [$familyId]
