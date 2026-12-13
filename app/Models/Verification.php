@@ -22,7 +22,7 @@ final class Verification
                     u.display_name AS submitter_name, u.email AS submitter_email
              FROM memorial_verifications v
              JOIN memorials m ON m.id = v.memorial_id
-             JOIN deceased d ON d.id = m.deceased_id
+             JOIN person_directory d ON d.deceased_id = m.deceased_id
              JOIN users u ON u.id = v.submitted_by
              WHERE v.id = ? LIMIT 1',
             [$id]
@@ -69,7 +69,7 @@ final class Verification
             "SELECT v.*, m.slug, d.full_name AS deceased_name, u.display_name AS submitter_name
              FROM memorial_verifications v
              JOIN memorials m ON m.id = v.memorial_id
-             JOIN deceased d ON d.id = m.deceased_id
+             JOIN person_directory d ON d.deceased_id = m.deceased_id
              JOIN users u ON u.id = v.submitted_by
              WHERE {$where}
              ORDER BY FIELD(v.status, 'pending', 'rejected', 'approved'), v.created_at ASC

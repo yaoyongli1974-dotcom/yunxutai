@@ -1,0 +1,11 @@
+[Unit]
+Description=YunXuTai 纪念日提醒
+After=network.target mysql.service
+
+[Service]
+Type=oneshot
+User=yunxutai
+Group=yunxutai
+WorkingDirectory=/opt/1panel/www/sites/yunxutai.cn/jidian
+ExecStart=/bin/sh /opt/1panel/www/sites/yunxutai.cn/jidian/deploy/cron-run.sh anniversary-remind -- /usr/bin/php bin/anniversary-remind.php
+TimeoutStartSec=1800

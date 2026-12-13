@@ -295,7 +295,7 @@ final class ModerationController
             "SELECT t.*, u.display_name AS author_display, m.slug, d.full_name
              FROM tributes t
              JOIN memorials m ON m.id = t.memorial_id
-             JOIN deceased d ON d.id = m.deceased_id
+             JOIN person_directory d ON d.deceased_id = m.deceased_id
              LEFT JOIN users u ON u.id = t.user_id
              WHERE t.status = 'pending' ORDER BY t.created_at ASC LIMIT 50"
         );
@@ -303,7 +303,7 @@ final class ModerationController
             "SELECT s.*, m.slug, d.full_name
              FROM memory_submissions s
              JOIN memorials m ON m.id = s.memorial_id
-             JOIN deceased d ON d.id = m.deceased_id
+             JOIN person_directory d ON d.deceased_id = m.deceased_id
              WHERE s.status = 'pending' ORDER BY s.created_at ASC LIMIT 50"
         );
 

@@ -1,0 +1,41 @@
+# 云叙台定时任务 crontab 示例（v3.1 U3-1，无 systemd / 1Panel 环境兜底）
+#
+# 安装：
+#   sudo crontab -u yunxutai -e
+#   将下方 8 行粘贴进去（按需调整仓库路径、PHP 路径与时区）。
+# 前置：
+#   - crontab 环境不继承登录 shell，务必显式设置 PATH 与 TZ（见下）。
+#   - 每个任务都经由 deploy/cron-run.sh 包装：写 storage/logs/cron-<job>.log，
+#     成功时更新 cron-<job>.last，失败时调用 alert-dispatcher 告警。
+#   - 任务之间相互独立；重叠防护依赖各脚本自身的租约/幂等（本示例不额外加锁）。
+#
+# 失败影响与告警通道详见 docs/OPERATIONS.md。
+
+SHELL=/bin/sh
+PATH=/usr/local/bin:/usr/bin:/bin
+TZ=Asia/Shanghai
+ROOT=/opt/1panel/www/sites/yunxutai.cn/jidian
+
+# 长驻 AI 工作流 Worker（每分钟拉起一次；Worker 自身处理完一批即退出，重复启动安全）
+* * * * * cd "$ROOT" && /bin/sh deploy/cron-run.sh ai-workflow-worker -- /usr/bin/php bin/ai-workflow-worker.php --limit=5 --max-runtime=55
+
+# 监控告警派发：每 5 分钟
+*/5 * * * * cd "$ROOT" && /bin/sh deploy/cron-run.sh alert-dispatcher -- /usr/bin/php bin/alert-dispatcher.php
+
+# 运行快照采集：每 15 分钟
+*/15 * * * * cd "$ROOT" && /bin/sh deploy/cron-run.sh monitor-snapshot -- /usr/bin/php bin/monitor-snapshot.php
+
+# 订单账务对账（只读）：每 10 分钟
+*/10 * * * * cd "$ROOT" && /bin/sh deploy/cron-run.sh order-reconcile -- /usr/bin/php bin/order-reconcile.php
+
+# 存储后端对账：每小时
+0 * * * * cd "$ROOT" && /bin/sh deploy/cron-run.sh storage-reconcile -- /usr/bin/php bin/storage-reconcile.php
+
+# 每日备份：03:00
+0 3 * * * cd "$ROOT" && /bin/sh deploy/cron-run.sh backup -- /usr/bin/php bin/backup.php --keep=14
+
+# 每日维护（档案清理 + AI 工作流对账）：04:00；两类维护各自记录日志与告警
+0 4 * * * cd "$ROOT" && { /bin/sh deploy/cron-run.sh archive-cleanup -- /usr/bin/php bin/archive-cleanup.php --once --limit=20 --max-attempts=3; /bin/sh deploy/cron-run.sh ai-workflow-reconcile -- /usr/bin/php bin/ai-workflow-reconcile.php; }
+
+# 纪念日提醒：每日 08:00
+0 8 * * * cd "$ROOT" && /bin/sh deploy/cron-run.sh anniversary-remind -- /usr/bin/php bin/anniversary-remind.php

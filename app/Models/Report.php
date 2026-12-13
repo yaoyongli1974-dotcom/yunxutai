@@ -38,7 +38,7 @@ final class Report
             'SELECT r.*, m.slug, d.full_name AS memorial_name
              FROM reports r
              LEFT JOIN memorials m ON m.id = r.memorial_id
-             LEFT JOIN deceased d ON d.id = m.deceased_id
+             LEFT JOIN person_directory d ON d.deceased_id = m.deceased_id
              WHERE r.id = ? LIMIT 1',
             [$id]
         );
@@ -56,7 +56,7 @@ final class Report
             "SELECT r.*, m.slug, d.full_name AS memorial_name, u.display_name AS reporter_display
              FROM reports r
              LEFT JOIN memorials m ON m.id = r.memorial_id
-             LEFT JOIN deceased d ON d.id = m.deceased_id
+             LEFT JOIN person_directory d ON d.deceased_id = m.deceased_id
              LEFT JOIN users u ON u.id = r.reporter_user_id
              WHERE {$where}
              ORDER BY FIELD(r.status, 'open', 'reviewing', 'resolved', 'dismissed'),

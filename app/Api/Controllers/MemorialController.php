@@ -40,12 +40,12 @@ final class MemorialController extends BaseController
         }
 
         $total = (int) Db::value(
-            "SELECT COUNT(*) FROM memorials m JOIN deceased d ON d.id = m.deceased_id WHERE {$where}",
+            "SELECT COUNT(*) FROM memorials m JOIN person_directory d ON d.deceased_id = m.deceased_id WHERE {$where}",
             $params
         );
         $rows = Db::fetchAll(
             "SELECT m.*, d.full_name, d.birth_date, d.death_date, d.birth_place, d.cover_media_id
-             FROM memorials m JOIN deceased d ON d.id = m.deceased_id
+             FROM memorials m JOIN person_directory d ON d.deceased_id = m.deceased_id
              WHERE {$where}
              ORDER BY COALESCE(m.published_at, m.created_at) DESC
              LIMIT {$perPage} OFFSET {$offset}",

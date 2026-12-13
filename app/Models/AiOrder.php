@@ -71,7 +71,7 @@ final class AiOrder
                 FROM ai_orders o
                 LEFT JOIN users u ON u.id = o.user_id
                 LEFT JOIN memorials m ON m.id = o.memorial_id
-                LEFT JOIN deceased d ON d.id = m.deceased_id';
+                LEFT JOIN person_directory d ON d.deceased_id = m.deceased_id';
         $params = [];
         if ($status !== null && $status !== '') {
             $sql .= ' WHERE o.status = ?';

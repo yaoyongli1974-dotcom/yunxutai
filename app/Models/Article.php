@@ -69,7 +69,7 @@ final class Article
             "SELECT a.*, m.slug, d.full_name
              FROM articles a
              JOIN memorials m ON m.id = a.memorial_id
-             JOIN deceased d ON d.id = m.deceased_id
+             JOIN person_directory d ON d.deceased_id = m.deceased_id
              WHERE a.status = 'pending'
              ORDER BY a.created_at ASC LIMIT {$limit} OFFSET {$offset}"
         );

@@ -172,7 +172,8 @@ final class BillingController
     /** 微信支付 / 支付宝异步回调核销端点（带 HMAC 签名校验）。 */
     public function notify(Request $request, string $provider): Response
     {
-        if (!in_array($provider, ['demo', 'wechat', 'alipay'], true)) {
+        if ($provider !== 'demo') {
+            // v3.1 U4：仅演示支付对外开放；真实渠道未接入时不得接受任何回调。
             return Response::json(['error' => 'unsupported_provider'], 404);
         }
         $rawBody = @file_get_contents('php://input');

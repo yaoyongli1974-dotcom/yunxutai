@@ -32,7 +32,7 @@ final class Claim
             'SELECT c.*, m.slug, d.full_name AS memorial_name, u.display_name, u.email
              FROM claims c
              JOIN memorials m ON m.id = c.memorial_id
-             JOIN deceased d ON d.id = m.deceased_id
+             JOIN person_directory d ON d.deceased_id = m.deceased_id
              JOIN users u ON u.id = c.user_id
              WHERE c.id = ? LIMIT 1',
             [$id]
@@ -51,7 +51,7 @@ final class Claim
             "SELECT c.*, m.slug, d.full_name AS memorial_name, u.display_name, u.email
              FROM claims c
              JOIN memorials m ON m.id = c.memorial_id
-             JOIN deceased d ON d.id = m.deceased_id
+             JOIN person_directory d ON d.deceased_id = m.deceased_id
              JOIN users u ON u.id = c.user_id
              WHERE {$where}
              ORDER BY FIELD(c.status, 'open', 'approved', 'rejected'), c.created_at DESC

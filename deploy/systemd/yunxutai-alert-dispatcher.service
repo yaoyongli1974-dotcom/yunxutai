@@ -1,0 +1,12 @@
+[Unit]
+Description=YunXuTai 监控告警采集与派发
+After=network.target mysql.service
+
+[Service]
+Type=oneshot
+User=yunxutai
+Group=yunxutai
+WorkingDirectory=/opt/1panel/www/sites/yunxutai.cn/jidian
+# 每 5 分钟：采集指标 → 规则判断 → 去重 → 发送；失败写日志，不再递归触发自身告警。
+ExecStart=/bin/sh /opt/1panel/www/sites/yunxutai.cn/jidian/deploy/cron-run.sh alert-dispatcher -- /usr/bin/php bin/alert-dispatcher.php
+TimeoutStartSec=300

@@ -1,0 +1,20 @@
+[Unit]
+Description=YunXuTai AI Workflow Worker（长驻）
+After=network.target mysql.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=yunxutai
+Group=yunxutai
+WorkingDirectory=/opt/1panel/www/sites/yunxutai.cn/jidian
+# 包装脚本内置 set -euo pipefail，日志写 storage/logs/cron-ai-workflow-worker.log，
+# 退出码非 0 时调用 alert-dispatcher 告警（deploy/cron-run.sh）。
+ExecStart=/bin/sh /opt/1panel/www/sites/yunxutai.cn/jidian/deploy/cron-run.sh ai-workflow-worker -- /usr/bin/php bin/ai-workflow-worker.php --limit=5 --max-runtime=86400
+# 单次运行时长覆盖内部 max-runtime；超时由 systemd 终止，避免无人值守挂死。
+TimeoutStartSec=90000
+KillSignal=SIGTERM
+TimeoutStopSec=70
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=YunXuTai 监控告警派发定时器（每 5 分钟）
+
+[Timer]
+OnCalendar=*:0/5
+# 错过的周期在机器恢复后立即补跑一次，避免告警丢失。
+Persistent=true
+AccuracySec=30s
+Unit=yunxutai-alert-dispatcher.service
+
+[Install]
+WantedBy=timers.target

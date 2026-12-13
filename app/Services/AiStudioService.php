@@ -42,7 +42,7 @@ final class AiStudioService
             if ($memorial === null) {
                 throw new RuntimeException('纪念馆不存在');
             }
-            $deceased = \App\Core\Db::fetch('SELECT * FROM deceased WHERE id = ?', [(int) $memorial['deceased_id']]) ?? [];
+            $deceased = \App\Core\Db::fetch('SELECT * FROM person_directory WHERE person_id = ?', [(int) $memorial['deceased_id']]) ?? [];
             $input = $job['input'];
 
             match ((string) $job['service_slug']) {

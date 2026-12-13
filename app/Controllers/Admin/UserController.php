@@ -59,6 +59,8 @@ final class UserController
         User::update((int) $target['id'], ['status' => $status]);
         // 用户状态变更后清除身份缓存，避免同一进程内继续读到旧的启用状态。
         Auth::clear();
+        // v3.1 U3-4：状态变更（启用/停用）都会改变 Policy 角色解析结果，必须一并清除角色缓存。
+        \App\Core\Policy::clearCache();
         Audit::log('admin.user.' . $action, 'user', (int) $target['id'], [
             'status' => $status,
             'email' => (string) $target['email'],

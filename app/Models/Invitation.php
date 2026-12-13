@@ -29,7 +29,7 @@ final class Invitation
         $select = "SELECT i.*, m.slug, m.title, m.created_by, d.full_name
              FROM invitations i
              JOIN memorials m ON m.id = i.memorial_id
-             JOIN deceased d ON d.id = m.deceased_id
+             JOIN person_directory d ON d.deceased_id = m.deceased_id
              WHERE %s AND i.accepted_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > NOW()
              LIMIT 1";
 

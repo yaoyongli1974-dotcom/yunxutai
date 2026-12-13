@@ -43,6 +43,7 @@ final class FamilySearchService
 
         $likeQ = $q !== '' ? '%' . self::escapeLike($q) . '%' : '';
         $likeLoc = $location !== '' ? '%' . self::escapeLike($location) . '%' : '';
+        $fulltext = self::fulltextTerm($q);
 
         $persons = [];
         $archives = [];
@@ -66,8 +67,8 @@ final class FamilySearchService
                 $params[] = $personId;
             }
             if ($likeQ !== '') {
-                $sql .= ' AND (name LIKE ? OR biography LIKE ? OR birth_place LIKE ? OR death_place LIKE ?)';
-                array_push($params, $likeQ, $likeQ, $likeQ, $likeQ);
+                $sql .= self::textFilter('persons', $fulltext);
+                array_push($params, ...self::textParams('persons', $fulltext, $likeQ, 4));
             }
             if ($likeLoc !== '') {
                 $sql .= ' AND (birth_place LIKE ? OR death_place LIKE ?)';
@@ -103,8 +104,8 @@ final class FamilySearchService
                 $params[] = $personId;
             }
             if ($likeQ !== '') {
-                $sql .= ' AND (a.title LIKE ? OR a.description LIKE ? OR a.location LIKE ?)';
-                array_push($params, $likeQ, $likeQ, $likeQ);
+                $sql .= self::textFilter('archives', $fulltext);
+                array_push($params, ...self::textParams('archives', $fulltext, $likeQ, 3));
             }
             if ($likeLoc !== '') {
                 $sql .= ' AND a.location LIKE ?';
@@ -138,8 +139,8 @@ final class FamilySearchService
                 $params[] = $personId;
             }
             if ($likeQ !== '') {
-                $sql .= ' AND (e.title LIKE ? OR e.description LIKE ? OR e.location LIKE ?)';
-                array_push($params, $likeQ, $likeQ, $likeQ);
+                $sql .= self::textFilter('events', $fulltext);
+                array_push($params, ...self::textParams('events', $fulltext, $likeQ, 3));
             }
             if ($likeLoc !== '') {
                 $sql .= ' AND e.location LIKE ?';
@@ -169,8 +170,8 @@ final class FamilySearchService
                 $params[] = $personId;
             }
             if ($likeQ !== '') {
-                $sql .= ' AND (hs.title LIKE ? OR s.speaker LIKE ? OR s.transcript LIKE ? OR s.corrected_transcript LIKE ?)';
-                array_push($params, $likeQ, $likeQ, $likeQ, $likeQ);
+                $sql .= self::textFilter('oral', $fulltext);
+                array_push($params, ...self::textParams('oral', $fulltext, $likeQ, 4));
             }
             $sql .= ' ORDER BY s.id DESC LIMIT 30';
             $oral = Db::fetchAll($sql, $params);
@@ -189,8 +190,8 @@ final class FamilySearchService
                     $params[] = (int) ($user['id'] ?? 0);
                 }
                 if ($likeQ !== '') {
-                    $sql .= ' AND (name LIKE ? OR era_label LIKE ? OR material LIKE ? OR provenance LIKE ? OR story LIKE ?)';
-                    array_push($params, $likeQ, $likeQ, $likeQ, $likeQ, $likeQ);
+                    $sql .= self::textFilter('heirlooms', $fulltext);
+                    array_push($params, ...self::textParams('heirlooms', $fulltext, $likeQ, 5));
                 }
                 if ($likeLoc !== '') {
                     $sql .= ' AND (provenance LIKE ? OR story LIKE ?)';
@@ -223,8 +224,76 @@ final class FamilySearchService
         ];
     }
 
+    /**
+     * 哪些域建立了全文索引。未列入的域（口述、传家宝）始终走 LIKE，参数数量也随之对齐。
+     */
+    private const FULLTEXT_SCOPES = ['persons', 'archives', 'events'];
+
+    /**
+     * v3.1 U2：生成文本过滤片段。有全文词时用 MATCH ... AGAINST 与 LIKE 的 OR 组合，
+     * 既利用全文索引，又保留 LIKE 对短词/分词不命中的兜底；无全文词时行为等同旧版 LIKE。
+     */
+    private static function textFilter(string $scope, string $fulltext): string
+    {
+        $like = [
+            'persons' => '(name LIKE ? OR biography LIKE ? OR birth_place LIKE ? OR death_place LIKE ?)',
+            'archives' => '(a.title LIKE ? OR a.description LIKE ? OR a.location LIKE ?)',
+            'events' => '(e.title LIKE ? OR e.description LIKE ? OR e.location LIKE ?)',
+            'oral' => '(hs.title LIKE ? OR s.speaker LIKE ? OR s.transcript LIKE ? OR s.corrected_transcript LIKE ?)',
+            'heirlooms' => '(name LIKE ? OR era_label LIKE ? OR material LIKE ? OR provenance LIKE ? OR story LIKE ?)',
+        ][$scope] ?? '1=1';
+        if ($fulltext === '' || !in_array($scope, self::FULLTEXT_SCOPES, true)) {
+            return ' AND ' . $like;
+        }
+        $match = [
+            'persons' => 'MATCH(name, biography) AGAINST (? IN BOOLEAN MODE)',
+            'archives' => 'MATCH(a.title, a.description, a.location) AGAINST (? IN BOOLEAN MODE)',
+            'events' => 'MATCH(e.title, e.description, e.location) AGAINST (? IN BOOLEAN MODE)',
+        ][$scope];
+        return ' AND (' . $match . ' OR ' . $like . ')';
+    }
+
+    /**
+     * @return list<string> 与 textFilter 占位符顺序与数量严格一致
+     */
+    private static function textParams(string $scope, string $fulltext, string $likeQ, int $likeCount): array
+    {
+        $params = ($fulltext !== '' && in_array($scope, self::FULLTEXT_SCOPES, true)) ? [$fulltext] : [];
+        for ($i = 0; $i < $likeCount; $i++) {
+            $params[] = $likeQ;
+        }
+        return $params;
+    }
+
     private static function escapeLike(string $value): string
     {
         return str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $value);
+    }
+
+    /**
+     * v3.1 U2：把用户输入转换为 BOOLEAN MODE 全文检索词。
+     * 关闭开关或输入过短时返回空串，调用方直接走 LIKE 兜底（行为等同旧版）。
+     * 每个词加 '*' 前缀通配以贴近 LIKE '%q%' 的部分匹配语义。
+     */
+    private static function fulltextTerm(string $q): string
+    {
+        if (!(bool) config('search.fulltext_enabled', true)) {
+            return '';
+        }
+        $q = trim($q);
+        if ($q === '') {
+            return '';
+        }
+        // BOOLEAN MODE 语法字符需剥离，避免用户输入被解释为运算符。
+        $clean = preg_replace('/[+\-><()~*"@]+/u', ' ', $q) ?? '';
+        $terms = preg_split('/\s+/u', trim($clean), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $out = [];
+        foreach ($terms as $t) {
+            if (mb_strlen($t) < 2) {
+                continue; // 单字交给 LIKE 兜底，全文索引对单字不可靠。
+            }
+            $out[] = $t . '*';
+        }
+        return implode(' ', $out);
     }
 }

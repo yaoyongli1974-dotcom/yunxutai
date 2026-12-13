@@ -1,0 +1,12 @@
+[Unit]
+Description=YunXuTai 每日备份
+After=network.target mysql.service
+
+[Service]
+Type=oneshot
+User=yunxutai
+Group=yunxutai
+WorkingDirectory=/opt/1panel/www/sites/yunxutai.cn/jidian
+# 生产环境建议配置 BACKUP_ENCRYPTION_KEY，否则备份产物以明文落地。
+ExecStart=/bin/sh /opt/1panel/www/sites/yunxutai.cn/jidian/deploy/cron-run.sh backup -- /usr/bin/php bin/backup.php --keep=14
+TimeoutStartSec=7200

@@ -156,9 +156,11 @@ final class Policy
         $role = Db::value(
             'SELECT fm.role FROM family_members fm
              JOIN families f ON f.id = fm.family_id
+             JOIN users u ON u.id = fm.user_id
              WHERE fm.family_id = ? AND fm.user_id = ? AND fm.status = ? AND f.status = ?
+               AND u.status = ?
              LIMIT 1',
-            [$familyId, $userId, 'active', 'active']
+            [$familyId, $userId, 'active', 'active', 'active']
         );
         return self::$roles[$key] = ($role !== null ? (string) $role : null);
     }

@@ -1,0 +1,12 @@
+[Unit]
+Description=YunXuTai 每日备份定时器（每日 03:00）
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+# 备份是恢复能力的底线：错过后必须补跑。
+Persistent=true
+AccuracySec=1min
+Unit=yunxutai-backup.service
+
+[Install]
+WantedBy=timers.target

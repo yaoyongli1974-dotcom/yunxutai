@@ -337,6 +337,48 @@ if (is_file($workerLog)) {
     warn('尚无 AI Worker 日志，Worker 可能未运行');
 }
 
+// v3.1 U3-3：定时任务新鲜度检查（读 deploy/cron-run.sh 写入的 storage/logs/cron-<job>.last）。
+// 只告警不阻断：缺少调度定义时任务本就不会运行，不应阻止应用启动。
+$scheduledJobs = [
+    // 任务名 => [期望周期秒数, 人类可读频率]
+    'ai-workflow-worker' => [60, '每分钟'],
+    'alert-dispatcher' => [300, '每 5 分钟'],
+    'monitor-snapshot' => [900, '每 15 分钟'],
+    'anniversary-remind' => [86400, '每日 08:00'],
+    'backup' => [86400, '每日 03:00'],
+    'order-reconcile' => [600, '每 10 分钟'],
+    'storage-reconcile' => [3600, '每小时'],
+    'archive-cleanup' => [86400, '每日 04:00'],
+    'ai-workflow-reconcile' => [86400, '每日 04:00'],
+];
+$now = time();
+$freshJobs = 0;
+$staleJobs = [];
+foreach ($scheduledJobs as $job => [$period, $label]) {
+    $lastFile = BASE_PATH . '/storage/logs/cron-' . $job . '.last';
+    if (!is_file($lastFile)) {
+        $staleJobs[] = $job . '（' . $label . '，无执行记录）';
+        continue;
+    }
+    $raw = trim((string) @file_get_contents($lastFile));
+    $lastAt = strtotime($raw);
+    if ($lastAt === false) {
+        $staleJobs[] = $job . '（时间戳不可解析）';
+        continue;
+    }
+    // 超过 2 倍周期视为超期，容忍单次抖动与短暂维护窗口。
+    if ($now - $lastAt > 2 * $period) {
+        $staleJobs[] = $job . '（' . $label . '，上次 ' . date('Y-m-d H:i', $lastAt) . '）';
+        continue;
+    }
+    $freshJobs++;
+}
+if ($staleJobs === []) {
+    ok('定时任务执行正常（' . $freshJobs . ' 个任务均在期内）');
+} else {
+    warn('定时任务超期或无记录：' . implode('；', $staleJobs) . '（请检查 systemd timer / crontab，见 docs/OPERATIONS.md）');
+}
+
 echo "\n通过：" . count($oks) . "\n";
 foreach ($oks as $item) {
     echo "  ✓ {$item}\n";

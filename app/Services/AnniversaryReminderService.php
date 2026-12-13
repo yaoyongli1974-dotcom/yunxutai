@@ -95,7 +95,7 @@ final class AnniversaryReminderService
                     d.death_lunar_month, d.death_lunar_day, d.death_lunar_leap
              FROM memorial_members mm
              JOIN memorials m ON m.id = mm.memorial_id
-             JOIN deceased d ON d.id = m.deceased_id
+             JOIN person_directory d ON d.deceased_id = m.deceased_id
              JOIN users u ON u.id = mm.user_id
              WHERE mm.status = 'active' AND m.status = 'active' AND u.status = 'active'"
         );
@@ -223,7 +223,7 @@ final class AnniversaryReminderService
             $row = Db::fetch(
                 'SELECT birth_lunar_month, birth_lunar_day, birth_lunar_leap,
                         death_lunar_month, death_lunar_day, death_lunar_leap
-                 FROM deceased WHERE id = ? LIMIT 1',
+                 FROM person_directory WHERE person_id = ? LIMIT 1',
                 [$deceasedId]
             );
             if ($row === null) {
@@ -268,7 +268,7 @@ final class AnniversaryReminderService
         }
 
         try {
-            Db::update('deceased', [
+            Db::update('persons', [
                 'birth_lunar_month' => $bm,
                 'birth_lunar_day' => $bd,
                 'birth_lunar_leap' => $bl,
@@ -415,7 +415,7 @@ final class AnniversaryReminderService
                         d.death_lunar_month, d.death_lunar_day, d.death_lunar_leap
                  FROM memorial_members mm
                  JOIN memorials m ON m.id = mm.memorial_id
-                 JOIN deceased d ON d.id = m.deceased_id
+                 JOIN person_directory d ON d.deceased_id = m.deceased_id
                  WHERE mm.user_id = ? AND mm.status = 'active' AND m.status = 'active'
                  LIMIT 200",
                 [$userId]
@@ -425,7 +425,7 @@ final class AnniversaryReminderService
                 "SELECT m.id, m.slug, d.full_name, d.birth_date, d.death_date
                  FROM memorial_members mm
                  JOIN memorials m ON m.id = mm.memorial_id
-                 JOIN deceased d ON d.id = m.deceased_id
+                 JOIN person_directory d ON d.deceased_id = m.deceased_id
                  WHERE mm.user_id = ? AND mm.status = 'active' AND m.status = 'active'
                  LIMIT 200",
                 [$userId]

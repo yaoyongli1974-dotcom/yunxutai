@@ -1,0 +1,12 @@
+[Unit]
+Description=YunXuTai 每日维护（档案清理 + AI 工作流对账）
+After=network.target mysql.service
+
+[Service]
+Type=oneshot
+User=yunxutai
+Group=yunxutai
+WorkingDirectory=/opt/1panel/www/sites/yunxutai.cn/jidian
+# 两类维护各自独立记录日志与告警状态；前一任务失败不阻断后一任务（但整体退出码记为失败）。
+ExecStart=/bin/sh -c '/bin/sh deploy/cron-run.sh archive-cleanup -- /usr/bin/php bin/archive-cleanup.php --once --limit=20 --max-attempts=3; a=$?; /bin/sh deploy/cron-run.sh ai-workflow-reconcile -- /usr/bin/php bin/ai-workflow-reconcile.php; b=$?; [ "$a" -eq 0 ] && [ "$b" -eq 0 ]'
+TimeoutStartSec=3600

@@ -18,7 +18,7 @@ final class ModerationQueries
             "SELECT md.*, m.slug, d.full_name
              FROM media md
              JOIN memorials m ON m.id = md.memorial_id
-             JOIN deceased d ON d.id = m.deceased_id
+             JOIN person_directory d ON d.deceased_id = m.deceased_id
              WHERE md.status = 'hidden'
              ORDER BY md.created_at DESC, md.id DESC LIMIT 50"
         );
@@ -27,7 +27,7 @@ final class ModerationQueries
             "SELECT md.*, m.slug, d.full_name
              FROM media md
              JOIN memorials m ON m.id = md.memorial_id
-             JOIN deceased d ON d.id = m.deceased_id
+             JOIN person_directory d ON d.deceased_id = m.deceased_id
              WHERE md.status = 'active'
              ORDER BY md.created_at DESC, md.id DESC LIMIT 20"
         );

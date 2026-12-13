@@ -145,7 +145,7 @@ final class Message
             "SELECT msg.*, m.slug, d.full_name
              FROM messages msg
              JOIN memorials m ON m.id = msg.memorial_id
-             JOIN deceased d ON d.id = m.deceased_id
+             JOIN person_directory d ON d.deceased_id = m.deceased_id
              WHERE msg.status = 'pending'
              ORDER BY msg.created_at ASC LIMIT {$limit}"
         );

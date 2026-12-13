@@ -1,0 +1,11 @@
+[Unit]
+Description=YunXuTai 订单账务对账定时器（每 10 分钟）
+
+[Timer]
+OnCalendar=*:0/10
+Persistent=true
+AccuracySec=30s
+Unit=yunxutai-order-reconcile.service
+
+[Install]
+WantedBy=timers.target

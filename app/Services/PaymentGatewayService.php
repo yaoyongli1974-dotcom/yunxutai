@@ -39,8 +39,9 @@ final class PaymentGatewayService
         if ($provider === '') {
             $provider = (string) config('payment.driver', 'demo');
         }
-        if (!in_array($provider, ['demo', 'wechat', 'alipay'], true)) {
-            $provider = 'demo';
+        // v3.1 U4：真实支付渠道未开通时显式拒绝，禁止静默降级为 demo 造成账目错认。
+        if ($provider !== 'demo') {
+            throw new HttpException(409, '该支付渠道尚未开通，请使用演示支付或等待正式接入');
         }
 
         $tradeNo = 'YXT' . date('YmdHis') . strtoupper(bin2hex(random_bytes(5)));

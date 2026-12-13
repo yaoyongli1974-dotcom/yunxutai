@@ -181,14 +181,15 @@ return [
         'oa_subscribe_reply' => (string) (getenv('WX_OA_SUBSCRIBE_REPLY') ?: '欢迎关注云叙台。在这里为逝去的亲人建立安静的纪念馆，记取来时路，安放未尽言。'),
         'oa_default_reply' => (string) (getenv('WX_OA_DEFAULT_REPLY') ?: ''),
     ],
+    'search' => [
+        // v3.1 U2：全局检索全文索引开关；false 时完全回到 LIKE 路径（与旧版一致）。
+        'fulltext_enabled' => filter_var(getenv('SEARCH_FULLTEXT_ENABLED') ?: 'true', FILTER_VALIDATE_BOOLEAN),
+    ],
     'payment' => [
-        'driver' => getenv('PAYMENT_DRIVER') ?: 'demo', // demo | wechat | alipay
+        // v3.1 U4：真实支付渠道（微信 v3 / 支付宝）未接入，仅保留本地演示支付。
+        // 服务层对非 demo 渠道显式拒绝（409），不会静默降级，避免演示单被误认为真实收款。
+        'driver' => (string) (getenv('PAYMENT_DRIVER') ?: 'demo'),
         'webhook_secret' => (string) (getenv('PAYMENT_WEBHOOK_SECRET') ?: ''),
-        'wechat_mchid' => trim((string) (getenv('WECHAT_PAY_MCHID') ?: '')),
-        'wechat_api_v3_key' => (string) (getenv('WECHAT_PAY_API_V3_KEY') ?: ''),
-        'alipay_app_id' => trim((string) (getenv('ALIPAY_APP_ID') ?: '')),
-        'alipay_private_key' => (string) (getenv('ALIPAY_PRIVATE_KEY') ?: ''),
-        'alipay_public_key' => (string) (getenv('ALIPAY_PUBLIC_KEY') ?: ''),
     ],
     'quota' => [
         'default_user_bytes' => (int) ($envNum('QUOTA_DEFAULT_USER_BYTES', 524288000)),

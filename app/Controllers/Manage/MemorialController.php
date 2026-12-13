@@ -75,7 +75,7 @@ final class MemorialController
     {
         $memorial = $this->load((int) $id);
         $this->requireEdit($memorial);
-        $lunar = AnniversaryReminderService::deceasedLunarDates((int) $memorial['deceased_id']);
+        $lunar = AnniversaryReminderService::deceasedLunarDates((int) ($memorial['person_id'] ?? $memorial['deceased_id']));
 
         return View::render('manage/profile', [
             'title' => '纪念馆资料 · ' . $memorial['title'],
@@ -129,7 +129,7 @@ final class MemorialController
             ], 'layout', 422);
         }
 
-        AnniversaryReminderService::saveDeceasedLunarDates((int) $memorial['deceased_id'], $request->post);
+        AnniversaryReminderService::saveDeceasedLunarDates((int) ($memorial['person_id'] ?? $memorial['deceased_id']), $request->post);
 
         $newSlug = $data['slug'] !== '' ? $data['slug'] : (string) $memorial['slug'];
         Flash::success('纪念馆资料已保存。');

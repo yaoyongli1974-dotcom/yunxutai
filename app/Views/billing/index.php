@@ -11,7 +11,11 @@
         <div>
             <p class="eyebrow">存储配额与透明账单</p>
             <h1>存储空间与支付中心</h1>
-            <p class="small muted" style="margin:0;">明码标价、无诱导充值；当前支付驱动：<code><?= e($paymentDriver) ?></code></p>
+            <p class="small muted" style="margin:0;">明码标价、无诱导充值；当前支付驱动：<code><?= e($paymentDriver) ?></code>
+                <?php if (($paymentDriver ?? '') === 'demo'): ?>
+                    <strong>（演示支付：不产生真实资金流，仅用于流程验证）</strong>
+                <?php endif; ?>
+            </p>
         </div>
         <a class="button button--small button--ghost" href="<?= e(url('/account')) ?>">返回账号设置</a>
     </div>

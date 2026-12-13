@@ -1,0 +1,12 @@
+[Unit]
+Description=YunXuTai 订单账务对账（只读）
+After=network.target mysql.service
+
+[Service]
+Type=oneshot
+User=yunxutai
+Group=yunxutai
+WorkingDirectory=/opt/1panel/www/sites/yunxutai.cn/jidian
+# 只读对账，绝不修改账务；存在 error 级差异时退出码 1，触发告警。
+ExecStart=/bin/sh /opt/1panel/www/sites/yunxutai.cn/jidian/deploy/cron-run.sh order-reconcile -- /usr/bin/php bin/order-reconcile.php
+TimeoutStartSec=600

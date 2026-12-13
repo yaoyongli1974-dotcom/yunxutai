@@ -1,0 +1,12 @@
+[Unit]
+Description=YunXuTai 纪念日提醒定时器（每日 08:00）
+
+[Timer]
+OnCalendar=*-*-* 08:00:00
+# 错过（例如维护窗口）后在机器恢复后立即补跑。
+Persistent=true
+AccuracySec=1min
+Unit=yunxutai-anniversary-remind.service
+
+[Install]
+WantedBy=timers.target

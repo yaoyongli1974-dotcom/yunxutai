@@ -1,0 +1,11 @@
+[Unit]
+Description=YunXuTai 存储后端对账定时器（每小时）
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+AccuracySec=1min
+Unit=yunxutai-storage-reconcile.service
+
+[Install]
+WantedBy=timers.target

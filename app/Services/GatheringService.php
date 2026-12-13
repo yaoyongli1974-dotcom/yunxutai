@@ -82,7 +82,7 @@ final class GatheringService
                     d.full_name AS deceased_name
              FROM memorial_gatherings g
              JOIN memorials m ON m.id = g.memorial_id
-             JOIN deceased d ON d.id = m.deceased_id
+             JOIN person_directory d ON d.deceased_id = m.deceased_id
              WHERE g.token_hash = ? AND m.status <> 'suspended'
              LIMIT 1",
             [hash('sha256', strtolower($token))]

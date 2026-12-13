@@ -13,7 +13,7 @@ final class Memorial
             'SELECT m.*, d.full_name, d.gender, d.birth_date, d.death_date, d.birth_place, d.death_place,
                     d.bio, d.cover_media_id
              FROM memorials m
-             JOIN deceased d ON d.id = m.deceased_id
+             JOIN person_directory d ON d.deceased_id = m.deceased_id
              WHERE m.id = ? LIMIT 1',
             [$id]
         );
@@ -25,7 +25,7 @@ final class Memorial
             'SELECT m.*, d.full_name, d.gender, d.birth_date, d.death_date, d.birth_place, d.death_place,
                     d.bio, d.cover_media_id
              FROM memorials m
-             JOIN deceased d ON d.id = m.deceased_id
+             JOIN person_directory d ON d.deceased_id = m.deceased_id
              WHERE m.slug = ? LIMIT 1',
             [$slug]
         );
@@ -42,7 +42,7 @@ final class Memorial
     public static function create(array $memorial, array $deceased, int $ownerId): int
     {
         return Db::transaction(static function () use ($memorial, $deceased, $ownerId): int {
-            $deceasedId = Db::insert('deceased', [
+            $personId = Db::insert('persons', [
                 'full_name' => $deceased['full_name'],
                 'gender' => $deceased['gender'] ?? 'unknown',
                 'birth_date' => $deceased['birth_date'] ?: null,
@@ -53,8 +53,22 @@ final class Memorial
                 'created_by' => $ownerId,
             ]);
 
+            // v3.1 U1：deceased 冻结为只读镜像，新纪念馆仍写一行以兼容旧外键与回滚路径。
+            $deceasedId = Db::insert('deceased', [
+                'full_name' => $deceased['full_name'],
+                'gender' => $deceased['gender'] ?? 'unknown',
+                'birth_date' => $deceased['birth_date'] ?: null,
+                'death_date' => $deceased['death_date'] ?: null,
+                'birth_place' => $deceased['birth_place'] ?: null,
+                'death_place' => $deceased['death_place'] ?: null,
+                'bio' => $deceased['bio'] ?: null,
+                'created_by' => $ownerId,
+                'person_id' => $personId,
+            ]);
+
             $memorialId = Db::insert('memorials', [
                 'deceased_id' => $deceasedId,
+                'person_id' => $personId,
                 'slug' => $memorial['slug'],
                 'title' => $memorial['title'],
                 'summary' => $memorial['summary'] ?: null,
@@ -85,9 +99,9 @@ final class Memorial
         Db::update('memorials', $data, 'id = ?', [$id]);
     }
 
-    public static function updateDeceased(int $deceasedId, array $data): void
+    public static function updateDeceased(int $personId, array $data): void
     {
-        Db::update('deceased', $data, 'id = ?', [$deceasedId]);
+        Db::update('persons', $data, 'id = ?', [$personId]);
     }
 
     public static function forUser(int $userId): array
@@ -96,7 +110,7 @@ final class Memorial
             'SELECT m.*, d.full_name, d.birth_date, d.death_date, mm.role AS member_role
              FROM memorial_members mm
              JOIN memorials m ON m.id = mm.memorial_id
-             JOIN deceased d ON d.id = m.deceased_id
+             JOIN person_directory d ON d.deceased_id = m.deceased_id
              WHERE mm.user_id = ? AND mm.status = ?
              ORDER BY m.updated_at DESC LIMIT 200',
             [$userId, 'active']
@@ -113,7 +127,7 @@ final class Memorial
             $params = [$like, $like, $like];
         }
         return (int) Db::value(
-            "SELECT COUNT(*) FROM memorials m JOIN deceased d ON d.id = m.deceased_id WHERE {$where}",
+            "SELECT COUNT(*) FROM memorials m JOIN person_directory d ON d.deceased_id = m.deceased_id WHERE {$where}",
             $params
         );
     }
@@ -131,7 +145,7 @@ final class Memorial
             "SELECT m.*, d.full_name, d.birth_date, d.death_date, d.birth_place,
                     CASE WHEN pv.id IS NULL THEN NULL ELSE d.cover_media_id END AS cover_media_id
              FROM memorials m
-             JOIN deceased d ON d.id = m.deceased_id
+             JOIN person_directory d ON d.deceased_id = m.deceased_id
              LEFT JOIN media pv ON pv.id = d.cover_media_id AND pv.visibility = 'visitors' AND pv.status = 'active'
              WHERE {$where}
              ORDER BY COALESCE(m.published_at, m.created_at) DESC
@@ -146,7 +160,7 @@ final class Memorial
             "SELECT m.*, d.full_name, d.birth_date, d.death_date,
                     CASE WHEN pv.id IS NULL THEN NULL ELSE d.cover_media_id END AS cover_media_id
              FROM memorials m
-             JOIN deceased d ON d.id = m.deceased_id
+             JOIN person_directory d ON d.deceased_id = m.deceased_id
              LEFT JOIN media pv ON pv.id = d.cover_media_id AND pv.visibility = 'visitors' AND pv.status = 'active'
              WHERE m.status = 'active' AND m.visibility = 'public' AND m.verification_status = 'verified'
              ORDER BY COALESCE(m.published_at, m.created_at) DESC
@@ -168,7 +182,7 @@ final class Memorial
     {
         [$where, $params] = self::adminWhere($filters);
         return (int) Db::value(
-            "SELECT COUNT(*) FROM memorials m JOIN deceased d ON d.id = m.deceased_id WHERE {$where}",
+            "SELECT COUNT(*) FROM memorials m JOIN person_directory d ON d.deceased_id = m.deceased_id WHERE {$where}",
             $params
         );
     }
@@ -179,7 +193,7 @@ final class Memorial
         return Db::fetchAll(
             "SELECT m.*, d.full_name, d.birth_date, d.death_date, u.display_name AS creator_name
              FROM memorials m
-             JOIN deceased d ON d.id = m.deceased_id
+             JOIN person_directory d ON d.deceased_id = m.deceased_id
              LEFT JOIN users u ON u.id = m.created_by
              WHERE {$where}
              ORDER BY m.created_at DESC

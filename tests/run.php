@@ -4408,6 +4408,12 @@ require __DIR__ . '/integration/v300_exhibition_family_mobile_test.php';
 echo "\n[v3.0 Batch E 事务中心与提醒]\n";
 require __DIR__ . '/integration/v300_todo_mobile_test.php';
 
+echo "\n[v3.1 Batch 3 定时任务编排与角色缓存修复]\n";
+require __DIR__ . '/integration/v310_doctor_schedule_test.php';
+
+echo "\n[v3.1 Batch 2/4 全文检索与支付收敛]\n";
+require __DIR__ . '/integration/v310_search_payment_test.php';
+
 echo "\n========== 结果 ==========\n";
 echo "通过：{$passed}，失败：{$failed}\n";
 if ($failed > 0) {

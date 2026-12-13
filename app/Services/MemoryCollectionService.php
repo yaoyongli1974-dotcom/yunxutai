@@ -173,7 +173,7 @@ final class MemoryCollectionService
                     d.full_name AS deceased_name
              FROM memory_collect_links l
              JOIN memorials m ON m.id = l.memorial_id
-             JOIN deceased d ON d.id = m.deceased_id
+             JOIN person_directory d ON d.deceased_id = m.deceased_id
              WHERE l.token_hash = ?
                AND l.status = 'active'
                AND l.expires_at > ?

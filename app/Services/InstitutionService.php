@@ -318,7 +318,7 @@ final class InstitutionService
                     d.full_name, d.birth_date, d.death_date
              FROM institution_memorials im
              INNER JOIN memorials m ON m.id = im.memorial_id
-             INNER JOIN deceased d ON d.id = m.deceased_id
+             INNER JOIN person_directory d ON d.deceased_id = m.deceased_id
              WHERE im.institution_id = ?
              ORDER BY im.id DESC LIMIT 200',
             [$institutionId]
@@ -332,7 +332,7 @@ final class InstitutionService
             "SELECT m.id, m.slug, m.title, m.summary, d.full_name, d.birth_date, d.death_date
              FROM institution_memorials im
              INNER JOIN memorials m ON m.id = im.memorial_id
-             INNER JOIN deceased d ON d.id = m.deceased_id
+             INNER JOIN person_directory d ON d.deceased_id = m.deceased_id
              WHERE im.institution_id = ?
                AND m.status = 'active'
                AND m.visibility = 'public'

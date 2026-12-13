@@ -1,0 +1,11 @@
+[Unit]
+Description=YunXuTai 运行快照定时器（每 15 分钟）
+
+[Timer]
+OnCalendar=*:0/15
+Persistent=true
+AccuracySec=60s
+Unit=yunxutai-monitor-snapshot.service
+
+[Install]
+WantedBy=timers.target
