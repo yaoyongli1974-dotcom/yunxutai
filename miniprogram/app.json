@@ -2,6 +2,8 @@
   "pages": [
     "pages/login/login",
     "pages/memorials/list",
+    "pages/families/list",
+    "pages/account/account",
     "pages/memorial/detail",
     "pages/article/view",
     "pages/manage/create",
@@ -10,8 +12,6 @@
     "pages/manage/articles",
     "pages/manage/members",
     "pages/report/report",
-    "pages/account/account",
-    "pages/families/list",
     "pages/families/detail",
     "pages/persons/list",
     "pages/genealogy/index",
@@ -32,6 +32,26 @@
     "navigationBarTextStyle": "black",
     "backgroundColor": "#f7f3ea",
     "backgroundTextStyle": "light"
+  },
+  "tabBar": {
+    "color": "#877d6d",
+    "selectedColor": "#3f5a4c",
+    "backgroundColor": "#f7f3ea",
+    "borderStyle": "white",
+    "list": [
+      {
+        "pagePath": "pages/memorials/list",
+        "text": "纪念馆"
+      },
+      {
+        "pagePath": "pages/families/list",
+        "text": "家族"
+      },
+      {
+        "pagePath": "pages/account/account",
+        "text": "我的"
+      }
+    ]
   },
   "style": "v2",
   "lazyCodeLoading": "requiredComponents",

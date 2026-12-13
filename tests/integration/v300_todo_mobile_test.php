@@ -108,3 +108,20 @@ test('v3.0 E-2 撤销他人订阅被拒', function (): void {
     $res = api('POST', '/api/v1/calendar/subscriptions/' . (int) $created['id'] . '/revoke', [], $token);
     check($res['status'] === 404, '撤销他人订阅应返回 404，实际 ' . $res['status']);
 });
+
+test('v3.0 纪念馆详情返回所属家族', function (): void {
+    $owner = make_family_user('v30-famlink');
+    $familyId = v29_make_family($owner, 'famlink', 'public');
+    $memorialId = MemorialService::create(
+        MemorialService::validate(['full_name' => '家族关联者', 'gender' => 'male', 'visibility' => 'public', 'slug' => 'v30-famlink-' . bin2hex(random_bytes(3)), 'declaration' => true])['data'],
+        (int) $owner['id']
+    );
+    // 公开可游客访问：置为 active + 已核验 + public，并归属家族
+    \App\Core\Db::update('memorials', ['family_id' => $familyId, 'status' => 'active', 'visibility' => 'public', 'verification_status' => 'verified'], 'id = ?', [$memorialId]);
+    $slug = (string) \App\Core\Db::value('SELECT slug FROM memorials WHERE id = ?', [$memorialId]);
+
+    $res = api('GET', '/api/v1/memorials/' . $slug);
+    check($res['status'] === 200, '纪念馆详情应返回 200，实际 ' . $res['status']);
+    check((int) ($res['data']['data']['summary']['family_id'] ?? 0) === $familyId, '应返回归属家族 id');
+    check((string) ($res['data']['data']['summary']['family_name'] ?? '') !== '', '应返回归属家族名');
+});

@@ -213,6 +213,14 @@
         <text class="manage-item-title">纪念文章</text>
         <text class="manage-item-sub">写 / 编辑 / 发布</text>
       </view>
+      <view class="manage-item" data-url="/pages/families/detail?id={{summary.family_id}}" bindtap="onManageNav" wx:if="{{summary.family_id}}">
+        <text class="manage-item-title">所属家族</text>
+        <text class="manage-item-sub">{{summary.family_name || '查看家族脉络'}}</text>
+      </view>
+      <view class="manage-item" data-url="/pages/families/list" bindtap="onManageNav" wx:else>
+        <text class="manage-item-title">我的家族</text>
+        <text class="manage-item-sub">人物 / 档案 / 谱系 / 展馆</text>
+      </view>
     </view>
   </view>
 

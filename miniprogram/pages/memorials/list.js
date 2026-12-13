@@ -227,7 +227,7 @@ Page({
   },
 
   onAccountTap: function () {
-    wx.navigateTo({ url: '/pages/account/account' });
+    wx.switchTab({ url: '/pages/account/account' });
   },
 
   onCreateTap: function () {

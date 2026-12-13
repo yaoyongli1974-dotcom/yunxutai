@@ -521,9 +521,14 @@ Page({
   /* 馆内管理：编辑资料 / 生平事件 / 纪念文章 入口。 */
   onManageNav: function (e) {
     const url = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.url;
-    if (url) {
-      wx.navigateTo({ url: url });
+    if (!url) {
+      return;
     }
+    if (url.indexOf('/pages/families/list') === 0 || url.indexOf('/pages/memorials/list') === 0 || url.indexOf('/pages/account/account') === 0) {
+      wx.switchTab({ url: url });
+      return;
+    }
+    wx.navigateTo({ url: url });
   },
 
   /* 纪念文章：进文章阅读页（404 由服务端统一判定，页面做占位）。 */

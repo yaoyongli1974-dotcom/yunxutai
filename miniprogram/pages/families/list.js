@@ -1,9 +1,18 @@
 const api = require('../../utils/api');
+const auth = require('../../utils/auth');
 const privacies = ['private', 'unlisted', 'public'];
 Page({
-  data: { families: [], loading: true, showForm: false, name: '', slug: '', privacies: privacies, privacyIndex: 0 },
-  onShow() { this.load(); },
+  data: { families: [], loading: true, loggedIn: true, showForm: false, name: '', slug: '', privacies: privacies, privacyIndex: 0 },
+  onShow() {
+    if (!auth.isLoggedIn()) {
+      this.setData({ loading: false, loggedIn: false, families: [] });
+      return;
+    }
+    this.setData({ loggedIn: true });
+    this.load();
+  },
   onPullDownRefresh() { this.load(() => wx.stopPullDownRefresh()); },
+  onLoginTap() { wx.navigateTo({ url: '/pages/login/login' }); },
   load(done) {
     const that = this;
     api.listFamilies().then(function (res) {

@@ -92,6 +92,8 @@ final class MemorialController extends BaseController
                 'role' => $role,
                 'is_member' => $isMember,
                 'can_post' => Policy::canPost($memorial, $user),
+                'family_id' => isset($memorial['family_id']) ? (int) $memorial['family_id'] : 0,
+                'family_name' => $this->familyName(isset($memorial['family_id']) ? (int) $memorial['family_id'] : 0, $user),
             ],
             'profile' => Presenter::profile($memorial),
             'life' => $life,
@@ -125,5 +127,17 @@ final class MemorialController extends BaseController
             'published_at' => $article['published_at'] ?? null,
             'updated_at' => $article['updated_at'] ?? null,
         ]);
+    }
+
+    /** 纪念馆归属家族名（可见才返回，否则空串）。 */
+    private function familyName(int $familyId, ?array $user): string
+    {
+        if ($familyId <= 0) {
+            return '';
+        }
+        if (!Policy::canViewResource('family', $familyId, (int) ($user['id'] ?? 0))) {
+            return '';
+        }
+        return (string) Db::value("SELECT name FROM families WHERE id = ? AND status = 'active' LIMIT 1", [$familyId]);
     }
 }
