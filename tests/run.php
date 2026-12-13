@@ -4393,6 +4393,21 @@ require __DIR__ . '/integration/v290_exhibition_admin_test.php';
 echo "\n[v2.9 Batch 6 小程序核心编辑对等]\n";
 require __DIR__ . '/integration/v290_miniprogram_edit_test.php';
 
+echo "\n[v3.0 Batch A 纪念馆移动编辑]\n";
+require __DIR__ . '/integration/v300_memorial_edit_test.php';
+
+echo "\n[v3.0 Batch B 档案移动维护]\n";
+require __DIR__ . '/integration/v300_archive_maintenance_test.php';
+
+echo "\n[v3.0 Batch C 人物/支系移动维护]\n";
+require __DIR__ . '/integration/v300_person_mobile_test.php';
+
+echo "\n[v3.0 Batch D 展馆/家族移动管理]\n";
+require __DIR__ . '/integration/v300_exhibition_family_mobile_test.php';
+
+echo "\n[v3.0 Batch E 事务中心与提醒]\n";
+require __DIR__ . '/integration/v300_todo_mobile_test.php';
+
 echo "\n========== 结果 ==========\n";
 echo "通过：{$passed}，失败：{$failed}\n";
 if ($failed > 0) {
