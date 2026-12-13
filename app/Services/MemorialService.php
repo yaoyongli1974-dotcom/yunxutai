@@ -23,7 +23,7 @@ final class MemorialService
     ];
 
     /**
-     * @return array{errors:array<string,string>,data:array<string,string>}
+     * @return array{errors:array<string,string>,data:array<string,int|string>}
      */
     public static function validate(array $input, ?array $memorial = null): array
     {
@@ -82,6 +82,8 @@ final class MemorialService
             'summary' => trim((string) ($input['summary'] ?? '')),
             'visibility' => (string) ($input['visibility'] ?? 'unlisted'),
             'slug' => $slug,
+            // v2.9 E1-1：可选归属家族；0 表示不归属（NULL）。
+            'family_id' => max(0, (int) ($input['family_id'] ?? 0)),
         ];
 
         return ['errors' => $errors, 'data' => $data];
@@ -143,6 +145,7 @@ final class MemorialService
         $title = $data['title'] !== '' ? $data['title'] : '纪念' . $data['full_name'];
 
         Db::transaction(static function () use ($memorial, $data, $slug, $title): void {
+            $familyId = (int) ($data['family_id'] ?? 0);
             Memorial::update((int) $memorial['id'], [
                 'slug' => $slug,
                 'title' => $title,
@@ -152,6 +155,7 @@ final class MemorialService
                 'allow_search_index' => $memorial['visibility'] === 'public'
                     ? (int) $memorial['allow_search_index']
                     : 0,
+                'family_id' => $familyId > 0 ? $familyId : null,
             ]);
 
             Memorial::updateDeceased((int) $memorial['deceased_id'], [

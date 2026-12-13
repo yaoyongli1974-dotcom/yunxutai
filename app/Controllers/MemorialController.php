@@ -74,7 +74,62 @@ final class MemorialController
             'lifeEvents' => LifeEvent::forMemorial((int) $memorial['id']),
             'articles' => Article::publishedFor((int) $memorial['id']),
             'allowGuestbook' => (int) $memorial['allow_guestbook'] === 1,
+            'relatedFamily' => $this->relatedFamily($memorial, $user),
+            'relatedPersons' => $this->relatedPersons($memorial, $user),
+            'familyEvents' => $this->familyEvents($memorial, $user),
         ]);
+    }
+
+    /**
+     * v2.9 E4-2：纪念馆归属家族的大事记（按当前用户在该家族的隐私口径过滤）。
+     *
+     * @return list<array<string,mixed>>
+     */
+    private function familyEvents(array $memorial, ?array $user): array
+    {
+        $familyId = (int) ($memorial['family_id'] ?? 0);
+        if ($familyId <= 0) {
+            return [];
+        }
+        return \App\Services\FamilyTimelineService::events($user, $familyId, '', 8);
+    }
+
+    /**
+     * v2.9 E1-1：纪念馆归属家族（仅当当前用户可查看该家族时返回）。
+     *
+     * @return array<string,mixed>|null
+     */
+    private function relatedFamily(array $memorial, ?array $user): ?array
+    {
+        $familyId = (int) ($memorial['family_id'] ?? 0);
+        if ($familyId <= 0) {
+            return null;
+        }
+        $family = \App\Services\FamilyService::find($familyId);
+        if ($family === null || ($family['status'] ?? '') !== 'active') {
+            return null;
+        }
+        if (!Policy::can('family.view', ['family_id' => $familyId, 'family' => $family], $user)) {
+            return null;
+        }
+        return $family;
+    }
+
+    /**
+     * v2.9 E1-3：纪念馆关联的人物，按其隐私口径过滤。
+     *
+     * @return list<array<string,mixed>>
+     */
+    private function relatedPersons(array $memorial, ?array $user): array
+    {
+        $rows = \App\Core\Db::fetchAll(
+            'SELECT p.id, p.name, p.family_id, p.privacy, p.verification_status, p.is_deceased, p.birth_date, p.death_date
+             FROM person_memorial_links l
+             JOIN family_persons p ON p.id = l.person_id AND p.deleted_at IS NULL
+             WHERE l.memorial_id = ? AND l.status = ? ORDER BY p.id',
+            [(int) $memorial['id'], 'active']
+        );
+        return \App\Services\FamilyPersonService::visibleRows($user, $rows);
     }
 
     public function gallery(Request $request, string $slug): Response

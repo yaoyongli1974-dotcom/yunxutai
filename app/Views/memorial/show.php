@@ -420,6 +420,53 @@
         </div>
     </section>
 
+    <?php /* v2.9 E1：归属家族 / 关联人物 */ ?>
+    <?php if (($relatedFamily ?? null) !== null || ($relatedPersons ?? []) !== []): ?>
+        <section class="section section--tight" id="family-links">
+            <div class="shell">
+                <div class="section-heading">
+                    <p class="eyebrow">家族关联</p>
+                    <h2>在家族脉络中</h2>
+                </div>
+                <?php if (($relatedFamily ?? null) !== null): ?>
+                    <p>所属家族：<a class="text-link" href="<?= e(url('/families/' . (int) $relatedFamily['id'])) ?>"><?= e((string) $relatedFamily['name']) ?></a></p>
+                <?php endif; ?>
+                <?php if (($relatedPersons ?? []) !== []): ?>
+                    <p style="margin-top:0.6rem;">关联人物：</p>
+                    <p>
+                        <?php foreach ($relatedPersons as $relPerson): ?>
+                            <a class="chip" href="<?= e(url('/families/' . (int) $relPerson['family_id'] . '/persons/' . (int) $relPerson['id'])) ?>"><?= e((string) $relPerson['name']) ?></a>
+                        <?php endforeach; ?>
+                    </p>
+                <?php endif; ?>
+            </div>
+        </section>
+    <?php endif; ?>
+
+    <?php /* v2.9 E4-2：关联家族大事记 */ ?>
+    <?php if (($familyEvents ?? []) !== []): ?>
+        <section class="section section--tight" id="family-events">
+            <div class="shell">
+                <div class="section-heading">
+                    <p class="eyebrow">家族大事记</p>
+                    <h2>家族在时间里的足迹</h2>
+                </div>
+                <ol style="list-style:none;padding:0;margin:0;">
+                    <?php foreach ($familyEvents as $familyEvent): ?>
+                        <li style="padding:0.5rem 0;border-bottom:1px solid var(--line);">
+                            <div class="muted small"><?= e((string) ($familyEvent['event_date'] ?? '')) ?><?php if (($familyEvent['location'] ?? '') !== ''): ?> · <?= e((string) $familyEvent['location']) ?><?php endif; ?></div>
+                            <div><strong><?= e((string) $familyEvent['title']) ?></strong></div>
+                            <?php if (($familyEvent['description'] ?? '') !== ''): ?><div class="muted small"><?= nl2br(e((string) $familyEvent['description'])) ?></div><?php endif; ?>
+                        </li>
+                    <?php endforeach; ?>
+                </ol>
+                <?php if (($relatedFamily ?? null) !== null): ?>
+                    <p style="margin-top:0.6rem;"><a class="button button--small button--ghost" href="<?= e(url('/families/' . (int) $relatedFamily['id'] . '/timeline')) ?>">查看完整家族时间轴</a></p>
+                <?php endif; ?>
+            </div>
+        </section>
+    <?php endif; ?>
+
     <?php /* 分享 / 举报 / 成员入口 */ ?>
     <section class="section section--tight">
         <div class="shell" style="padding-top:1.8rem;border-top:1px solid var(--line);">

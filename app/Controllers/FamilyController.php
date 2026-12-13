@@ -27,6 +27,7 @@ final class FamilyController
         return View::render('family/index', [
             'title' => '我的家族',
             'families' => FamilyService::forUser($user),
+            'restorableFamilies' => FamilyService::restorableForUser($user),
             'noindex' => true,
         ]);
     }
@@ -85,6 +86,14 @@ final class FamilyController
         $familyId = (int) $family['id'];
         $user = Auth::user();
         $role = Policy::familyRole($familyId, (int) ($user['id'] ?? 0));
+        $relatedMemorials = Db::fetchAll(
+            "SELECT * FROM memorials WHERE family_id = ? AND status = 'active' ORDER BY id",
+            [$familyId]
+        );
+        $relatedMemorials = array_values(array_filter(
+            $relatedMemorials,
+            static fn (array $memorial): bool => Policy::canView($memorial, $user)
+        ));
         return View::render('family/show', [
             'title' => (string) $family['name'],
             'family' => $family,
@@ -97,6 +106,7 @@ final class FamilyController
                 'events' => (int) Db::value("SELECT COUNT(*) FROM family_events WHERE family_id = ? AND status = 'active'", [$familyId]),
             ],
             'pending' => (int) Db::value("SELECT COUNT(*) FROM person_relationships WHERE family_id = ? AND status = 'pending'", [$familyId]),
+            'relatedMemorials' => $relatedMemorials,
             'noindex' => true,
         ]);
     }
@@ -206,6 +216,33 @@ final class FamilyController
         $family = $this->family($request, $id, 'family.view');
         FamilyService::leave(Auth::user(), (int) $family['id']);
         Flash::success('已退出家族。');
+        return Response::redirect('/families');
+    }
+
+    public function archive(Request $request, string $id): Response
+    {
+        Csrf::verify($request);
+        $family = $this->family($request, $id, 'family.manage');
+        FamilyService::archive(Auth::user(), (int) $family['id']);
+        Flash::success('家族已归档；成员与访客暂时无法访问，可由负责人在管理入口恢复。');
+        return Response::redirect('/families');
+    }
+
+    public function suspend(Request $request, string $id): Response
+    {
+        Csrf::verify($request);
+        $family = $this->family($request, $id, 'family.manage');
+        FamilyService::suspend(Auth::user(), (int) $family['id']);
+        Flash::success('家族已停用；可稍后在管理入口恢复。');
+        return Response::redirect('/families');
+    }
+
+    public function restore(Request $request, string $id): Response
+    {
+        Csrf::verify($request);
+        // 恢复入口面向已归档/停用家族：find() 不返回非 active 家族，Service 内部直接查库授权。
+        $changed = FamilyService::restore(Auth::user(), (int) $id);
+        $changed ? Flash::success('家族已恢复为启用状态。') : Flash::error('该家族当前已启用，无需恢复。');
         return Response::redirect('/families');
     }
 

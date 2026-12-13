@@ -4375,6 +4375,24 @@ require __DIR__ . '/integration/v280_storage_p2_test.php';
 echo "\n[纪念馆封面可见性回归测试]\n";
 require __DIR__ . '/integration/memorial_cover_visibility_test.php';
 
+echo "\n[v2.9 Batch 1 数据融合：纪念馆↔家族↔人物↔档案]\n";
+require __DIR__ . '/integration/v290_fusion_test.php';
+
+echo "\n[v2.9 Batch 2 档案全生命周期维护：批量/回滚/恢复/筛选]\n";
+require __DIR__ . '/integration/v290_archive_maintenance_test.php';
+
+echo "\n[v2.9 Batch 3 家族/人物/支系/时间线全生命周期 CRUD]\n";
+require __DIR__ . '/integration/v290_lifecycle_crud_test.php';
+
+echo "\n[v2.9 Batch 4 时间线聚合展示]\n";
+require __DIR__ . '/integration/v290_timeline_aggregation_test.php';
+
+echo "\n[v2.9 Batch 5 展馆与后台运营管理域]\n";
+require __DIR__ . '/integration/v290_exhibition_admin_test.php';
+
+echo "\n[v2.9 Batch 6 小程序核心编辑对等]\n";
+require __DIR__ . '/integration/v290_miniprogram_edit_test.php';
+
 echo "\n========== 结果 ==========\n";
 echo "通过：{$passed}，失败：{$failed}\n";
 if ($failed > 0) {

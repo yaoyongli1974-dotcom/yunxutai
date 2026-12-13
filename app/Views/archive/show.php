@@ -108,7 +108,7 @@
 
     <section class="section section--tight">
         <h2>关联人物与标签</h2>
-        <p><?php foreach ($persons as $person): ?><span class="chip"><?= e($person['name']) ?></span><?php endforeach; ?>
+        <p><?php foreach ($persons as $person): ?><a class="chip" href="<?= e(url('/families/' . (int) $archive['family_id'] . '/persons/' . (int) $person['id'])) ?>"><?= e($person['name']) ?></a><?php endforeach; ?>
         <?php foreach ($tags as $tag): ?><span class="chip"><?= e($tag['name']) ?></span><?php endforeach; ?>
         <?php if ($persons === [] && $tags === []): ?><span class="muted">暂无关联</span><?php endif; ?></p>
         <?php if ($canEdit): ?>
@@ -183,8 +183,23 @@
             </form>
             <?php if ($versions !== []): ?>
                 <table class="table" style="margin-top:1rem;">
+                    <thead><tr><th>版本</th><th>标题</th><th>变更说明</th><th>时间</th><th></th></tr></thead>
                     <?php foreach ($versions as $version): ?>
-                        <tr><td>v<?= (int) $version['version'] ?></td><td><?= e($version['title']) ?></td><td class="muted small"><?= e($version['created_at']) ?></td></tr>
+                        <tr>
+                            <td>v<?= (int) $version['version'] ?></td>
+                            <td><?= e($version['title']) ?></td>
+                            <td class="muted small"><?= e((string) ($version['change_note'] ?? '')) ?></td>
+                            <td class="muted small"><?= e($version['created_at']) ?></td>
+                            <td>
+                                <?php if ($canEdit && $archive['status'] === 'active'): ?>
+                                    <form method="post" action="<?= e(url('/archives/' . (int) $archive['id'] . '/rollback')) ?>" onsubmit="return confirm('确认回滚到 v<?= (int) $version['version'] ?>？回滚会生成新版本记录。');">
+                                        <?= csrf_field() ?>
+                                        <input type="hidden" name="version" value="<?= (int) $version['version'] ?>">
+                                        <button class="button button--ghost button--small" type="submit">回滚至此</button>
+                                    </form>
+                                <?php endif; ?>
+                            </td>
+                        </tr>
                     <?php endforeach; ?>
                 </table>
             <?php endif; ?>
@@ -250,6 +265,12 @@
         <?php endif; ?>
     </section>
 
+    <?php if ($canEdit && in_array((string) $archive['status'], ['archived', 'delete_requested'], true)): ?>
+        <form method="post" action="<?= e(url('/archives/' . (int) $archive['id'] . '/restore')) ?>" class="form" onsubmit="return confirm('确认恢复为在用状态？');">
+            <?= csrf_field() ?>
+            <button class="button button--small" type="submit"><?= $archive['status'] === 'delete_requested' ? '撤回删除申请并恢复' : '恢复为在用状态' ?></button>
+        </form>
+    <?php endif; ?>
     <?php if ($canDelete && $archive['status'] === 'active'): ?>
         <form method="post" action="<?= e(url('/archives/' . (int) $archive['id'] . '/delete-request')) ?>" class="form" onsubmit="return confirm('确认提交删除申请？');">
             <?= csrf_field() ?>

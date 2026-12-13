@@ -5,6 +5,7 @@ namespace App\Controllers\Manage;
 
 use App\Core\Auth;
 use App\Core\Csrf;
+use App\Core\Db;
 use App\Core\Flash;
 use App\Core\HttpException;
 use App\Core\Policy;
@@ -81,6 +82,7 @@ final class MemorialController
             'memorial' => $memorial,
             'errors' => [],
             'old' => array_merge($memorial, $lunar),
+            'families' => $this->selectableFamilies(),
             'noindex' => true,
         ]);
     }
@@ -96,12 +98,21 @@ final class MemorialController
         $errors = $result['errors'];
         $data = $result['data'];
 
+        // v2.9 E1-1：归属家族必须属于当前用户可管理的家族，不能信任表单提交的任意 id。
+        if ($errors === [] && (int) ($data['family_id'] ?? 0) > 0) {
+            $allowed = array_map(static fn (array $f): int => (int) $f['id'], $this->selectableFamilies());
+            if (!in_array((int) $data['family_id'], $allowed, true)) {
+                $errors['family_id'] = '只能归属到你拥有管理权限的家族';
+            }
+        }
+
         if ($errors !== []) {
             return View::render('manage/profile', [
                 'title' => '纪念馆资料 · ' . $memorial['title'],
                 'memorial' => $memorial,
                 'errors' => $errors,
                 'old' => array_merge($memorial, $request->post),
+                'families' => $this->selectableFamilies(),
                 'noindex' => true,
             ], 'layout', 422);
         }
@@ -113,6 +124,7 @@ final class MemorialController
                 'memorial' => $memorial,
                 'errors' => $errors,
                 'old' => array_merge($memorial, $request->post),
+                'families' => $this->selectableFamilies(),
                 'noindex' => true,
             ], 'layout', 422);
         }
@@ -284,5 +296,27 @@ final class MemorialController
         if (!Policy::canManage($memorial, Auth::user())) {
             throw new HttpException(403, '只有馆主可以管理该设置');
         }
+    }
+
+    /**
+     * v2.9 E1-1：当前用户可归属的家族（拥有 family.manage 权限）。
+     *
+     * @return list<array<string,mixed>>
+     */
+    private function selectableFamilies(): array
+    {
+        $user = Auth::user();
+        if ($user === null) {
+            return [];
+        }
+        $rows = Db::fetchAll(
+            "SELECT f.id, f.name FROM families f
+             JOIN family_members fm ON fm.family_id = f.id
+             WHERE f.status = 'active' AND fm.user_id = ? AND fm.status = 'active'
+               AND fm.role IN ('owner', 'admin')
+             ORDER BY f.id",
+            [(int) $user['id']]
+        );
+        return $rows;
     }
 }

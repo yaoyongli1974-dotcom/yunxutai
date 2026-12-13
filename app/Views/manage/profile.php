@@ -119,6 +119,17 @@ $base = '/manage/memorials/' . (int) $memorial['id'];
                     <?php if (!empty($errors['visibility'])): ?><small class="field__error"><?= e($errors['visibility']) ?></small><?php endif; ?>
                 </div>
 
+                <label class="field">
+                    <span>归属家族（可选）</span>
+                    <select name="family_id">
+                        <option value="0">不归属任何家族</option>
+                        <?php foreach (($families ?? []) as $family): ?>
+                            <option value="<?= (int) $family['id'] ?>"<?= (int) ($memorial['family_id'] ?? 0) === (int) $family['id'] ? ' selected' : '' ?>><?= e($family['name']) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                    <small class="field__hint">归属后，纪念馆会出现在该家族页面，家族公开大事记也会显示在此纪念馆。家族归档不会删除纪念馆。仅列出你拥有管理权限的家族。</small>
+                </label>
+
                 <div class="manage-actions-row">
                     <button class="button" type="submit">保存资料</button>
                     <a class="button button--ghost" href="<?= e(url('/m/' . $memorial['slug'])) ?>">查看公开页面</a>

@@ -45,7 +45,35 @@
             <a class="card" href="<?= e(url('/families/' . (int) $family['id'] . '/edit')) ?>"><h2>家族资料</h2><p class="small">修改名称、简介与可见范围。</p></a>
         <?php endif; ?>
     </div>
+    <?php if ($canManage): ?>
+    <section class="card card--danger" style="margin-top:1.5rem;">
+        <h2>家族状态管理</h2>
+        <p class="small muted">归档或停用后，家族及成员将暂时无法访问；数据不删除，可随时恢复为启用状态。</p>
+        <div style="display:flex;gap:.6rem;flex-wrap:wrap;">
+            <form method="post" action="<?= e(url('/families/' . (int) $family['id'] . '/status/suspend')) ?>" onsubmit="return confirm('停用后成员暂时无法访问，确认停用？');">
+                <?= csrf_field() ?><button class="button button--small button--ghost" type="submit">停用家族</button>
+            </form>
+            <?php if (($role ?? '') === 'owner'): ?>
+            <form method="post" action="<?= e(url('/families/' . (int) $family['id'] . '/status/archive')) ?>" onsubmit="return confirm('归档后家族对所有人不可见，仅负责人可恢复。确认归档？');">
+                <?= csrf_field() ?><button class="button button--small button--danger" type="submit">归档家族</button>
+            </form>
+            <?php endif; ?>
+        </div>
+    </section>
+    <?php endif; ?>
     <?php if ($pending > 0 && ($canManage ?? false)): ?>
         <div class="notice-card" style="margin-top:1.5rem;"><p>有 <?= (int) $pending ?> 条亲属关系待审核。<a class="text-link" href="<?= e(url('/families/' . (int) $family['id'] . '/genealogy')) ?>">前往审核</a></p></div>
+    <?php endif; ?>
+
+    <?php if (($relatedMemorials ?? []) !== []): ?>
+        <section class="card" style="margin-top:1.5rem;">
+            <h2>关联纪念馆</h2>
+            <p class="small muted">归属本家族的纪念馆：</p>
+            <div style="display:flex;gap:0.6rem;flex-wrap:wrap;">
+                <?php foreach ($relatedMemorials as $relatedMemorial): ?>
+                    <a class="chip" href="<?= e(url('/m/' . $relatedMemorial['slug'])) ?>"><?= e((string) $relatedMemorial['title']) ?></a>
+                <?php endforeach; ?>
+            </div>
+        </section>
     <?php endif; ?>
 </div>

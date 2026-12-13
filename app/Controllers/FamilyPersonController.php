@@ -36,9 +36,14 @@ final class FamilyPersonController
             [$familyId]
         );
         $persons = FamilyPersonService::visibleRows(Auth::user(), $rows);
+        $canEdit = Policy::can('person.edit', ['family_id' => $familyId, 'family' => $family], Auth::user());
         return View::render('family/persons/index', [
             'title' => '家族人物', 'family' => $family, 'persons' => $persons,
-            'canEdit' => Policy::can('person.edit', ['family_id' => $familyId, 'family' => $family], Auth::user()),
+            'canEdit' => $canEdit,
+            'deletedPersons' => $canEdit ? Db::fetchAll(
+                'SELECT id, name, deleted_at FROM family_persons WHERE family_id = ? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC LIMIT 100',
+                [$familyId]
+            ) : [],
             'duplicates' => Policy::can('person.merge', ['family_id' => $familyId], Auth::user())
                 ? GenealogyService::duplicates($familyId) : [],
             'noindex' => true,
@@ -117,13 +122,32 @@ final class FamilyPersonController
             ));
         }
 
+        $linkedArchives = [];
+        $rows = Db::fetchAll(
+            "SELECT a.id, a.title, a.family_id, a.privacy, a.status
+             FROM archive_person_links l
+             JOIN archives a ON a.id = l.archive_id AND a.status <> 'deleted'
+             WHERE l.person_id = ? ORDER BY a.id DESC LIMIT 50",
+            [(int) $personId]
+        );
+        $linkedArchives = array_values(array_filter($rows, static function (array $row) use ($user, $id): bool {
+            if ((int) $row['family_id'] !== (int) $id) {
+                return false;
+            }
+            return Policy::canViewResource('archive', (int) $row['id'], isset($user['id']) ? (int) $user['id'] : null);
+        }));
+
         return View::render('family/persons/show', [
             'title' => (string) $person['name'],
             'family' => $family,
             'person' => $person,
             'canEdit' => $canEdit,
+            'canDelete' => Policy::can('person.merge', ['family_id' => (int) $id], $user),
+            'transferFamilies' => $canEdit ? FamilyService::manageableFamilies($user, (int) $id) : [],
             'links' => $links,
             'memorials' => $memorials,
+            'linkedArchives' => $linkedArchives,
+            'timeline' => FamilyPersonService::timeline($user, (int) $id, (int) $personId),
             'branches' => GenealogyService::branches($user, (int) $id),
             'assigned' => array_column(
                 Db::fetchAll('SELECT branch_id FROM person_branch_members WHERE person_id = ?', [(int) $personId]),
@@ -179,6 +203,43 @@ final class FamilyPersonController
         );
         Flash::success('纪念馆已关联至该人物。');
         return Response::redirect('/families/' . $familyId . '/persons/' . (int) $personId);
+    }
+
+    public function delete(Request $request, string $id, string $personId): Response
+    {
+        Csrf::verify($request);
+        $familyId = (int) $id;
+        $this->family($request, $familyId, 'person.merge');
+        FamilyPersonService::delete(Auth::user(), $familyId, (int) $personId);
+        Flash::success('人物已删除（软删除，可由管理员恢复）。');
+        return Response::redirect('/families/' . $familyId . '/persons');
+    }
+
+    public function restore(Request $request, string $id, string $personId): Response
+    {
+        Csrf::verify($request);
+        $familyId = (int) $id;
+        $this->family($request, $familyId, 'person.edit');
+        $changed = FamilyPersonService::restore(Auth::user(), $familyId, (int) $personId);
+        $changed ? Flash::success('人物已恢复。') : Flash::error('该人物未被删除，无需恢复。');
+        return Response::redirect('/families/' . $familyId . '/persons/' . (int) $personId);
+    }
+
+    public function transfer(Request $request, string $id, string $personId): Response
+    {
+        Csrf::verify($request);
+        $familyId = (int) $id;
+        $this->family($request, $familyId, 'person.edit');
+        try {
+            $targetId = FamilyPersonService::transfer(
+                Auth::user(), $familyId, (int) $personId, (int) $request->input('target_family_id', 0)
+            );
+        } catch (HttpException $e) {
+            Flash::error($e->getMessage());
+            return Response::redirect('/families/' . $familyId . '/persons/' . (int) $personId);
+        }
+        Flash::success('人物已转移至目标家族。');
+        return Response::redirect('/families/' . $targetId . '/persons/' . (int) $personId);
     }
 
     public function mergeForm(Request $request, string $id): Response
