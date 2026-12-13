@@ -79,6 +79,7 @@ CREATE TABLE IF NOT EXISTS deceased (
 CREATE TABLE IF NOT EXISTS memorials (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     deceased_id BIGINT UNSIGNED NOT NULL,
+    family_id BIGINT UNSIGNED DEFAULT NULL,
     slug VARCHAR(120) NOT NULL,
     title VARCHAR(190) NOT NULL,
     summary VARCHAR(500) DEFAULT NULL,
@@ -104,6 +105,7 @@ CREATE TABLE IF NOT EXISTS memorials (
     UNIQUE KEY uq_memorials_slug (slug),
     KEY idx_memorials_visibility (visibility, status),
     KEY idx_memorials_creator (created_by),
+    KEY idx_memorials_family (family_id),
     CONSTRAINT fk_memorials_deceased FOREIGN KEY (deceased_id) REFERENCES deceased (id) ON DELETE RESTRICT,
     CONSTRAINT fk_memorials_creator FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE RESTRICT,
     CONSTRAINT fk_memorials_verified_by FOREIGN KEY (verified_by) REFERENCES users (id) ON DELETE SET NULL
