@@ -196,6 +196,26 @@
     <view class="state" wx:elif="{{!messagesHasMore}}">已经到底了</view>
   </view>
 
+  <view class="block manage-block" wx:if="{{canManage}}">
+    <view class="block-head">
+      <text class="block-title">馆内管理</text>
+    </view>
+    <view class="manage-grid">
+      <view class="manage-item" data-url="/pages/manage/edit?id={{summary.id}}" bindtap="onManageNav">
+        <text class="manage-item-title">编辑资料</text>
+        <text class="manage-item-sub">姓名 / 生平 / 引言</text>
+      </view>
+      <view class="manage-item" data-url="/pages/manage/life?id={{summary.id}}&title={{summary.title}}" bindtap="onManageNav">
+        <text class="manage-item-title">生平事件</text>
+        <text class="manage-item-sub">人生轨迹增删改</text>
+      </view>
+      <view class="manage-item" data-url="/pages/manage/articles?id={{summary.id}}&title={{summary.title}}" bindtap="onManageNav">
+        <text class="manage-item-title">纪念文章</text>
+        <text class="manage-item-sub">写 / 编辑 / 发布</text>
+      </view>
+    </view>
+  </view>
+
   <view class="block report-block">
     <view class="block-head">
       <text class="block-title">发现问题？</text>

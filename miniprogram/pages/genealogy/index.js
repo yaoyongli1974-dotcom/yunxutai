@@ -27,8 +27,10 @@ Page({
     familyName: '',
     persons: [],
     relations: [],
+    branches: [],
     truncated: false,
     loading: true,
+    canEdit: false,
   },
 
   onLoad: function (q) {
@@ -57,8 +59,9 @@ Page({
 
   load: function (done) {
     const that = this;
-    Promise.all([api.getGenealogy(this.data.familyId), api.getFamily(this.data.familyId)]).then(function (res) {
+    Promise.all([api.getGenealogy(this.data.familyId), api.getFamily(this.data.familyId), api.listBranches(this.data.familyId)]).then(function (res) {
       const tree = res[0] || {};
+      const family = (res[1] && res[1].family) || {};
       const persons = ((tree.persons) || []).map(function (p) {
         const row = p || {};
         return {
@@ -80,11 +83,21 @@ Page({
           note: text(row.note),
         };
       });
+      const branches = ((res[2] && res[2].items) || []).map(function (b) {
+        const row = b || {};
+        return {
+          id: row.id,
+          name: text(row.name) || '未命名',
+          parentName: text(row.parent_branch_name) || (row.parent_branch_id ? '支系 ' + text(row.parent_branch_id) : ''),
+        };
+      });
       that.setData({
         persons: persons,
         relations: relations,
+        branches: branches,
         truncated: tree.truncated === true,
-        familyName: (res[1] && res[1].family && res[1].family.name) || '',
+        familyName: family.name || '',
+        canEdit: (res[2] && res[2].can_edit) === true,
         loading: false,
       });
       if (done) done();
@@ -97,5 +110,90 @@ Page({
 
   onPersons: function () {
     wx.navigateTo({ url: '/pages/persons/list?id=' + this.data.familyId });
+  },
+
+  /* ------------------------------ 支系维护 ------------------------------ */
+
+  onCreateBranch: function () {
+    const that = this;
+    wx.showModal({
+      title: '新增支系',
+      editable: true,
+      placeholderText: '支系名称',
+      success: function (res) {
+        if (!res.confirm) return;
+        const name = String(res.content || '').trim();
+        if (!name) { wx.showToast({ title: '请填写支系名称', icon: 'none' }); return; }
+        api.createBranch(that.data.familyId, { name: name }).then(function () {
+          wx.showToast({ title: '已创建', icon: 'success' });
+          that.load();
+        }).catch(function (err) {
+          wx.showToast({ title: (err && err.message) || '创建失败', icon: 'none' });
+        });
+      },
+    });
+  },
+
+  onRenameBranch: function (e) {
+    const that = this;
+    const id = Number(e.currentTarget.dataset.id || 0);
+    const cur = e.currentTarget.dataset.name || '';
+    if (!id) return;
+    wx.showModal({
+      title: '重命名支系',
+      editable: true,
+      content: cur,
+      success: function (res) {
+        if (!res.confirm) return;
+        const name = String(res.content || '').trim();
+        if (!name) { wx.showToast({ title: '名称不能为空', icon: 'none' }); return; }
+        api.updateBranch(that.data.familyId, id, { name: name }).then(function () {
+          wx.showToast({ title: '已保存', icon: 'success' });
+          that.load();
+        }).catch(function (err) {
+          wx.showToast({ title: (err && err.message) || '保存失败', icon: 'none' });
+        });
+      },
+    });
+  },
+
+  onDeleteBranch: function (e) {
+    const that = this;
+    const id = Number(e.currentTarget.dataset.id || 0);
+    if (!id) return;
+    wx.showModal({
+      title: '删除支系',
+      content: '删除支系不会删除家族人物，但会移除该支系下人物的所属关系。确定删除？',
+      confirmColor: '#c0392b',
+      success: function (res) {
+        if (!res.confirm) return;
+        api.deleteBranch(that.data.familyId, id).then(function () {
+          wx.showToast({ title: '已删除', icon: 'success' });
+          that.load();
+        }).catch(function (err) {
+          wx.showToast({ title: (err && err.message) || '删除失败', icon: 'none' });
+        });
+      },
+    });
+  },
+
+  onAssignBranch: function (e) {
+    const that = this;
+    const branchId = Number(e.currentTarget.dataset.branchId || 0);
+    if (!branchId) return;
+    if (!this.data.persons.length) { wx.showToast({ title: '暂无家族人物', icon: 'none' }); return; }
+    const persons = this.data.persons.map(function (p) { return { name: p.name, id: p.id }; });
+    wx.showActionSheet({
+      itemList: persons.map(function (p) { return p.name; }),
+      success: function (res) {
+        const target = persons[res.tapIndex];
+        if (!target) return;
+        api.assignBranch(that.data.familyId, target.id, branchId).then(function () {
+          wx.showToast({ title: '已分配', icon: 'success' });
+        }).catch(function (err) {
+          wx.showToast({ title: (err && err.message) || '分配失败', icon: 'none' });
+        });
+      },
+    });
   },
 });

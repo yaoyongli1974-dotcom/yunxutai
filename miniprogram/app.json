@@ -5,6 +5,9 @@
     "pages/memorial/detail",
     "pages/article/view",
     "pages/manage/create",
+    "pages/manage/edit",
+    "pages/manage/life",
+    "pages/manage/articles",
     "pages/manage/members",
     "pages/report/report",
     "pages/account/account",
@@ -19,6 +22,7 @@
     "pages/archives/list",
     "pages/notifications/list",
     "pages/anniversaries/index",
+    "pages/todos/index",
     "pages/voice-note/record",
     "pages/family-tools/index"
   ],

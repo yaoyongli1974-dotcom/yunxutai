@@ -33,6 +33,9 @@ Page({
     privacyIndex: 0,
     privacyLabels: ['私密', '家族可见', '公开'],
     detail: null,
+    editing: false,
+    editForm: {},
+    deletedPersons: [],
   },
 
   onLoad: function (q) {
@@ -61,7 +64,11 @@ Page({
 
   load: function (done) {
     const that = this;
-    Promise.all([api.listPersons(this.data.familyId), api.getFamily(this.data.familyId)]).then(function (res) {
+    Promise.all([
+      api.listPersons(this.data.familyId),
+      api.getFamily(this.data.familyId),
+      api.listDeletedPersons(this.data.familyId),
+    ]).then(function (res) {
       const items = ((res[0] && res[0].items) || []).map(function (p) {
         const row = p || {};
         return Object.assign({}, row, {
@@ -72,6 +79,7 @@ Page({
       that.setData({
         persons: items,
         familyName: (res[1] && res[1].family && res[1].family.name) || '',
+        deletedPersons: ((res[2] && res[2].items) || []),
         loading: false,
       });
       if (done) done();
@@ -91,6 +99,38 @@ Page({
   onDeathPlace: function (e) { this.setData({ deathPlace: e.detail.value }); },
   onBiography: function (e) { this.setData({ biography: e.detail.value }); },
   onPrivacy: function (e) { this.setData({ privacyIndex: Number(e.detail.value) }); },
+  onOpen: function (e) {
+    const that = this;
+    const id = e.currentTarget.dataset.id;
+    api.getPerson(id).then(function (res) {
+      const p = (res && res.person) || {};
+      that.setData({
+        detail: {
+          id: p.id || id,
+          name: text(p.name),
+          genderLabel: GENDER_LABELS[p.gender] || '未知',
+          birthDate: text(p.birth_date),
+          deathDate: text(p.death_date),
+          birthPlace: text(p.birth_place),
+          deathPlace: text(p.death_place),
+          biography: text(p.biography),
+          privacyLabel: PRIVACY_LABELS[p.privacy] || '私密',
+          verificationLabel: p.verification_status === 'verified' ? '已核验' : '待核验',
+        },
+        editForm: {
+          name: text(p.name),
+          birthDate: text(p.birth_date),
+          deathDate: text(p.death_date),
+          birthPlace: text(p.birth_place),
+          deathPlace: text(p.death_place),
+          biography: text(p.biography),
+          privacyIndex: Math.max(0, PRIVACIES.indexOf(p.privacy)),
+        },
+      });
+    }).catch(function (err) {
+      wx.showToast({ title: (err && err.message) || '加载失败', icon: 'none' });
+    });
+  },
   onCloseDetail: function () { this.setData({ detail: null }); },
 
   onCreate: function () {
@@ -121,27 +161,125 @@ Page({
     });
   },
 
-  onOpen: function (e) {
+  /* ---- 编辑人物 ---- */
+  toggleEdit: function () { this.setData({ editing: !this.data.editing }); },
+  onEditName: function (e) { this.setData({ 'editForm.name': e.detail.value }); },
+  onEditBirthDate: function (e) { this.setData({ 'editForm.birthDate': e.detail.value }); },
+  onEditDeathDate: function (e) { this.setData({ 'editForm.deathDate': e.detail.value }); },
+  onEditBirthPlace: function (e) { this.setData({ 'editForm.birthPlace': e.detail.value }); },
+  onEditDeathPlace: function (e) { this.setData({ 'editForm.deathPlace': e.detail.value }); },
+  onEditBiography: function (e) { this.setData({ 'editForm.biography': e.detail.value }); },
+  onEditPrivacy: function (e) { this.setData({ 'editForm.privacyIndex': Number(e.detail.value) }); },
+  onSaveEdit: function () {
     const that = this;
-    const id = e.currentTarget.dataset.id;
-    api.getPerson(id).then(function (res) {
-      const p = (res && res.person) || {};
-      that.setData({
-        detail: {
-          id: p.id || id,
-          name: text(p.name),
-          genderLabel: GENDER_LABELS[p.gender] || '未知',
-          birthDate: text(p.birth_date),
-          deathDate: text(p.death_date),
-          birthPlace: text(p.birth_place),
-          deathPlace: text(p.death_place),
-          biography: text(p.biography),
-          privacyLabel: PRIVACY_LABELS[p.privacy] || text(p.privacy) || '私密',
-          verificationLabel: p.verification_status === 'verified' ? '已核验' : '待核验',
+    const id = this.data.detail.id;
+    const f = this.data.editForm || {};
+    api.updatePerson(id, {
+      name: String(f.name || '').trim(),
+      birth_date: f.birthDate || '',
+      death_date: f.deathDate || '',
+      birth_place: f.birthPlace || '',
+      death_place: f.deathPlace || '',
+      biography: f.biography || '',
+      privacy: PRIVACIES[f.privacyIndex] || 'private',
+    }).then(function () {
+      that.setData({ editing: false });
+      wx.showToast({ title: '已保存', icon: 'success' });
+      that.load();
+      that.onOpen({ currentTarget: { dataset: { id: id } } });
+    }).catch(function (err) {
+      wx.showToast({ title: (err && err.message) || '保存失败', icon: 'none' });
+    });
+  },
+
+  /* ---- 删除 / 恢复 / 转移 ---- */
+  onDeletePerson: function () {
+    const that = this;
+    const id = this.data.detail.id;
+    wx.showModal({
+      title: '确认删除',
+      content: '将软删除该人物，恢复需有编辑权限。确定？',
+      success: function (r) {
+        if (!r.confirm) { return; }
+        api.deletePerson(id).then(function () {
+          that.setData({ detail: null });
+          wx.showToast({ title: '已删除', icon: 'success' });
+          that.load();
+        }).catch(function (err) {
+          wx.showToast({ title: (err && err.message) || '删除失败', icon: 'none' });
+        });
+      },
+    });
+  },
+  onRestorePerson: function () {
+    const that = this;
+    const id = this.data.detail.id;
+    api.restorePerson(id).then(function () {
+      wx.showToast({ title: '已恢复', icon: 'success' });
+      that.load();
+      that.onOpen({ currentTarget: { dataset: { id: id } } });
+    }).catch(function (err) {
+      wx.showToast({ title: (err && err.message) || '恢复失败', icon: 'none' });
+    });
+  },
+  onTransferPerson: function () {
+    const that = this;
+    const id = this.data.detail.id;
+    api.listFamilies().then(function (res) {
+      const families = ((res && res.items) || []).filter(function (fam) {
+        return fam.id !== that.data.familyId;
+      });
+      const names = families.map(function (fam) { return fam.name; });
+      if (!names.length) {
+        wx.showToast({ title: '没有其他家族可转移', icon: 'none' });
+        return;
+      }
+      wx.showActionSheet({
+        itemList: names,
+        success: function (r) {
+          const target = families[r.tapIndex];
+          if (!target) { return; }
+          api.transferPerson(id, target.id).then(function () {
+            wx.showToast({ title: '已转移', icon: 'success' });
+            that.setData({ detail: null });
+            that.load();
+          }).catch(function (err) {
+            wx.showToast({ title: (err && err.message) || '转移失败', icon: 'none' });
+          });
         },
       });
     }).catch(function (err) {
-      wx.showToast({ title: (err && err.message) || '加载失败', icon: 'none' });
+      wx.showToast({ title: (err && err.message) || '加载家族失败', icon: 'none' });
+    });
+  },
+
+  /* ---- 合并 ---- */
+  onMergePerson: function () {
+    const that = this;
+    const id = this.data.detail.id;
+    api.listPersons(this.data.familyId).then(function (res) {
+      const others = ((res && res.items) || []).filter(function (p) { return p.id !== id; });
+      if (!others.length) {
+        wx.showToast({ title: '没有可合并的人物', icon: 'none' });
+        return;
+      }
+      const names = others.map(function (p) { return p.name || ('人物 ' + p.id); });
+      wx.showActionSheet({
+        itemList: names,
+        success: function (r) {
+          const dup = others[r.tapIndex];
+          if (!dup) { return; }
+          api.mergePersons(that.data.familyId, id, dup.id).then(function () {
+            wx.showToast({ title: '已合并', icon: 'success' });
+            that.setData({ detail: null });
+            that.load();
+          }).catch(function (err) {
+            wx.showToast({ title: (err && err.message) || '合并失败', icon: 'none' });
+          });
+        },
+      });
+    }).catch(function (err) {
+      wx.showToast({ title: (err && err.message) || '加载人物失败', icon: 'none' });
     });
   },
 });

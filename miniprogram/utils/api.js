@@ -203,6 +203,8 @@ function acceptInvitation(token) { return request.post(BASE + '/invitations/acce
 function listPersons(id) { return request.get(BASE + '/families/' + idPath(id) + '/persons'); }
 function createPerson(id, payload) { return request.post(BASE + '/families/' + idPath(id) + '/persons', payload); }
 function getPerson(id) { return request.get(BASE + '/persons/' + idPath(id)); }
+/** GET /families/{id}/persons/deleted —— 已删除人物列表（可恢复）。 */
+function listDeletedPersons(id) { return request.get(BASE + '/families/' + idPath(id) + '/persons/deleted'); }
 function getGenealogy(id, centerId) { return request.get(BASE + '/families/' + idPath(id) + '/genealogy' + query({ center_id: centerId })); }
 function listArchives(id, keyword) { return request.get(BASE + '/families/' + idPath(id) + '/archives' + query({ q: keyword })); }
 function getArchive(id) { return request.get(BASE + '/archives/' + idPath(id)); }
@@ -223,6 +225,44 @@ function deleteEvent(id) { return request.post(BASE + '/family-events/' + idPath
 function updateArchive(id, payload) { return request.post(BASE + '/archives/' + idPath(id) + '/edit', payload); }
 /** POST /archives/{id}/restore —— 撤回删除申请 / 恢复归档档案。 */
 function restoreArchive(id) { return request.post(BASE + '/archives/' + idPath(id) + '/restore'); }
+// v3.0 Batch B：档案移动维护
+function deleteArchive(id) { return request.post(BASE + '/archives/' + idPath(id) + '/delete-request'); }
+function listArchiveVersions(id) { return request.get(BASE + '/archives/' + idPath(id) + '/versions'); }
+function rollbackArchive(id, version) { return request.post(BASE + '/archives/' + idPath(id) + '/rollback', { version: version }); }
+function addArchiveTag(id, name) { return request.post(BASE + '/archives/' + idPath(id) + '/tags', { name: name }); }
+function linkArchivePerson(id, personId, relationType) { return request.post(BASE + '/archives/' + idPath(id) + '/persons', { person_id: personId, relation_type: relationType || 'subject' }); }
+function bulkArchives(familyId, action, ids, tag) {
+  var payload = { action: action, ids: ids || [] };
+  if (tag) { payload.tag = tag; }
+  return request.post(BASE + '/families/' + idPath(familyId) + '/archives/bulk', payload);
+}
+// v3.0 Batch B：签名直传（upload_key 预留容量；wx.uploadFile 兼容）
+function archiveUploadToken(id, size) {
+  return request.post(BASE + '/archives/' + idPath(id) + '/upload-token', { size: size || 0 });
+}
+function uploadArchiveFile(id, filePath, uploadKey, extra) {
+  return new Promise(function (resolve, reject) {
+    var token = request.getToken ? request.getToken() : '';
+    wx.uploadFile({
+      url: BASE + '/api/v1/archives/' + idPath(id) + '/files',
+      filePath: filePath,
+      name: 'file',
+      header: { 'Authorization': 'Bearer ' + token },
+      formData: Object.assign({ upload_key: uploadKey || '' }, extra || {}),
+      success: function (res) {
+        var data = {};
+        try { data = JSON.parse(res.data || '{}'); } catch (e) { data = {}; }
+        if (res.statusCode >= 200 && res.statusCode < 300) {
+          resolve((data && data.data) || {});
+        } else {
+          var err = (data && data.error) || {};
+          reject({ code: err.code || ('http_' + res.statusCode), message: err.message || '上传失败' });
+        }
+      },
+      fail: function (err) { reject({ code: 'network', message: (err && err.errMsg) || '网络异常' }); },
+    });
+  });
+}
 function listExhibitions(id) { return request.get(BASE + '/families/' + idPath(id) + '/exhibitions'); }
 /** POST /exhibitions/{id}/publish —— 发布展馆（草稿 → 已发布）。 */
 function publishExhibition(id) { return request.post(BASE + '/exhibitions/' + idPath(id) + '/publish', {}); }
@@ -252,6 +292,72 @@ function grantWechatSubscribe(payload) { return request.post(BASE + '/notificati
 function listCalendarSubscriptions() { return request.get(BASE + '/calendar/subscriptions'); }
 /** POST /calendar/subscriptions —— 创建日历订阅，返回含 feed_url。 */
 function createCalendarSubscription(payload) { return request.post(BASE + '/calendar/subscriptions', payload || {}); }
+/** POST /calendar/subscriptions/{id}/revoke —— 撤销日历订阅。 */
+function revokeCalendarSubscription(id) { return request.post(BASE + '/calendar/subscriptions/' + idPath(id) + '/revoke', {}); }
+/** GET /me/todos —— 事务中心聚合：待审关系/待审投稿/待接受邀请/草稿纪念馆。 */
+function listTodos() { return request.get(BASE + '/me/todos'); }
+
+/* v3.0 Batch A：纪念馆移动编辑 */
+/** POST /manage/memorials/{id}/edit —— 编辑纪念馆资料（姓名/性别/生平/标题/引言/家族归属）。 */
+function updateMemorial(id, payload) { return request.post(BASE + '/manage/memorials/' + idPath(id) + '/edit', payload || {}); }
+/** GET /manage/memorials/{id}/life —— 生平事件列表。 */
+function listLifeEvents(id) { return request.get(BASE + '/manage/memorials/' + idPath(id) + '/life'); }
+/** POST /manage/memorials/{id}/life-events —— 新增生平事件。 */
+function createLifeEvent(id, payload) { return request.post(BASE + '/manage/memorials/' + idPath(id) + '/life-events', payload || {}); }
+/** POST /manage/memorials/{id}/life-events/{eventId}/edit —— 编辑生平事件。 */
+function updateLifeEvent(id, eventId, payload) { return request.post(BASE + '/manage/memorials/' + idPath(id) + '/life-events/' + idPath(eventId) + '/edit', payload || {}); }
+/** POST /manage/memorials/{id}/life-events/{eventId}/delete —— 删除生平事件。 */
+function deleteLifeEvent(id, eventId) { return request.post(BASE + '/manage/memorials/' + idPath(id) + '/life-events/' + idPath(eventId) + '/delete'); }
+/** GET /manage/memorials/{id}/articles —— 文章列表。 */
+function listManagedArticles(id) { return request.get(BASE + '/manage/memorials/' + idPath(id) + '/articles'); }
+/** POST /manage/memorials/{id}/articles —— 新增文章（action: draft|publish）。 */
+function createArticle(id, payload) { return request.post(BASE + '/manage/memorials/' + idPath(id) + '/articles', payload || {}); }
+/** POST /manage/memorials/{id}/articles/{articleId}/edit —— 编辑文章。 */
+function updateArticle(id, articleId, payload) { return request.post(BASE + '/manage/memorials/' + idPath(id) + '/articles/' + idPath(articleId) + '/edit', payload || {}); }
+/** POST /manage/memorials/{id}/articles/{articleId}/delete —— 删除文章。 */
+function deleteArticle(id, articleId) { return request.post(BASE + '/manage/memorials/' + idPath(id) + '/articles/' + idPath(articleId) + '/delete'); }
+
+/* v3.0 Batch C：人物/支系移动维护 */
+/** POST /persons/{id}/edit —— 编辑人物资料。 */
+function updatePerson(id, payload) { return request.post(BASE + '/persons/' + idPath(id) + '/edit', payload || {}); }
+/** POST /persons/{id}/delete —— 软删除人物。 */
+function deletePerson(id) { return request.post(BASE + '/persons/' + idPath(id) + '/delete'); }
+/** POST /persons/{id}/restore —— 恢复已删除人物。 */
+function restorePerson(id) { return request.post(BASE + '/persons/' + idPath(id) + '/restore'); }
+/** POST /persons/{id}/transfer —— 转移人物到另一家族。 */
+function transferPerson(id, targetFamilyId) { return request.post(BASE + '/persons/' + idPath(id) + '/transfer', { target_family_id: targetFamilyId }); }
+/** POST /families/{id}/persons/{pid}/merge/{dupId} —— 人物合并。 */
+function mergePersons(familyId, pid, dupId) { return request.post(BASE + '/families/' + idPath(familyId) + '/persons/' + idPath(pid) + '/merge/' + idPath(dupId), {}); }
+/** POST /families/{id}/branches —— 新增支系。 */
+function createBranch(familyId, payload) { return request.post(BASE + '/families/' + idPath(familyId) + '/branches', payload || {}); }
+/** POST /families/{id}/branches/{branchId}/edit —— 编辑支系。 */
+function updateBranch(familyId, branchId, payload) { return request.post(BASE + '/families/' + idPath(familyId) + '/branches/' + idPath(branchId) + '/edit', payload || {}); }
+/** POST /families/{id}/branches/{branchId}/delete —— 删除支系。 */
+function deleteBranch(familyId, branchId) { return request.post(BASE + '/families/' + idPath(familyId) + '/branches/' + idPath(branchId) + '/delete'); }
+/** POST /families/{id}/persons/{pid}/branch —— 分配人物到支系。 */
+function assignBranch(familyId, pid, branchId) { return request.post(BASE + '/families/' + idPath(familyId) + '/persons/' + idPath(pid) + '/branch', { branch_id: branchId }); }
+/** GET /families/{id}/branches —— 支系列表。 */
+function listBranches(familyId) { return request.get(BASE + '/families/' + idPath(familyId) + '/branches'); }
+
+/* v3.0 Batch D：展馆/家族移动管理 */
+/** GET /exhibitions/{id} —— 展馆详情（含展品、章节）。 */
+function getExhibition(id) { return request.get(BASE + '/exhibitions/' + idPath(id)); }
+/** POST /exhibitions/{id}/edit —— 编辑展馆信息。 */
+function updateExhibition(id, payload) { return request.post(BASE + '/exhibitions/' + idPath(id) + '/edit', payload || {}); }
+/** POST /exhibitions/{id}/items —— 添加展品。 */
+function addExhibitionItem(id, payload) { return request.post(BASE + '/exhibitions/' + idPath(id) + '/items', payload || {}); }
+/** POST /exhibition-items/{itemId}/edit —— 编辑展品（说明/栏目/排序）。 */
+function updateExhibitionItem(itemId, payload) { return request.post(BASE + '/exhibition-items/' + idPath(itemId) + '/edit', payload || {}); }
+/** POST /exhibition-items/{itemId}/delete —— 移除展品。 */
+function removeExhibitionItem(itemId) { return request.post(BASE + '/exhibition-items/' + idPath(itemId) + '/delete'); }
+/** POST /exhibitions/{id}/chapters —— 新增策展章节。 */
+function addExhibitionChapter(id, payload) { return request.post(BASE + '/exhibitions/' + idPath(id) + '/chapters', payload || {}); }
+/** POST /exhibitions/{id}/offline —— 下线展馆。 */
+function offlineExhibition(id) { return request.post(BASE + '/exhibitions/' + idPath(id) + '/offline', {}); }
+/** POST /families/{id}/edit —— 编辑家族信息。 */
+function updateFamily(id, payload) { return request.post(BASE + '/families/' + idPath(id) + '/edit', payload || {}); }
+/** POST /families/{id}/status/{action} —— 家族状态（archive/suspend/restore）。 */
+function familyStatus(id, action) { return request.post(BASE + '/families/' + idPath(id) + '/status/' + encodeURIComponent(String(action)), {}); }
 
 module.exports = {
   // auth
@@ -277,6 +383,25 @@ module.exports = {
   updateMemberRole: updateMemberRole,
   removeMember: removeMember,
   revokeInvitation: revokeInvitation,
+  // v3.0 Batch A：纪念馆移动编辑
+  updateMemorial: updateMemorial,
+  listLifeEvents: listLifeEvents,
+  createLifeEvent: createLifeEvent,
+  updateLifeEvent: updateLifeEvent,
+  deleteLifeEvent: deleteLifeEvent,
+  listManagedArticles: listManagedArticles,
+  createArticle: createArticle,
+  updateArticle: updateArticle,
+  deleteArticle: deleteArticle,
+  // v3.0 Batch B：档案移动维护
+  deleteArchive: deleteArchive,
+  listArchiveVersions: listArchiveVersions,
+  rollbackArchive: rollbackArchive,
+  addArchiveTag: addArchiveTag,
+  linkArchivePerson: linkArchivePerson,
+  bulkArchives: bulkArchives,
+  archiveUploadToken: archiveUploadToken,
+  uploadArchiveFile: uploadArchiveFile,
   // family 2.0
   listFamilies: listFamilies,
   createFamily: createFamily,
@@ -287,6 +412,7 @@ module.exports = {
   listPersons: listPersons,
   createPerson: createPerson,
   getPerson: getPerson,
+  listDeletedPersons: listDeletedPersons,
   getGenealogy: getGenealogy,
   listArchives: listArchives,
   getArchive: getArchive,
@@ -323,4 +449,27 @@ module.exports = {
   grantWechatSubscribe: grantWechatSubscribe,
   listCalendarSubscriptions: listCalendarSubscriptions,
   createCalendarSubscription: createCalendarSubscription,
+  revokeCalendarSubscription: revokeCalendarSubscription,
+  listTodos: listTodos,
+  // v3.0 Batch C：人物/支系移动维护
+  updatePerson: updatePerson,
+  deletePerson: deletePerson,
+  restorePerson: restorePerson,
+  transferPerson: transferPerson,
+  mergePersons: mergePersons,
+  createBranch: createBranch,
+  updateBranch: updateBranch,
+  deleteBranch: deleteBranch,
+  assignBranch: assignBranch,
+  listBranches: listBranches,
+  // v3.0 Batch D：展馆/家族移动管理
+  getExhibition: getExhibition,
+  updateExhibition: updateExhibition,
+  addExhibitionItem: addExhibitionItem,
+  updateExhibitionItem: updateExhibitionItem,
+  removeExhibitionItem: removeExhibitionItem,
+  addExhibitionChapter: addExhibitionChapter,
+  offlineExhibition: offlineExhibition,
+  updateFamily: updateFamily,
+  familyStatus: familyStatus,
 };

@@ -1,0 +1,71 @@
+<view class="page">
+  <view class="brand">
+    <text class="brand-title">生平事件管理</text>
+    <text class="brand-sub">{{memorialTitle || '纪念馆'}}</text>
+  </view>
+
+  <view class="bar" bindtap="openCreate">＋ 添加生平事件</view>
+
+  <view class="state-block" wx:if="{{loading}}">
+    <text class="state-text">正在加载…</text>
+  </view>
+
+  <view class="state-block" wx:elif="{{errors._}}">
+    <text class="state-text">{{errors._}}</text>
+  </view>
+
+  <view class="form-card" wx:if="{{showForm}}">
+    <view class="field">
+      <text class="label">事件标题 *</text>
+      <input class="input {{errors.title ? 'is-error' : ''}}" value="{{form.title}}" maxlength="190"
+        placeholder="如「出生」「成家」" data-field="title" bindinput="onInput" />
+      <text class="error" wx:if="{{errors.title}}">{{errors.title}}</text>
+    </view>
+
+    <view class="field">
+      <text class="label">日期</text>
+      <picker mode="date" value="{{form.event_date}}" end="{{birthMax}}" bindchange="onDate">
+        <view class="input picker-value">{{form.event_date || '选择日期'}}</view>
+      </picker>
+      <text class="error" wx:if="{{errors.event_date}}">{{errors.event_date}}</text>
+    </view>
+
+    <view class="field">
+      <text class="label">年份说明</text>
+      <input class="input" value="{{form.year_label}}" maxlength="40" placeholder="选填，如「幼年」" data-field="year_label" bindinput="onInput" />
+    </view>
+
+    <view class="field">
+      <text class="label">地点</text>
+      <input class="input" value="{{form.location}}" maxlength="190" placeholder="选填" data-field="location" bindinput="onInput" />
+    </view>
+
+    <view class="field">
+      <text class="label">事件叙述</text>
+      <textarea class="input textarea" value="{{form.description}}" maxlength="5000" auto-height="{{true}}"
+        placeholder="这一段人生（选填）" data-field="description" bindinput="onInput" />
+    </view>
+
+    <view class="form-actions">
+      <button class="ghost" bindtap="closeForm" wx:if="{{editingId}}">取消</button>
+      <button class="primary" bindtap="onSubmit" loading="{{submitting}}" disabled="{{submitting}}">
+        {{editingId ? '保存修改' : '添加'}}
+      </button>
+    </view>
+  </view>
+
+  <view class="empty" wx:if="{{!loading && !errors._ && !events.length}}">还没有生平事件，先添加一条吧。</view>
+
+  <view class="card" wx:for="{{events}}" wx:key="id">
+    <view class="card-head">
+      <text class="card-title">{{item.title}}</text>
+      <text class="card-date" wx:if="{{item.event_date || item.year_label}}">{{item.event_date || item.year_label}}</text>
+    </view>
+    <text class="card-loc" wx:if="{{item.location}}">{{item.location}}</text>
+    <text class="card-body" wx:if="{{item.description}}">{{item.description}}</text>
+    <view class="card-actions">
+      <button class="mini" data-id="{{item.id}}" bindtap="openEdit">编辑</button>
+      <button class="mini danger" data-id="{{item.id}}" bindtap="onDelete">删除</button>
+    </view>
+  </view>
+</view>

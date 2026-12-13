@@ -23,6 +23,7 @@ Page({
     subscribeQuota: null,
     subscribeTemplateId: '',
     reminderEnabled: false,
+    todoCount: 0,
   },
 
   onShow: function () {
@@ -60,18 +61,51 @@ Page({
   loadSubscriptions: function () {
     const that = this;
     this.setData({ subLoading: true });
-    Promise.all([api.listCalendarSubscriptions(), api.getUpcomingAnniversaries(7)])
+    Promise.all([api.listCalendarSubscriptions(), api.getUpcomingAnniversaries(7), api.listTodos()])
       .then(function (res) {
         const items = (res[0] && res[0].items) || [];
+        const todo = (res[2] && res[2].counts) || {};
         that.setData({
           subscriptions: items,
           subLoading: false,
           subscribeQuota: null,
+          todoCount: todo.total || 0,
         });
         // 纪念日提醒可用性：有即将到来纪念日时引导订阅授权。
         that.setData({ reminderEnabled: ((res[1] && res[1].items) || []).length > 0 });
       })
       .catch(function () { that.setData({ subLoading: false }); });
+  },
+
+  onTodosTap: function () {
+    wx.navigateTo({ url: '/pages/todos/index' });
+  },
+
+  onRevokeSubscription: function (e) {
+    const that = this;
+    const id = e.currentTarget.dataset.id;
+    if (!id) {
+      return;
+    }
+    wx.showModal({
+      title: '撤销订阅',
+      content: '撤销后该日历地址将失效，确定撤销？',
+      confirmText: '撤销',
+      confirmColor: '#b4453a',
+      success: function (res) {
+        if (!res.confirm) {
+          return;
+        }
+        api.revokeCalendarSubscription(id)
+          .then(function () {
+            wx.showToast({ title: '已撤销', icon: 'success' });
+            that.loadSubscriptions();
+          })
+          .catch(function (err) {
+            wx.showToast({ title: (err && err.message) || '撤销失败', icon: 'none' });
+          });
+      },
+    });
   },
 
   onSubscribeTap: function () {

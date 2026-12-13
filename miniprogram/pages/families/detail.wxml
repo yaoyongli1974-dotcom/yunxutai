@@ -1,6 +1,28 @@
 <view class="page">
   <view class="head"><text class="title">{{family.name || '家族'}}</text><text class="sub">{{family.description || '暂无简介'}}</text></view>
-  <view class="grid">
+
+  <!-- 编辑态 -->
+  <view class="edit-card" wx:if="{{editing}}">
+    <text class="label">家族名称</text>
+    <input class="input" value="{{editForm.name}}" data-field="name" bindinput="onEditField" maxlength="190" />
+    <text class="label">姓氏</text>
+    <input class="input" value="{{editForm.surname}}" data-field="surname" bindinput="onEditField" maxlength="190" />
+    <text class="label">家族简介</text>
+    <textarea class="input textarea" value="{{editForm.description}}" data-field="description" bindinput="onEditField" maxlength="2000" />
+    <text class="label">发源地</text>
+    <input class="input" value="{{editForm.origin_place}}" data-field="origin_place" bindinput="onEditField" maxlength="190" />
+    <text class="label">可见范围</text>
+    <picker mode="selector" range="{{privacyOptions}}" range-key="label" value="{{privacyIndex}}" bindchange="onPickPrivacy">
+      <view class="input picker-value">{{privacyOptions[privacyIndex].label}}</view>
+    </picker>
+    <view class="edit-actions">
+      <button class="btn primary" bindtap="onSaveFamily">保存</button>
+      <button class="btn ghost" bindtap="onToggleEdit">取消</button>
+    </view>
+  </view>
+
+  <view class="grid" wx:if="{{!editing}}">
+    <view class="entry" bindtap="onToggleEdit"><text>编辑家族信息</text><text class="arrow">›</text></view>
     <view class="entry" data-url="/pages/persons/list?id={{familyId}}" bindtap="onNav"><text>家族人物</text><text class="arrow">›</text></view>
     <view class="entry" data-url="/pages/archives/list?familyId={{familyId}}" bindtap="onNav"><text>数字档案</text><text class="arrow">›</text></view>
     <view class="entry" data-url="/pages/genealogy/index?id={{familyId}}" bindtap="onNav"><text>家族谱系</text><text class="arrow">›</text></view>
@@ -10,6 +32,16 @@
     <view class="entry" data-url="/pages/family-tools/index?id={{familyId}}" bindtap="onNav"><text>称谓 / 检索 / 胶囊 / 器物</text><text class="arrow">›</text></view>
     <view class="entry" data-url="/pages/anniversaries/index" bindtap="onNav"><text>农历忌日与节气提醒</text><text class="arrow">›</text></view>
   </view>
+
+  <view class="status-ops" wx:if="{{!editing}}">
+    <text class="status-note">家族状态管理</text>
+    <view class="status-btns">
+      <text class="mini" data-action="suspend" bindtap="onFamilyStatus">停用</text>
+      <text class="mini danger" data-action="archive" bindtap="onFamilyStatus">归档</text>
+      <text class="mini" data-action="restore" bindtap="onFamilyStatus">恢复</text>
+    </view>
+  </view>
+
   <view class="section-title">家族人物（{{persons.length}}）</view>
   <view class="empty" wx:if="{{!persons.length}}">还没有人物档案。</view>
   <view class="card" wx:for="{{persons}}" wx:key="id">

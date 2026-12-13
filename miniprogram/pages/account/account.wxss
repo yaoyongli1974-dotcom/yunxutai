@@ -108,6 +108,42 @@
   color: #877d6d;
 }
 
+.sub-revoke {
+  font-size: 24rpx;
+  color: #b4453a;
+  padding-left: 16rpx;
+}
+
+.todo-entry {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  padding: 20rpx 24rpx;
+  margin-top: 12rpx;
+  background: #fff;
+  border-radius: 12rpx;
+  box-shadow: 0 2rpx 8rpx rgba(47, 58, 52, 0.06);
+}
+
+.todo-entry-label {
+  flex: 1;
+  font-size: 28rpx;
+  color: #272119;
+}
+
+.todo-entry-badge {
+  font-size: 22rpx;
+  color: #fff;
+  background: #b4453a;
+  border-radius: 999rpx;
+  padding: 2rpx 14rpx;
+}
+
+.todo-entry-arrow {
+  font-size: 30rpx;
+  color: #a79d8c;
+}
+
 .note.muted {
   color: #a79d8c;
 }

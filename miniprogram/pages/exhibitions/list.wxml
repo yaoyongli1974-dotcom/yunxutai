@@ -1,13 +1,84 @@
 <view class="page">
   <view class="head"><text class="title">家族展馆</text><text class="sub">{{familyName}}</text></view>
-  <view class="empty" wx:if="{{!loading && !exhibitions.length}}">暂无可查看的展馆。</view>
-  <view class="card" wx:for="{{exhibitions}}" wx:key="id">
-    <view class="card-head">
-      <text class="card-title">{{item.title}}</text>
-      <text class="tag">{{item.statusLabel}}</text>
+
+  <!-- 详情 / 编辑 -->
+  <view class="detail" wx:if="{{detail}}">
+    <view class="detail-head">
+      <text class="detail-title">{{editForm.title || detail.title || '展馆'}}</text>
+      <text class="link" bindtap="onCloseDetail">返回列表</text>
     </view>
-    <text class="card-meta">{{item.privacyLabel}}<block wx:if="{{item.theme}}"> · {{item.theme}}</block></text>
-    <text class="card-desc" wx:if="{{item.description}}">{{item.description}}</text>
-    <view class="publish" wx:if="{{item.canPublish}}" data-id="{{item.id}}" bindtap="onPublish">发布展馆</view>
+
+    <view class="form-card">
+      <text class="label">展馆标题</text>
+      <input class="input" value="{{editForm.title}}" data-field="title" bindinput="onEditField" maxlength="180" />
+      <text class="label">展馆简介</text>
+      <textarea class="input textarea" value="{{editForm.description}}" data-field="description" bindinput="onEditField" maxlength="4000" />
+      <text class="label">可见范围</text>
+      <picker mode="selector" range="{{privacyOptions}}" range-key="label" value="{{privacyIndex}}" bindchange="onPickPrivacy">
+        <view class="input picker-value">{{privacyOptions[privacyIndex].label}}</view>
+      </picker>
+      <view class="form-actions">
+        <button class="btn primary" bindtap="onSaveExhibition">保存展馆信息</button>
+      </view>
+    </view>
+
+    <!-- 展品 -->
+    <view class="section-title">展品（{{detailItems.length}}）</view>
+    <view class="empty" wx:if="{{!detailItems.length}}">还没有展品。</view>
+    <view class="item-card" wx:for="{{detailItems}}" wx:key="id">
+      <view class="item-head">
+        <text class="item-type">{{item.item_type}}</text>
+        <text class="item-sort">排序 {{item.sort_order}}</text>
+      </view>
+      <text class="item-label">{{item.caption || item.label}}</text>
+      <view class="item-actions">
+        <text class="mini danger" data-item-id="{{item.id}}" bindtap="onRemoveItem">移除</text>
+      </view>
+    </view>
+
+    <view class="form-card">
+      <text class="label">添加展品类型</text>
+      <picker mode="selector" range="{{itemTypes}}" range-key="label" bindchange="onPickItemType">
+        <view class="input picker-value">{{itemForm.item_type}}</view>
+      </picker>
+      <text class="label">内容编号（档案/人物/事件 ID）</text>
+      <input class="input" type="number" value="{{itemForm.item_id}}" data-field="item_id" bindinput="onItemField" />
+      <text class="label">展品说明</text>
+      <input class="input" value="{{itemForm.caption}}" data-field="caption" bindinput="onItemField" maxlength="255" />
+      <text class="label">排序</text>
+      <input class="input" type="number" value="{{itemForm.sort_order}}" data-field="sort_order" bindinput="onItemField" />
+      <view class="form-actions">
+        <button class="btn ghost" bindtap="onAddItem">添加展品</button>
+      </view>
+    </view>
+
+    <!-- 章节 -->
+    <view class="section-title">策展章节（{{detailChapters.length}}）</view>
+    <view class="empty" wx:if="{{!detailChapters.length}}">还没有章节。</view>
+    <view class="chapter-card" wx:for="{{detailChapters}}" wx:key="id">
+      <text class="chapter-title">{{item.title}}</text>
+      <text class="chapter-sub" wx:if="{{item.subtitle}}">{{item.subtitle}}</text>
+    </view>
+    <view class="form-actions">
+      <button class="btn ghost" bindtap="onAddChapter">新增章节</button>
+    </view>
   </view>
+
+  <!-- 列表 -->
+  <block wx:if="{{!detail}}">
+    <view class="empty" wx:if="{{!loading && !exhibitions.length}}">暂无可查看的展馆。</view>
+    <view class="card" wx:for="{{exhibitions}}" wx:key="id">
+      <view class="card-head" data-id="{{item.id}}" bindtap="onOpen">
+        <text class="card-title">{{item.title}}</text>
+        <text class="tag">{{item.statusLabel}}</text>
+      </view>
+      <text class="card-meta">{{item.privacyLabel}}<block wx:if="{{item.theme}}"> · {{item.theme}}</block></text>
+      <text class="card-desc" wx:if="{{item.description}}">{{item.description}}</text>
+      <view class="card-ops">
+        <text class="mini" data-id="{{item.id}}" bindtap="onOpen">管理展品</text>
+        <text class="mini" wx:if="{{item.canPublish}}" data-id="{{item.id}}" bindtap="onPublish">发布</text>
+        <text class="mini danger" wx:if="{{item.canOffline}}" data-id="{{item.id}}" bindtap="onOffline">下线</text>
+      </view>
+    </view>
+  </block>
 </view>

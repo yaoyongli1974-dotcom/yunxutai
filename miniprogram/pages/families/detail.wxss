@@ -7,3 +7,17 @@
 .card{background:#fbf8f1;border:1rpx solid #decfba;border-radius:6rpx;padding:20rpx;margin:12rpx 0}
 .card-title{font-size:30rpx;color:#272119;display:block}.card-meta{font-size:24rpx;color:#877d6d;display:block;margin-top:6rpx}
 .empty{color:#877d6d;font-size:24rpx;padding:20rpx 0}
+.edit-card{background:#fbf8f1;border:1rpx solid #decfba;border-radius:6rpx;padding:24rpx;margin:16rpx 0}
+.label{display:block;font-size:24rpx;color:#877d6d;margin:12rpx 0 8rpx}
+.input{width:100%;box-sizing:border-box;background:#fff;border:1rpx solid #decfba;border-radius:6rpx;padding:16rpx;font-size:28rpx;color:#272119}
+.textarea{min-height:120rpx}
+.picker-value{color:#272119}
+.edit-actions{display:flex;gap:16rpx;margin-top:20rpx}
+.edit-actions .btn{flex:1;border-radius:6rpx;font-size:28rpx;padding:16rpx 0}
+.btn.primary{background:#5d6f55;color:#fff}
+.btn.ghost{background:#eef2ea;color:#40503b}
+.status-ops{margin:16rpx 0}
+.status-note{font-size:24rpx;color:#877d6d;display:block;margin-bottom:10rpx}
+.status-btns{display:flex;gap:16rpx}
+.mini{font-size:24rpx;color:#5d6f55;padding:12rpx 28rpx;background:#eef2ea;border-radius:20rpx}
+.mini.danger{color:#a24a3c;background:#f6e7e3}

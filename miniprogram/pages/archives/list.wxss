@@ -13,3 +13,7 @@
 .card-desc{font-size:26rpx;color:#40503b;line-height:1.7;display:block;margin-top:10rpx}
 .card-ops{display:flex;justify-content:flex-end;margin-top:12rpx}
 .mini{font-size:24rpx;line-height:2;padding:0 20rpx;margin:0 0 0 16rpx;background:transparent;border:1rpx solid #c8b89f;color:#5d5040}
+.bulk-bar{display:flex;align-items:center;justify-content:space-between;margin:12rpx 0;gap:16rpx}
+.bulk-picker{padding:16rpx 24rpx;background:#fff;border:1rpx solid #c8b89f;border-radius:4rpx;font-size:26rpx;color:#5d5040}
+.bulk-btn{background:#5d6f55;color:#fff;font-size:26rpx;line-height:2;padding:0 28rpx;margin:0}
+.card-check{display:inline-block;margin-right:16rpx;vertical-align:middle}

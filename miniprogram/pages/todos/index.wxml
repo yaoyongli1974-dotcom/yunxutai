@@ -1,0 +1,53 @@
+<view class="page" wx:if="{{loading}}">
+  <view class="state-block">
+    <text class="state-text">正在加载待办…</text>
+  </view>
+</view>
+
+<view class="page" wx:elif="{{error}}">
+  <view class="state-block">
+    <text class="state-title">{{error}}</text>
+    <button class="btn ghost" bindtap="load">重新加载</button>
+  </view>
+</view>
+
+<view class="page todos-page" wx:else>
+  <view class="head">
+    <text class="title">事务中心</text>
+    <text class="sub">共 {{counts.total || 0}} 项待处理</text>
+  </view>
+
+  <view class="empty" wx:if="{{!counts.total}}">暂无待处理事项，一切井井有条。</view>
+
+  <view class="block" wx:if="{{relationships.length}}">
+    <text class="block-title">待审人物关系 · {{relationships.length}}</text>
+    <view class="todo-card" wx:for="{{relationships}}" wx:key="id" data-family="{{item.family_id}}" bindtap="onRelationshipTap">
+      <text class="todo-title">{{item.person_a_name}} — {{item.person_b_name}}</text>
+      <text class="todo-meta">{{item.family_name}} · {{item.typeLabel}}</text>
+    </view>
+  </view>
+
+  <view class="block" wx:if="{{submissions.length}}">
+    <text class="block-title">待审记忆投稿 · {{submissions.length}}</text>
+    <view class="todo-card" wx:for="{{submissions}}" wx:key="id" data-memorial="{{item.memorial_id}}" bindtap="onSubmissionTap">
+      <text class="todo-title">{{item.title || '未命名投稿'}}</text>
+      <text class="todo-meta">{{item.memorial_title}} · 投稿人 {{item.contributor_name || '匿名'}}</text>
+    </view>
+  </view>
+
+  <view class="block" wx:if="{{invitations.length}}">
+    <text class="block-title">家族邀请 · {{invitations.length}}</text>
+    <view class="todo-card" wx:for="{{invitations}}" wx:key="id" data-family="{{item.family_id}}" bindtap="onInvitationTap">
+      <text class="todo-title">{{item.family_name}}</text>
+      <text class="todo-meta">邀请你以「{{item.role}}」身份加入</text>
+    </view>
+  </view>
+
+  <view class="block" wx:if="{{drafts.length}}">
+    <text class="block-title">草稿纪念馆 · {{drafts.length}}</text>
+    <view class="todo-card" wx:for="{{drafts}}" wx:key="id" data-slug="{{item.slug}}" bindtap="onDraftTap">
+      <text class="todo-title">{{item.title}}</text>
+      <text class="todo-meta">未发布 · 点击继续完善</text>
+    </view>
+  </view>
+</view>

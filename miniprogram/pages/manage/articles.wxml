@@ -1,0 +1,59 @@
+<view class="page">
+  <view class="brand">
+    <text class="brand-title">纪念文章管理</text>
+    <text class="brand-sub">{{memorialTitle || '纪念馆'}}</text>
+  </view>
+
+  <view class="bar" bindtap="openCreate">＋ 写纪念文章</view>
+
+  <view class="state-block" wx:if="{{loading}}">
+    <text class="state-text">正在加载…</text>
+  </view>
+
+  <view class="state-block" wx:elif="{{errors._}}">
+    <text class="state-text">{{errors._}}</text>
+  </view>
+
+  <view class="form-card" wx:if="{{showForm}}">
+    <view class="field">
+      <text class="label">标题 *</text>
+      <input class="input {{errors.title ? 'is-error' : ''}}" value="{{form.title}}" maxlength="190"
+        placeholder="文章标题" data-field="title" bindinput="onInput" />
+      <text class="error" wx:if="{{errors.title}}">{{errors.title}}</text>
+    </view>
+
+    <view class="field">
+      <text class="label">作者署名</text>
+      <input class="input" value="{{form.author_name}}" maxlength="80" placeholder="选填" data-field="author_name" bindinput="onInput" />
+    </view>
+
+    <view class="field">
+      <text class="label">正文 *</text>
+      <textarea class="input textarea area" value="{{form.content}}" maxlength="50000" auto-height="{{true}}"
+        placeholder="正文（至少 20 字）" data-field="content" bindinput="onInput" />
+      <text class="error" wx:if="{{errors.content}}">{{errors.content}}</text>
+    </view>
+
+    <view class="form-actions">
+      <button class="ghost" bindtap="closeForm" wx:if="{{editingId}}">取消</button>
+      <button class="ghost" bindtap="onSubmit" data-action="draft" disabled="{{submitting}}">存草稿</button>
+      <button class="primary" bindtap="onSubmit" data-action="publish" loading="{{submitting}}" disabled="{{submitting}}">
+        {{editingId ? '发布修改' : '发布'}}
+      </button>
+    </view>
+  </view>
+
+  <view class="empty" wx:if="{{!loading && !errors._ && !articles.length}}">还没有文章，先写一篇吧。</view>
+
+  <view class="card" wx:for="{{articles}}" wx:key="id">
+    <text class="card-title">{{item.title}}</text>
+    <text class="card-meta" wx:if="{{item.author_name || item.status}}">
+      {{item.author_name}}{{item.author_name && item.status ? ' · ' : ''}}{{item.status}}
+    </text>
+    <text class="card-body" wx:if="{{item.content}}">{{item.content}}</text>
+    <view class="card-actions">
+      <button class="mini" data-id="{{item.id}}" bindtap="openEdit">编辑</button>
+      <button class="mini danger" data-id="{{item.id}}" bindtap="onDelete">删除</button>
+    </view>
+  </view>
+</view>

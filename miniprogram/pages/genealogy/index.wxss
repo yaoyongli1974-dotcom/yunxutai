@@ -7,3 +7,8 @@
 .card{background:#fbf8f1;border:1rpx solid #decfba;border-radius:6rpx;padding:20rpx;margin:12rpx 0}
 .card-title{font-size:30rpx;color:#272119;display:block}.card-meta{font-size:24rpx;color:#877d6d;display:block;margin-top:6rpx}
 .empty{padding:60rpx 0;text-align:center;color:#877d6d;font-size:26rpx}
+.block-head{display:flex;justify-content:space-between;align-items:center}
+.add-branch{font-size:26rpx;color:#5d6f55;padding:8rpx 16rpx;border:1rpx solid #5d6f55;border-radius:6rpx}
+.branch-info{display:block}.branch-actions{margin-top:12rpx;display:flex;gap:24rpx}
+.mini{font-size:24rpx;color:#5d6f55;padding:6rpx 16rpx;border:1rpx solid #cfc4ac;border-radius:6rpx}
+.mini.danger{color:#9c4a3c;border-color:#cf9a8c}

@@ -237,7 +237,7 @@ Page({
       loggedIn: loggedIn,
       role: role,
       roleLabel: ROLE_LABEL[role] || '',
-      isOwner: role === 'owner',
+      isOwner: role === 'owner', canManage: role === 'owner' || role === 'editor',
       canPost: summary.can_post !== false,
       guestbookOpen: summary.allow_guestbook !== false,
     });
@@ -251,7 +251,7 @@ Page({
   resolveRole: function (summary) {
     const that = this;
     if (!auth.isLoggedIn()) {
-      this.setData({ role: '', roleLabel: '', isOwner: false });
+      this.setData({ role: '', roleLabel: '', isOwner: false, canManage: false });
       return;
     }
     const summaryRole = summary && summary.role ? summary.role : '';
@@ -259,7 +259,7 @@ Page({
       this.setData({
         role: summaryRole,
         roleLabel: ROLE_LABEL[summaryRole] || '',
-        isOwner: summaryRole === 'owner',
+        isOwner: summaryRole === 'owner', canManage: summaryRole === 'owner' || summaryRole === 'editor',
       });
       return;
     }
@@ -279,7 +279,7 @@ Page({
         that.setData({
           role: role,
           roleLabel: ROLE_LABEL[role] || '',
-          isOwner: role === 'owner',
+          isOwner: role === 'owner', canManage: role === 'owner' || role === 'editor',
         });
       })
       .catch(function () {
@@ -516,6 +516,14 @@ Page({
       url: '/pages/manage/members?id=' + encodeURIComponent(String(summary.id || '')) +
         '&title=' + encodeURIComponent(summary.title || summary.name || ''),
     });
+  },
+
+  /* 馆内管理：编辑资料 / 生平事件 / 纪念文章 入口。 */
+  onManageNav: function (e) {
+    const url = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.url;
+    if (url) {
+      wx.navigateTo({ url: url });
+    }
   },
 
   /* 纪念文章：进文章阅读页（404 由服务端统一判定，页面做占位）。 */

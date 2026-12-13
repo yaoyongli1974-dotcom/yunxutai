@@ -458,6 +458,39 @@
   margin-top: 16rpx;
 }
 
+.manage-block {
+  margin-top: 16rpx;
+}
+
+.manage-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16rpx;
+  margin-top: 8rpx;
+}
+
+.manage-item {
+  flex: 1 1 200rpx;
+  padding: 20rpx;
+  background: #fffdf8;
+  border: 1rpx solid #e2d9c9;
+  border-radius: 12rpx;
+}
+
+.manage-item-title {
+  display: block;
+  font-size: 28rpx;
+  color: #272119;
+  font-weight: 600;
+}
+
+.manage-item-sub {
+  display: block;
+  margin-top: 6rpx;
+  font-size: 22rpx;
+  color: #8a7f70;
+}
+
 .report-note {
   display: block;
   margin: 8rpx 0 20rpx;

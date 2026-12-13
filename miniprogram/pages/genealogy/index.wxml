@@ -2,6 +2,26 @@
   <view class="head"><text class="title">家族谱系</text><text class="sub">{{familyName}}</text></view>
   <view class="bar" bindtap="onPersons">查看家族人物 ›</view>
   <view class="tip">仅展示已确认的关系；候选关系需经家族管理员审核后才会出现在这里。</view>
+
+  <view class="branch-block" wx:if="{{canEdit}}">
+    <view class="block-head">
+      <text class="section-title">支系</text>
+      <text class="add-branch" bindtap="onCreateBranch">＋ 新增支系</text>
+    </view>
+    <view class="card" wx:for="{{branches}}" wx:key="id">
+      <view class="branch-info">
+        <text class="card-title">{{item.name}}</text>
+        <text class="card-meta" wx:if="{{item.parentName}}">隶属：{{item.parentName}}</text>
+      </view>
+      <view class="branch-actions">
+        <text class="mini" data-id="{{item.id}}" data-name="{{item.name}}" bindtap="onRenameBranch">重命名</text>
+        <text class="mini danger" data-id="{{item.id}}" bindtap="onDeleteBranch">删除</text>
+        <text class="mini" data-branch-id="{{item.id}}" bindtap="onAssignBranch">分配人物</text>
+      </view>
+    </view>
+    <view class="empty" wx:if="{{!branches.length}}">还没有支系，点「新增支系」开始整理家族分支。</view>
+  </view>
+
   <view class="empty" wx:if="{{!loading && !persons.length && !relations.length}}">还没有谱系节点，先添加人物并提交关系吧。</view>
   <view class="truncated" wx:if="{{truncated}}">人物较多，本次仅展示部分节点与关系。</view>
   <view class="section-title">谱系成员（{{persons.length}}）</view>

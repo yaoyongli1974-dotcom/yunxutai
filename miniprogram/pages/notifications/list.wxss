@@ -5,3 +5,5 @@
 .card{background:#fbf8f1;border:1rpx solid #decfba;border-radius:6rpx;padding:20rpx;margin:12rpx 0}
 .card.unread{border-left:6rpx solid #9c3d33}.card-title{font-size:30rpx;color:#272119;display:block}
 .card-meta{font-size:22rpx;color:#877d6d;display:block;margin-top:6rpx}.card-body{font-size:25rpx;color:#524b40;display:block;margin-top:10rpx}
+
+.card-head{display:flex;align-items:center;gap:12rpx}.card-type{font-size:20rpx;color:#3f5a4c;background:#e7ede8;border-radius:6rpx;padding:2rpx 10rpx}
