@@ -237,7 +237,7 @@ Page({
       loggedIn: loggedIn,
       role: role,
       roleLabel: ROLE_LABEL[role] || '',
-      isOwner: role === 'owner', canManage: role === 'owner' || role === 'editor',
+      isOwner: role === 'owner', canManage: role === 'owner' || role === 'editor' || role === 'admin',
       canPost: summary.can_post !== false,
       guestbookOpen: summary.allow_guestbook !== false,
     });
@@ -259,7 +259,7 @@ Page({
       this.setData({
         role: summaryRole,
         roleLabel: ROLE_LABEL[summaryRole] || '',
-        isOwner: summaryRole === 'owner', canManage: summaryRole === 'owner' || summaryRole === 'editor',
+        isOwner: summaryRole === 'owner', canManage: summaryRole === 'owner' || summaryRole === 'editor' || summaryRole === 'admin',
       });
       return;
     }
@@ -279,7 +279,7 @@ Page({
         that.setData({
           role: role,
           roleLabel: ROLE_LABEL[role] || '',
-          isOwner: role === 'owner', canManage: role === 'owner' || role === 'editor',
+          isOwner: role === 'owner', canManage: role === 'owner' || role === 'editor' || role === 'admin',
         });
       })
       .catch(function () {
