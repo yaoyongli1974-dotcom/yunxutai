@@ -27,6 +27,22 @@
   </view>
 
   <view class="block">
+    <text class="block-title">纪念日提醒与订阅</text>
+    <text class="note">· 开启提醒后将获得微信订阅消息授权额度，用于在纪念日前提醒你。</text>
+    <button class="btn ghost" bindtap="onSubscribeTap">开启微信提醒授权</button>
+    <text class="note" wx:if="{{subscribeQuota !== null}}">当前剩余提醒额度：{{subscribeQuota}}</text>
+    <view class="sub-list">
+      <text class="block-subtitle">我的日历订阅</text>
+      <text class="note muted" wx:if="{{!subscriptions.length && !subLoading}}">暂无日历订阅。</text>
+      <view class="sub-item" wx:for="{{subscriptions}}" wx:key="id">
+        <text class="sub-label">{{item.label}}</text>
+        <text class="sub-status">{{item.status === 'active' ? '生效中' : '已撤销'}}</text>
+      </view>
+      <button class="btn ghost" bindtap="onCreateSubscription">生成纪念日历订阅</button>
+    </view>
+  </view>
+
+  <view class="block">
     <text class="block-title">账号说明</text>
     <text class="note">· 基础纪念功能永久免费；增值服务明码标价，不自动扣费。</text>
     <text class="note">· 退出登录会使当前设备 token 失效，其他设备不受影响。</text>

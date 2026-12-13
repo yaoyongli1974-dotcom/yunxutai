@@ -1,5 +1,32 @@
 <view class="page">
-  <view class="head"><text class="title">家族纪事</text><text class="sub">{{familyName}}</text></view>
+  <view class="head">
+    <view class="head-row">
+      <text class="title">家族纪事</text>
+      <button class="btn add" bindtap="openCreate" wx:if="{{!showForm}}">＋ 新增</button>
+    </view>
+    <text class="sub">{{familyName}}</text>
+  </view>
+
+  <view class="form" wx:if="{{showForm}}">
+    <text class="form-title">{{editing ? '编辑事件' : '新增事件'}}</text>
+    <input class="field" placeholder="事件标题" value="{{form.title}}" data-key="title" bindinput="onField" />
+    <input class="field" placeholder="日期（2000-01-31）" value="{{form.event_date}}" data-key="event_date" bindinput="onField" />
+    <input class="field" placeholder="地点（可选）" value="{{form.location}}" data-key="location" bindinput="onField" />
+    <view class="field-row">
+      <picker range-key="label" range="{{eventTypes}}" bindchange="onPickerField" data-key="event_type">
+        <view class="picker">类型：{{form.event_type}}</view>
+      </picker>
+      <picker range-key="label" range="{{privacyOptions}}" bindchange="onPickerField" data-key="privacy">
+        <view class="picker">隐私：{{form.privacy}}</view>
+      </picker>
+    </view>
+    <textarea class="field area" placeholder="事件描述（可选）" value="{{form.description}}" data-key="description" bindinput="onField" />
+    <view class="form-actions">
+      <button class="btn ghost" bindtap="closeForm">取消</button>
+      <button class="btn primary" bindtap="onSubmit" loading="{{submitting}}" disabled="{{submitting}}">保存</button>
+    </view>
+  </view>
+
   <view class="empty" wx:if="{{!loading && !events.length}}">还没有家族事件。</view>
   <view class="card" wx:for="{{events}}" wx:key="id">
     <text class="card-date">{{item.date}}</text>
@@ -7,5 +34,9 @@
     <text class="card-meta">来源：{{item.source}} · {{item.typeLabel}}</text>
     <text class="card-meta" wx:if="{{item.location}}">地点：{{item.location}}</text>
     <text class="card-desc" wx:if="{{item.description}}">{{item.description}}</text>
+    <view class="card-ops">
+      <button class="btn mini" data-id="{{item.id}}" bindtap="openEdit">编辑</button>
+      <button class="btn mini danger" data-id="{{item.id}}" bindtap="onDelete">归档</button>
+    </view>
   </view>
 </view>

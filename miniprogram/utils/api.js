@@ -213,6 +213,16 @@ function getWorkflow(id) { return request.get(BASE + '/ai/workflows/' + idPath(i
 function listOralSessions(id) { return request.get(BASE + '/families/' + idPath(id) + '/ai/sessions'); }
 function cancelWorkflow(id) { return request.post(BASE + '/ai/workflows/' + idPath(id) + '/cancel'); }
 function listEvents(id) { return request.get(BASE + '/families/' + idPath(id) + '/events'); }
+/** POST /families/{id}/events —— 新增家族事件（v2.9 E6-1 端侧已接）。 */
+function createEvent(id, payload) { return request.post(BASE + '/families/' + idPath(id) + '/events', payload); }
+/** POST /family-events/{id}/edit —— 编辑家族事件。 */
+function updateEvent(id, payload) { return request.post(BASE + '/family-events/' + idPath(id) + '/edit', payload); }
+/** POST /family-events/{id}/archive —— 归档（软删除）家族事件，可经 Web 恢复。 */
+function deleteEvent(id) { return request.post(BASE + '/family-events/' + idPath(id) + '/archive'); }
+/** POST /archives/{id}/edit —— 编辑档案。 */
+function updateArchive(id, payload) { return request.post(BASE + '/archives/' + idPath(id) + '/edit', payload); }
+/** POST /archives/{id}/restore —— 撤回删除申请 / 恢复归档档案。 */
+function restoreArchive(id) { return request.post(BASE + '/archives/' + idPath(id) + '/restore'); }
 function listExhibitions(id) { return request.get(BASE + '/families/' + idPath(id) + '/exhibitions'); }
 /** POST /exhibitions/{id}/publish —— 发布展馆（草稿 → 已发布）。 */
 function publishExhibition(id) { return request.post(BASE + '/exhibitions/' + idPath(id) + '/publish', {}); }
@@ -235,6 +245,13 @@ function listVoiceNotes(archiveId) { return request.get(BASE + '/archives/' + id
 function createVoiceNote(archiveId, payload) { return request.post(BASE + '/archives/' + idPath(archiveId) + '/voice-notes', payload); }
 function listPrivateLetters(slug) { return request.get(BASE + '/memorials/' + encodeURIComponent(String(slug)) + '/private-letters'); }
 function createPrivateLetter(slug, payload) { return request.post(BASE + '/memorials/' + encodeURIComponent(String(slug)) + '/private-letters', payload); }
+
+/** POST /notifications/wechat/subscribe —— 微信订阅消息授权配额（v2.9 E6-3）。 */
+function grantWechatSubscribe(payload) { return request.post(BASE + '/notifications/wechat/subscribe', payload || {}); }
+/** GET /calendar/subscriptions —— 个人日历订阅列表。 */
+function listCalendarSubscriptions() { return request.get(BASE + '/calendar/subscriptions'); }
+/** POST /calendar/subscriptions —— 创建日历订阅，返回含 feed_url。 */
+function createCalendarSubscription(payload) { return request.post(BASE + '/calendar/subscriptions', payload || {}); }
 
 module.exports = {
   // auth
@@ -279,6 +296,11 @@ module.exports = {
   listOralSessions: listOralSessions,
   cancelWorkflow: cancelWorkflow,
   listEvents: listEvents,
+  createEvent: createEvent,
+  updateEvent: updateEvent,
+  deleteEvent: deleteEvent,
+  updateArchive: updateArchive,
+  restoreArchive: restoreArchive,
   listExhibitions: listExhibitions,
   publishExhibition: publishExhibition,
   listNotifications: listNotifications,
@@ -297,4 +319,8 @@ module.exports = {
   createVoiceNote: createVoiceNote,
   listPrivateLetters: listPrivateLetters,
   createPrivateLetter: createPrivateLetter,
+  // v2.9 E6 端侧编辑对等
+  grantWechatSubscribe: grantWechatSubscribe,
+  listCalendarSubscriptions: listCalendarSubscriptions,
+  createCalendarSubscription: createCalendarSubscription,
 };

@@ -18,6 +18,11 @@ Page({
     membershipText: '',
     loading: true,
     error: '',
+    subscriptions: [],
+    subLoading: false,
+    subscribeQuota: null,
+    subscribeTemplateId: '',
+    reminderEnabled: false,
   },
 
   onShow: function () {
@@ -45,9 +50,81 @@ Page({
           user: user,
           membershipText: labels.join('、'),
         });
+        that.loadSubscriptions();
       })
       .catch(function (err) {
         that.setData({ loading: false, error: (err && err.message) || '加载失败' });
+      });
+  },
+
+  loadSubscriptions: function () {
+    const that = this;
+    this.setData({ subLoading: true });
+    Promise.all([api.listCalendarSubscriptions(), api.getUpcomingAnniversaries(7)])
+      .then(function (res) {
+        const items = (res[0] && res[0].items) || [];
+        that.setData({
+          subscriptions: items,
+          subLoading: false,
+          subscribeQuota: null,
+        });
+        // 纪念日提醒可用性：有即将到来纪念日时引导订阅授权。
+        that.setData({ reminderEnabled: ((res[1] && res[1].items) || []).length > 0 });
+      })
+      .catch(function () { that.setData({ subLoading: false }); });
+  },
+
+  onSubscribeTap: function () {
+    const that = this;
+    // 小程序端真实授权需模板 ID；未配置时直接走接口授予配额（dummy 环境可测）。
+    if (typeof wx.requestSubscribeMessage === 'function') {
+      const tmplId = this.data.subscribeTemplateId || '';
+      if (tmplId) {
+        wx.requestSubscribeMessage({
+          tmplIds: [tmplId],
+          success: function (r) {
+            const accepted = r && r[tmplId] === 'accept';
+            that.grantSubscribe(accepted ? 'anniversary' : 'anniversary', accepted ? 2 : 1);
+          },
+          fail: function () { that.grantSubscribe('anniversary', 1); },
+        });
+        return;
+      }
+    }
+    this.grantSubscribe('anniversary', 1);
+  },
+
+  grantSubscribe: function (scene, delta) {
+    const that = this;
+    api.grantWechatSubscribe({ scene: scene, delta: delta })
+      .then(function (res) {
+        const quota = (res && res.remaining_quota) || 0;
+        that.setData({ subscribeQuota: quota });
+        wx.showToast({ title: '已开启提醒授权', icon: 'success' });
+      })
+      .catch(function (err) {
+        wx.showToast({ title: (err && err.message) || '授权失败', icon: 'none' });
+      });
+  },
+
+  onCreateSubscription: function () {
+    const that = this;
+    api.createCalendarSubscription({})
+      .then(function (res) {
+        const feed = (res && res.feed_url) || '';
+        if (feed) {
+          wx.showModal({
+            title: '日历订阅已创建',
+            content: '可将以下地址添加到系统日历：\n' + feed,
+            showCancel: false,
+          });
+        } else {
+          wx.showToast({ title: '已创建订阅', icon: 'success' });
+        }
+        that.loadSubscriptions();
+      })
+      .catch(function (err) {
+        wx.showToast({ title: (err && err.message) || '创建失败', icon: 'none' });
       });
   },
 

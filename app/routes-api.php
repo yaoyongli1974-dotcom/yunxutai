@@ -68,6 +68,8 @@ return static function (Router $router): void {
     $router->post('/api/v1/invitations/accept', Api::route([FamilyV2Controller::class, 'acceptInvitation']), ['api-auth']);
     $router->get('/api/v1/persons/{id}', Api::route([FamilyV2Controller::class, 'person']), ['api-auth']);
     $router->get('/api/v1/archives/{id}', Api::route([FamilyV2Controller::class, 'archive']), ['api-auth']);
+    $router->post('/api/v1/archives/{id}/edit', Api::route([FamilyV2Controller::class, 'updateArchive']), ['api-auth']);
+    $router->post('/api/v1/archives/{id}/restore', Api::route([FamilyV2Controller::class, 'restoreArchive']), ['api-auth']);
     $router->get('/api/v1/ai/workflows/{id}', Api::route([FamilyV2Controller::class, 'workflow']), ['api-auth']);
     $router->post('/api/v1/ai/workflows/{id}/cancel', Api::route([FamilyV2Controller::class, 'cancelWorkflow']), ['api-auth']);
     $router->post('/api/v1/ai/facts/{id}/review', Api::route([FamilyV2Controller::class, 'reviewFact']), ['api-auth']);
@@ -98,6 +100,8 @@ return static function (Router $router): void {
     $router->post('/api/v1/ai/segments/{id}/review', Api::route([FamilyV2Controller::class, 'reviewSegment']), ['api-auth']);
     $router->get('/api/v1/families/{id}/events', Api::route([FamilyV2Controller::class, 'events']), ['api-auth']);
     $router->post('/api/v1/families/{id}/events', Api::route([FamilyV2Controller::class, 'createEvent']), ['api-auth']);
+    $router->post('/api/v1/family-events/{id}/edit', Api::route([FamilyV2Controller::class, 'updateEvent']), ['api-auth']);
+    $router->post('/api/v1/family-events/{id}/archive', Api::route([FamilyV2Controller::class, 'archiveEvent']), ['api-auth']);
     $router->get('/api/v1/families/{id}/exhibitions', Api::route([FamilyV2Controller::class, 'exhibitions']), ['api-auth']);
     $router->post('/api/v1/families/{id}/exhibitions', Api::route([FamilyV2Controller::class, 'createExhibition']), ['api-auth']);
     $router->post('/api/v1/exhibitions/{id}/publish', Api::route([FamilyV2Controller::class, 'publishExhibition']), ['api-auth']);

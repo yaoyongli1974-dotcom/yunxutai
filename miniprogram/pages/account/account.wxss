@@ -82,3 +82,32 @@
   margin-bottom: 24rpx;
   font-size: 30rpx;
 }
+
+.block-subtitle {
+  display: block;
+  margin: 24rpx 0 8rpx;
+  font-size: 26rpx;
+  color: #5d5040;
+  font-weight: 600;
+}
+
+.sub-item {
+  display: flex;
+  justify-content: space-between;
+  padding: 12rpx 0;
+  border-bottom: 1rpx solid #eadfce;
+}
+
+.sub-label {
+  font-size: 26rpx;
+  color: #272119;
+}
+
+.sub-status {
+  font-size: 24rpx;
+  color: #877d6d;
+}
+
+.note.muted {
+  color: #a79d8c;
+}

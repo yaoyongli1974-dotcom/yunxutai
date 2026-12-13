@@ -1,14 +1,31 @@
 <view class="page">
   <view class="head"><text class="title">数字档案</text><text class="sub">{{familyName}}</text></view>
-  <view class="bar" bindtap="toggleForm">＋ 新建档案</view>
+  <view class="bar" bindtap="openCreate">＋ 新建档案</view>
   <view class="form" wx:if="{{showForm}}">
-    <input class="field" placeholder="档案标题" value="{{title}}" bindinput="onTitle" />
-    <input class="field" placeholder="类型：document/photo/audio/video" value="{{archiveType}}" bindinput="onType" />
-    <button class="primary" bindtap="onCreate">创建</button>
+    <input class="field" placeholder="档案标题" value="{{form.title}}" data-key="title" bindinput="onField" />
+    <picker range="{{types}}" bindchange="onPickType">
+      <view class="field">类型：{{form.archive_type}}</view>
+    </picker>
+    <input class="field" placeholder="日期（2000-01-31，可选）" value="{{form.event_date}}" data-key="event_date" bindinput="onField" />
+    <input class="field" placeholder="地点（可选）" value="{{form.location}}" data-key="location" bindinput="onField" />
+    <picker range-key="label" range="{{privacyOptions}}" bindchange="onPickPrivacy">
+      <view class="field">隐私：{{form.privacy}}</view>
+    </picker>
+    <textarea class="field area" placeholder="说明（可选）" value="{{form.description}}" data-key="description" bindinput="onField" />
+    <view class="form-actions">
+      <button class="ghost" bindtap="closeForm" wx:if="{{mode === 'edit'}}">取消</button>
+      <button class="primary" bindtap="onSubmit" loading="{{submitting}}" disabled="{{submitting}}">{{mode === 'edit' ? '保存修改' : '创建'}}</button>
+    </view>
   </view>
   <view class="empty" wx:if="{{!loading && !archives.length}}">暂无可查看的档案。</view>
   <view class="card" wx:for="{{archives}}" wx:key="id">
     <text class="card-title">{{item.title}}</text>
-    <text class="card-meta">{{item.archive_type || '未分类'}} · {{item.event_date || '日期未知'}}</text>
+    <text class="card-meta">{{item.typeLabel}} · {{item.date}} · {{item.statusLabel}}</text>
+    <text class="card-meta" wx:if="{{item.location}}">地点：{{item.location}}</text>
+    <text class="card-desc" wx:if="{{item.description}}">{{item.description}}</text>
+    <view class="card-ops">
+      <button class="mini" data-id="{{item.id}}" bindtap="openEdit">编辑</button>
+      <button class="mini" data-id="{{item.id}}" bindtap="onRestore" wx:if="{{item.canRestore}}">恢复</button>
+    </view>
   </view>
 </view>
