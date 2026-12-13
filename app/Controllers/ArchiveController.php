@@ -45,13 +45,29 @@ final class ArchiveController
     {
         $familyId = (int) $id;
         $family = $this->family($familyId, 'family.view');
-        $search = trim((string) ($request->query['q'] ?? ''));
+        $filters = [
+            'q' => trim((string) ($request->query['q'] ?? '')),
+            'archive_type' => trim((string) ($request->query['type'] ?? '')),
+            'privacy' => trim((string) ($request->query['privacy'] ?? '')),
+            'status' => trim((string) ($request->query['status'] ?? '')),
+            'tag' => (int) ($request->query['tag'] ?? 0),
+            'page' => (int) ($request->query['page'] ?? 1),
+            'per_page' => (int) ($request->query['per_page'] ?? 20),
+        ];
+        $result = ArchiveService::listArchives(Auth::user(), $familyId, $filters);
         return View::render('archive/index', [
             'title' => '数字档案',
             'family' => $family,
-            'archives' => ArchiveService::listForFamily(Auth::user(), $familyId, $search),
-            'search' => $search,
+            'archives' => $result['rows'],
+            'total' => $result['total'],
+            'page' => $result['page'],
+            'pages' => $result['pages'],
+            'perPage' => $result['per_page'],
+            'search' => $filters['q'],
+            'filters' => $filters,
+            'types' => ArchiveService::TYPES,
             'canUpload' => Policy::can('archive.upload', ['family_id' => $familyId], Auth::user()),
+            'canBulk' => Policy::can('archive.edit', ['family_id' => $familyId], Auth::user()),
             'canApprove' => Policy::can('archive.delete.approve', ['family_id' => $familyId], Auth::user()),
             'noindex' => true,
         ]);
@@ -240,6 +256,57 @@ final class ArchiveController
             Flash::error($e->getMessage());
         }
         return Response::redirect('/archives/' . (int) ($request->post['archive_id'] ?? 0));
+    }
+
+    /** v2.9 E2-1：家族档案批量操作入口。 */
+    public function bulk(Request $request, string $id): Response
+    {
+        Csrf::verify($request);
+        $familyId = (int) $id;
+        try {
+            $result = ArchiveService::bulk(Auth::user(), $familyId, $request->post);
+            $msg = '批量操作完成：成功 ' . $result['done'] . ' 条';
+            if ($result['skipped'] > 0) {
+                $msg .= '，跳过 ' . $result['skipped'] . ' 条';
+            }
+            Flash::success($msg . '。');
+        } catch (HttpException $e) {
+            Flash::error($e->getMessage());
+        }
+        return Response::redirect('/families/' . $familyId . '/archives');
+    }
+
+    /** v2.9 E2-3：恢复已归档／待删除档案。 */
+    public function restore(Request $request, string $id): Response
+    {
+        Csrf::verify($request);
+        $archive = $this->archive((int) $id);
+        try {
+            $changed = ArchiveService::restore(Auth::user(), (int) $archive['id']);
+            Flash::success($changed ? '档案已恢复为在用状态。' : '档案已是在用状态，无需恢复。');
+        } catch (HttpException $e) {
+            Flash::error($e->getMessage());
+        }
+        return Response::redirect('/archives/' . (int) $archive['id']);
+    }
+
+    /** v2.9 E2-2：回滚到指定历史版本。 */
+    public function rollback(Request $request, string $id): Response
+    {
+        Csrf::verify($request);
+        $archive = $this->archive((int) $id);
+        $version = (int) ($request->post['version'] ?? 0);
+        try {
+            $proposalId = ArchiveService::rollback(Auth::user(), (int) $archive['id'], $version);
+            if ($proposalId !== null) {
+                Flash::success('回滚已保存；归档隐藏变更已提交双人共审。');
+            } else {
+                Flash::success('档案已回滚到版本 v' . $version . '，并生成新版本记录。');
+            }
+        } catch (HttpException $e) {
+            Flash::error($e->getMessage());
+        }
+        return Response::redirect('/archives/' . (int) $archive['id']);
     }
 
     public function export(Request $request, string $id): Response

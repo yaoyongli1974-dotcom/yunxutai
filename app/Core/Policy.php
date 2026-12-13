@@ -241,8 +241,8 @@ final class Policy
         }
         $sql = 'SELECT * FROM ' . $table . ' WHERE id = ?';
         if ($type === 'archive') {
-            // 待删除审核中的档案仍需让有权成员进入详情完成审批。
-            $sql .= " AND status IN ('active', 'delete_requested')";
+            // 归档与待删除审核中的档案都需让有权成员进入详情页查看/恢复/审批。
+            $sql .= " AND status IN ('active', 'archived', 'delete_requested')";
         } elseif ($type === 'person') {
             $sql .= ' AND deleted_at IS NULL';
         } else {

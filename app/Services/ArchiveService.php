@@ -124,37 +124,103 @@ final class ArchiveService
     /** 列表只允许返回当前用户有权查看的档案。 */
     public static function listForFamily(?array $user, int $familyId, string $search = '', int $limit = 100): array
     {
+        // 兼容旧签名：默认不分页、不筛选。
+        $result = self::listArchives($user, $familyId, [
+            'q' => $search,
+            'per_page' => max(1, min(200, $limit)),
+            'page' => 1,
+        ]);
+        return $result['rows'];
+    }
+
+    /**
+     * v2.9 E2-4：带类型/隐私/状态筛选与分页的档案列表。
+     * 隐私可见范围由调用者角色决定，任何筛选都不得越权放宽。
+     *
+     * @param array<string,mixed> $filters q, archive_type, privacy, status, page, per_page, tag
+     * @return array{rows:array<int,array<string,mixed>>, total:int, page:int, per_page:int, pages:int}
+     */
+    public static function listArchives(?array $user, int $familyId, array $filters = []): array
+    {
+        $empty = ['rows' => [], 'total' => 0, 'page' => 1, 'per_page' => 20, 'pages' => 0];
         $family = Db::fetch("SELECT * FROM families WHERE id = ? AND status = 'active' LIMIT 1", [$familyId]);
         if ($family === null) {
-            return [];
+            return $empty;
         }
         $role = Policy::familyRole($familyId, $user === null ? null : (int) $user['id']);
         if ($role === null && $family['privacy'] !== 'public') {
-            return [];
+            return $empty;
         }
         if (in_array($role, ['owner', 'admin', 'archive_editor'], true)) {
-            $privacy = ['private', 'family', 'public'];
+            $allowedPrivacy = ['private', 'family', 'public'];
         } elseif ($role !== null) {
-            $privacy = ['family', 'public'];
+            $allowedPrivacy = ['family', 'public'];
         } else {
-            $privacy = ['public'];
+            $allowedPrivacy = ['public'];
         }
-        $placeholders = implode(',', array_fill(0, count($privacy), '?'));
         $statuses = ['active', 'archived'];
         if ($role !== null) {
             // 待删除审核中的档案仍需对家族成员可见，否则删除申请提交后入口立即消失。
             $statuses[] = 'delete_requested';
         }
+        $where = ['family_id = ?'];
+        $params = [$familyId];
         $statusPlaceholders = implode(',', array_fill(0, count($statuses), '?'));
-        $params = [$familyId, ...$statuses, ...$privacy];
-        $sql = "SELECT * FROM archives WHERE family_id = ? AND status IN ({$statusPlaceholders}) AND privacy IN ({$placeholders})";
-        if ($search !== '') {
-            $sql .= ' AND (title LIKE ? OR description LIKE ?)';
-            $like = '%' . $search . '%';
-            $params[] = $like; $params[] = $like;
+        $where[] = "status IN ({$statusPlaceholders})";
+        $params = [...$params, ...$statuses];
+        $privacyPlaceholders = implode(',', array_fill(0, count($allowedPrivacy), '?'));
+        $where[] = "privacy IN ({$privacyPlaceholders})";
+        $params = [...$params, ...$allowedPrivacy];
+
+        // 类型筛选：非法值忽略（不越权）。
+        $type = (string) ($filters['archive_type'] ?? '');
+        if ($type !== '' && in_array($type, self::TYPES, true)) {
+            $where[] = 'archive_type = ?';
+            $params[] = $type;
         }
-        $sql .= ' ORDER BY id DESC LIMIT ' . max(1, min(200, $limit));
-        return Db::fetchAll($sql, $params);
+        // 隐私筛选：请求的隐私超出调用者可查看范围时，返回空集而非忽略筛选（避免“筛了却看到别的”的误解）。
+        $privacyFilter = (string) ($filters['privacy'] ?? '');
+        if ($privacyFilter !== '') {
+            if (!in_array($privacyFilter, self::PRIVACY, true) || !in_array($privacyFilter, $allowedPrivacy, true)) {
+                return ['rows' => [], 'total' => 0, 'page' => 1, 'per_page' => 20, 'pages' => 0];
+            }
+            $where[] = 'privacy = ?';
+            $params[] = $privacyFilter;
+        }
+        // 状态筛选：仅允许调用者已能看到的范围。
+        $statusFilter = (string) ($filters['status'] ?? '');
+        if ($statusFilter !== '' && in_array($statusFilter, $statuses, true)) {
+            $where[] = 'status = ?';
+            $params[] = $statusFilter;
+        }
+        $q = trim((string) ($filters['q'] ?? ''));
+        if ($q !== '') {
+            $where[] = '(title LIKE ? OR description LIKE ?)';
+            $like = '%' . $q . '%';
+            $params[] = $like;
+            $params[] = $like;
+        }
+        $tag = (int) ($filters['tag'] ?? 0);
+        if ($tag > 0) {
+            $where[] = 'id IN (SELECT archive_id FROM archive_tag_links WHERE tag_id = ?)';
+            $params[] = $tag;
+        }
+
+        $whereSql = implode(' AND ', $where);
+        $total = (int) Db::value("SELECT COUNT(*) FROM archives WHERE {$whereSql}", $params);
+
+        $perPage = max(1, min(100, (int) ($filters['per_page'] ?? 20)));
+        $pages = (int) ceil($total / $perPage);
+        $page = max(1, (int) ($filters['page'] ?? 1));
+        if ($pages > 0 && $page > $pages) {
+            $page = $pages;
+        }
+        $offset = ($page - 1) * $perPage;
+        $rows = Db::fetchAll(
+            "SELECT * FROM archives WHERE {$whereSql} ORDER BY id DESC LIMIT {$perPage} OFFSET {$offset}",
+            $params
+        );
+        return ['rows' => $rows, 'total' => $total, 'page' => $page, 'per_page' => $perPage, 'pages' => $pages];
     }
 
 
@@ -235,6 +301,145 @@ final class ArchiveService
             Audit::log('archive.update', 'archive', $archiveId, ['family_id' => (int) $archive['family_id'], 'version' => $nextVersion]);
         });
         return $archiveProposal;
+    }
+
+    /**
+     * v2.9 E2-3：把已归档／待删除的档案恢复为可编辑的 active 状态。
+     * 归档恢复直接落库；待删除状态改回 active 意味着撤回删除申请，需 archive.edit 权限。
+     * 返回 true 表示状态确实发生变化。
+     */
+    public static function restore(?array $user, int $archiveId): bool
+    {
+        $archive = self::getVisible($user, $archiveId);
+        if ($archive === null) {
+            throw new HttpException(404, '档案不存在');
+        }
+        Policy::require('archive.edit', self::context((int) $archive['family_id']), $user);
+        $current = (string) $archive['status'];
+        if ($current === 'active') {
+            return false;
+        }
+        if (!in_array($current, ['archived', 'delete_requested'], true)) {
+            throw new HttpException(422, '当前状态不可恢复');
+        }
+        Db::transaction(function () use ($user, $archive, $archiveId): void {
+            Db::fetchAll('SELECT id FROM archives WHERE id = ? FOR UPDATE', [$archiveId]);
+            $nextVersion = (int) Db::value(
+                'SELECT COALESCE(MAX(version), 0) + 1 FROM archive_versions WHERE archive_id = ?',
+                [$archiveId]
+            );
+            Db::insert('archive_versions', [
+                'archive_id' => $archiveId,
+                'version' => $nextVersion,
+                'title' => (string) $archive['title'],
+                'description' => $archive['description'],
+                'privacy' => (string) $archive['privacy'],
+                'status' => (string) $archive['status'],
+                'change_note' => '恢复为在用状态',
+                'created_by' => (int) ($user['id'] ?? 0),
+            ]);
+            Db::update('archives', ['status' => 'active'], 'id = ?', [$archiveId]);
+            Audit::log('archive.restore', 'archive', $archiveId, [
+                'family_id' => (int) $archive['family_id'],
+                'from' => (string) $archive['status'],
+                'version' => $nextVersion,
+            ]);
+        });
+        return true;
+    }
+
+    /**
+     * v2.9 E2-2：回滚到指定历史版本。
+     * 通过 update() 落地，保证先快照当前状态再写入目标字段，版本链连续可追溯。
+     * 不支持回滚状态字段（归档/删除走 restore / delete 流程）。
+     *
+     * @return int|null 归档双人共审时的待审批提案 ID
+     */
+    public static function rollback(?array $user, int $archiveId, int $version): ?int
+    {
+        $archive = self::getVisible($user, $archiveId);
+        if ($archive === null) {
+            throw new HttpException(404, '档案不存在');
+        }
+        Policy::require('archive.edit', self::context((int) $archive['family_id']), $user);
+        if (in_array((string) $archive['status'], ['deleted', 'delete_requested'], true)) {
+            throw new HttpException(422, '当前状态不可回滚');
+        }
+        $target = Db::fetch(
+            'SELECT * FROM archive_versions WHERE archive_id = ? AND version = ? LIMIT 1',
+            [$archiveId, $version]
+        );
+        if ($target === null) {
+            throw new HttpException(404, '目标版本不存在');
+        }
+        $data = [
+            'title' => (string) $target['title'],
+            'description' => $target['description'] ?? '',
+            'privacy' => (string) $target['privacy'],
+            'change_note' => '回滚到版本 v' . $version,
+        ];
+        return self::update($user, $archiveId, $data);
+    }
+
+    /**
+     * v2.9 E2-1：批量操作。逐条复用单项服务校验，越权或非法项跳过并计入汇总，
+     * 不因单条失败中断整批，返回每个动作的计数，保持幂等。
+     *
+     * @param array<string,mixed> $payload {action:string, ids:int[], ...}
+     * @return array{done:int, skipped:int, reasons:array<int,string>}
+     */
+    public static function bulk(?array $user, int $familyId, array $payload): array
+    {
+        $action = (string) ($payload['action'] ?? '');
+        if (!in_array($action, ['archive', 'restore', 'tag', 'request_delete'], true)) {
+            throw new HttpException(422, '无效的批量操作');
+        }
+        $ids = array_values(array_unique(array_map('intval', (array) ($payload['ids'] ?? []))));
+        if ($ids === []) {
+            throw new HttpException(422, '请选择至少一条档案');
+        }
+        if (count($ids) > 50) {
+            throw new HttpException(422, '单次批量操作最多 50 条');
+        }
+        $tagName = trim((string) ($payload['tag'] ?? ''));
+        if ($action === 'tag' && $tagName === '') {
+            throw new HttpException(422, '批量打标签需要填写标签名');
+        }
+        $done = 0;
+        $skipped = 0;
+        $reasons = [];
+        foreach ($ids as $id) {
+            try {
+                $archive = self::getVisible($user, $id);
+                if ($archive === null || (int) $archive['family_id'] !== $familyId) {
+                    $reasons[$id] = '无权访问或不属于该家族';
+                    $skipped++;
+                    continue;
+                }
+                switch ($action) {
+                    case 'archive':
+                        self::update($user, $id, ['status' => 'archived', 'change_note' => '批量归档']);
+                        break;
+                    case 'restore':
+                        self::restore($user, $id);
+                        break;
+                    case 'tag':
+                        self::addTag($user, $id, $tagName);
+                        break;
+                    case 'request_delete':
+                        self::requestDelete($user, $id);
+                        break;
+                }
+                $done++;
+            } catch (HttpException $e) {
+                $reasons[$id] = $e->getMessage();
+                $skipped++;
+            }
+        }
+        Audit::log('archive.bulk', 'family', $familyId, [
+            'action' => $action, 'done' => $done, 'skipped' => $skipped,
+        ]);
+        return ['done' => $done, 'skipped' => $skipped, 'reasons' => $reasons];
     }
 
     /** @return array{disk_path:string, original_name:string, mime:string, size_bytes:int, sha256:string, kind:string} */
@@ -534,5 +739,40 @@ final class ArchiveService
         if ($changed < 1) {
             throw new HttpException(409, '删除申请已被处理');
         }
+    }
+
+    /**
+     * 后台管理员处置删除申请：绕过家族角色限制（平台运营权），不改动家族成员数据。
+     * 仅对 status=delete_requested 的档案生效。
+     */
+    public static function approveDeleteAsAdmin(int $archiveId, bool $approve, int $adminId): void
+    {
+        $archive = Db::fetch('SELECT * FROM archives WHERE id = ? LIMIT 1', [$archiveId]);
+        if ($archive === null || (string) $archive['status'] !== 'delete_requested') {
+            throw new HttpException(409, '没有待处理的删除申请');
+        }
+        $fields = $approve
+            ? ['status' => 'deleted', 'deleted_at' => date('Y-m-d H:i:s')]
+            : ['status' => 'active', 'deleted_at' => null];
+        Db::transaction(static function () use ($fields, $archive, $archiveId, $approve, $adminId): void {
+            $n = Db::update('archives', $fields, "id = ? AND status = 'delete_requested'", [$archiveId]);
+            if ($n < 1) {
+                throw new HttpException(409, '删除申请已被处理');
+            }
+            if ($approve) {
+                $files = Db::fetchAll('SELECT id, storage_key FROM archive_files WHERE archive_id = ? ORDER BY id', [$archiveId]);
+                foreach ($files as $file) {
+                    Db::query(
+                        'INSERT IGNORE INTO archive_cleanup_queue (archive_id, file_id, storage_key) VALUES (?, ?, ?)',
+                        [$archiveId, (int) $file['id'], (string) $file['storage_key']]
+                    );
+                }
+            } else {
+                Db::query("DELETE FROM archive_cleanup_queue WHERE archive_id = ? AND status <> 'done'", [$archiveId]);
+            }
+            Audit::log($approve ? 'archive.delete.approve' : 'archive.delete.reject', 'archive', $archiveId, [
+                'family_id' => (int) $archive['family_id'], 'by_admin' => $adminId,
+            ], $adminId);
+        });
     }
 }

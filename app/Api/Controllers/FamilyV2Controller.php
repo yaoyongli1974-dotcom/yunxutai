@@ -250,12 +250,18 @@ final class FamilyV2Controller extends BaseController
 
     public function archives(Request $request, string $id): Response
     {
-        return Api::ok(['items' => $this->call(fn () => ArchiveService::listForFamily(
+        return Api::ok(['items' => $this->call(fn () => ArchiveService::listArchives(
             $this->user(),
             $this->id($id),
-            Input::string($request, 'q'),
-            max(1, min(200, Input::int($request, 'limit', 100)))
-        ))]);
+            [
+                'q' => Input::string($request, 'q'),
+                'archive_type' => Input::string($request, 'type'),
+                'privacy' => Input::string($request, 'privacy'),
+                'status' => Input::string($request, 'status'),
+                'per_page' => max(1, min(100, Input::int($request, 'limit', 100))),
+                'page' => max(1, Input::int($request, 'page', 1)),
+            ]
+        )['rows'])]);
     }
 
     public function createArchive(Request $request, string $id): Response
@@ -278,6 +284,27 @@ final class FamilyV2Controller extends BaseController
             throw ApiException::notFound('档案不存在');
         }
         return Api::ok(['archive' => $archive, 'files' => ArchiveService::files((int) $archive['id'])]);
+    }
+
+    /** v2.9 E6-2：移动端编辑档案（名称/说明/类型/日期/地点/隐私等，沿用 Web 端修剪与权限）。 */
+    public function updateArchive(Request $request, string $archiveId): Response
+    {
+        $data = [];
+        foreach (['title', 'description', 'archive_type', 'event_date', 'location', 'source_type', 'source_description', 'privacy', 'change_note'] as $key) {
+            $value = Input::string($request, $key);
+            if ($value !== '') {
+                $data[$key] = $value;
+            }
+        }
+        $this->call(fn () => ArchiveService::update($this->user(), $this->id($archiveId), $data));
+        return Api::ok(['id' => $this->id($archiveId)]);
+    }
+
+    /** v2.9 E6-2：移动端撤回删除申请 / 恢复归档档案为在用状态。 */
+    public function restoreArchive(Request $request, string $archiveId): Response
+    {
+        $changed = $this->call(fn () => ArchiveService::restore($this->user(), $this->id($archiveId)));
+        return Api::ok(['ok' => true, 'changed' => $changed]);
     }
 
     // ---- AI 工坊 ----
@@ -402,6 +429,28 @@ final class FamilyV2Controller extends BaseController
         }
         $newId = $this->call(fn () => FamilyTimelineService::create($this->user(), $this->id($id), $data));
         return Api::ok(['id' => $newId], 201);
+    }
+
+    /** v2.9 E6-1：移动端编辑家族事件（含 person_ids 重关联，沿用 timeline.edit 权限）。 */
+    public function updateEvent(Request $request, string $eventId): Response
+    {
+        $data = [];
+        foreach (['title', 'description', 'event_date', 'end_date', 'location', 'event_type', 'privacy', 'source_type'] as $key) {
+            $data[$key] = Input::string($request, $key);
+        }
+        $ids = Input::all($request)['person_ids'] ?? [];
+        if (is_array($ids)) {
+            $data['person_ids'] = array_values(array_map('intval', $ids));
+        }
+        $this->call(fn () => FamilyTimelineService::update($this->user(), $this->id($eventId), $data));
+        return Api::ok(['id' => $this->id($eventId)]);
+    }
+
+    /** v2.9 E6-1：移动端归档（软删除）家族事件，可经 Web 端恢复。 */
+    public function archiveEvent(Request $request, string $eventId): Response
+    {
+        $this->call(fn () => FamilyTimelineService::archive($this->user(), $this->id($eventId)));
+        return Api::ok(['ok' => true]);
     }
 
     public function exhibitions(Request $request, string $id): Response
