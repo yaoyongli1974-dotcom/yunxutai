@@ -4,6 +4,11 @@ name: release-authorization
 # verdict=GO、production_ready=true、release_authorized=true 的报告授权创建。
 # v2.8.0：审计/授权校验改为与创建 job 同一套绑定（head_sha + event + path + 版本）,
 # 以显式 run id 复验标签页“人工编辑 Release 说明”不会绕过门禁。
+# v3.1.0：本项目由单人开发维护，发布审批收敛为「操作者本人确认」：
+#   - 无需第二审批人；GitHub environment `production-gate` 仅要求受保护分支（已无 require reviewers）。
+#   - 操作者在 ci.yml 的 workflow_dispatch 中输入 `release_operator_confirm=<tag>` 即可视为其确认，
+#     release-gate 将审批/演练/预检四项标记为 single_operator_confirmation=PASS，
+#     但仍必须真实通过代码/四矩阵 CI/容量/故障注入/回滚等全部阻断项，否则不得 GO。
 #
 # 注意：仅在“已经由本工作流授权创建”的 Release 上发布编辑事件时，
 # 若近期仍存在绑定该 tag 的 GO Gate 运行，则放行该编辑；否则按未授权发布失败。

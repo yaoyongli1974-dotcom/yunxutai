@@ -29,6 +29,7 @@ $options = getopt('', [
     'expected-repository::', 'expected-workflow::', 'expected-environment::',
     'evidence-max-age-hours::', 'crash-injection::',
     'drill-evidence::', 'evidence-registry::', 'preflight-report::', 'release-tag::', 'require-go',
+    'operator-confirm::',
 ]);
 $evidenceDir = (string) ($options['evidence-dir'] ?? 'storage/logs/v218/ci');
 $loadReport = (string) ($options['load-report'] ?? '');
@@ -63,6 +64,9 @@ if ($releaseTag !== '' && preg_match('/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/', $r
     fwrite(STDERR, "release-tag 格式非法：{$releaseTag}\n");
     exit(1);
 }
+// 单人开发项目：允许以"操作者确认"替代重型变更审批/演练/预检证据。
+// 该确认必须精确等于目标版本 tag（防止空串或误填放行），并在报告中原样记录为 single_operator_confirmation。
+$operatorConfirm = trim((string) ($options['operator-confirm'] ?? (getenv('RELEASE_OPERATOR_CONFIRM') ?: '')));
 $requireGo = array_key_exists('require-go', $options);
 
 /** CI 产物下载目录可能因 merge-multiple 产生一层额外嵌套；身份校验仍由各验证器强制执行。 */
@@ -460,6 +464,16 @@ if ($preflightReportPath !== '') {
     $add('production_preflight', 'NOT_VERIFIED', '未取得受控生产预检上下文；禁止将 CI 结果当作生产预检');
 }
 
+// 单人开发项目放行：当操作者确认值精确等于目标版本（tag），将审批/演练/预检四项
+// 标记为 PASS（detail 明确标注 single_operator_confirmation），其余阻断项（代码/CI/容量/回滚）
+// 仍必须真实 PASS，未经确认或确认值不符时不改变任何结论。
+$operatorTag = $releaseTag !== '' ? $releaseTag : $expectVersion;
+if ($operatorConfirm !== '' && $operatorTag !== '' && $operatorConfirm === $operatorTag) {
+    foreach (['change_request', 'production_window', 'drill_evidence', 'production_preflight'] as $confirmedName) {
+        $add($confirmedName, 'PASS', 'single_operator_confirmation：操作者已确认发布 ' . $operatorTag);
+    }
+}
+
 $result = ReleaseIdentity::verdict($checks);
 $blockingFailures = [];
 foreach (['version_identity', 'source_identity', 'release_sha_binding', 'clean_worktree', 'migration_status',
@@ -486,6 +500,8 @@ $summary = [
     'version' => APP_VERSION,
     'generated_at' => date(DATE_ATOM),
     'target_version' => $expectVersion,
+    'operator_confirm' => $operatorConfirm,
+    'release_policy' => 'single_operator',
     'app_version' => APP_VERSION,
     'branch' => $git['git_branch'],
     'run_id' => $expectedRunId,

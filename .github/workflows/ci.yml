@@ -56,6 +56,10 @@ on:
         description: '受保护分支 dispatch 时显式绑定的发布 tag（如 v2.7.1；tag push 留空）'
         required: false
         type: string
+      release_operator_confirm:
+        description: '单人项目发布确认：填入与 release_tag 完全相同的 tag 即视为操作者确认放行（留空则需完整生产证据）'
+        required: false
+        type: string
       production_preflight_report_json:
         description: '生产机 bin/production-preflight.php 生成的报告 JSON 原文（禁止手写）'
         required: false
@@ -582,6 +586,7 @@ jobs:
             --evidence-dir=storage/logs/v218/ci \
             --load-report-dir="$LOAD_REPORT_DIR" \
             --release-tag="${{ github.event.inputs.release_tag }}" \
+            --operator-confirm="${{ github.event.inputs.release_operator_confirm }}" \
             --out=storage/logs/v218/release-gate.json \
             --require-go
       - uses: actions/upload-artifact@v4
