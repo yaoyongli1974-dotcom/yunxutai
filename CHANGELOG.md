@@ -5,9 +5,10 @@
 
 ---
 
-## v3.1.0 — 人物主数据统一与运维加固（进行中）
+## v3.1.0 — 人物主数据统一与运维加固
 
-状态：Implemented + Verified（本地集成测试通过 563、失败 0；phpstan 0 错误），**尚未提交/发布**。
+状态：Implemented + Verified（本地集成测试通过 563、失败 0；phpstan 0 错误；已打 tag `v3.1.0`）。
+正式 Release 由受控 `release-authorization` 门禁在生产预检+审批后创建。
 
 ### 人物主数据统一（U1）
 - 新增 `persons` 人物主表；`family_persons.person_id`、`memorials.person_id` 外键关联。

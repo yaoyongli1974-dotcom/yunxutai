@@ -1,4 +1,4 @@
-# 云叙台 YunXuTai v2.9.0
+# 云叙台 YunXuTai v3.1.0
 
 [![CI](https://github.com/yaoyongli1974-dotcom/yunxutai/actions/workflows/ci.yml/badge.svg)](https://github.com/yaoyongli1974-dotcom/yunxutai/actions/workflows/ci.yml)
 
@@ -73,12 +73,12 @@ php bin/ai-workflow-worker.php --limit=5 --max-runtime=300 --once
 常驻部署参考 `deploy/ai-workflow-worker.service`（systemd）。旧版 `bin/ai-worker.php` 仅处理现有 AiJob，不执行 2.0 工作流。
 
 ## 版本与许可
-当前版本：v2.9.0（数据融合与全生命周期维护）。`app/bootstrap.php` 的 `APP_VERSION`、`.env.example` 与版本号一致。生产环境需同步 `.env` 的 `APP_VERSION` 并通过 `release-gate` 版本一致性检查后正式放行。
+当前版本：v3.1.0（人物主数据统一与运维加固）。`app/bootstrap.php` 的 `APP_VERSION`、`.env.example` 与版本号一致。生产环境需同步 `.env` 的 `APP_VERSION` 并通过 `release-gate` 版本一致性检查后正式放行。
 
 **状态与限制**：详见 `docs/CURRENT_STATE.md`（架构、十域成熟度、已知限制）。
 **版本历史**：详见 `CHANGELOG.md` 与 GitHub Releases。
 
-v3.1.0（进行中，未提交/未发布）：人物主数据统一（`persons` 主表 + `person_directory` 兼容视图）、全文检索、定时任务编排（`deploy/systemd`、`docs/OPERATIONS.md`）、支付收敛（仅演示支付）。
+v3.1.0：人物主数据统一（`persons` 主表 + `person_directory` 兼容视图）、全文检索、定时任务编排（`deploy/systemd`、`docs/OPERATIONS.md`）、支付收敛（仅演示支付）。
 **真实在线支付（A9）仍未接入**；对象存储仅本地 S3 协议仿真，未取得真实云验证。
 
 本仓库为专有/内部代码，仅公开审阅，详见 `LICENSE`；安全披露见 `SECURITY.md`。
