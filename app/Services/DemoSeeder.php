@@ -5,6 +5,7 @@ namespace App\Services;
 
 use App\Core\Audit;
 use App\Core\Db;
+use App\Core\Policy;
 use App\Core\Storage;
 use App\Core\Str;
 use App\Models\Article;
@@ -19,6 +20,15 @@ use App\Models\Report;
 use App\Models\ServiceRequest;
 use App\Models\Tribute;
 use App\Models\User;
+use App\Services\ArchiveService;
+use App\Services\ArchiveStorageService;
+use App\Services\ExhibitionService;
+use App\Services\FamilyPersonService;
+use App\Services\FamilyService;
+use App\Services\FamilyTimelineService;
+use App\Services\GenealogyService;
+use App\Services\HeirloomService;
+use App\Services\StorageQuotaService;
 
 final class DemoSeeder
 {
@@ -157,18 +167,282 @@ final class DemoSeeder
         ServiceRequest::create($claimantId, $memorialId, '王远', 'claimant@example.com', 'photo_restore', '家中有几张 1970 年代的老照片，希望修复后用于家族档案整理。');
         DataRequest::create($demoId, $memorialId, 'export', '希望导出纪念馆当前的文字与照片清单，用于家庭备份。');
 
+        $familyWorkspaceId = self::seedFamilyWorkspace($demoId, $familyId, $claimantId, $memorialId);
+
         Audit::log('seed.demo', 'memorial', $memorialId);
 
         return [
             'skipped' => false,
             'message' => '演示数据已创建',
             'memorial_id' => $memorialId,
+            'family_id' => $familyWorkspaceId > 0 ? $familyWorkspaceId : null,
+            'family_url' => $familyWorkspaceId > 0 ? '/families/' . $familyWorkspaceId : null,
             'users' => [
                 'demo@example.com' => self::DEMO_PASSWORD,
                 'family@example.com' => self::DEMO_PASSWORD,
                 'claimant@example.com' => self::DEMO_PASSWORD,
             ],
         ];
+    }
+
+    /**
+     * 演示家族空间：张氏家族（人物谱系、关系、支系、大事记、档案、传家宝、数字展馆）。
+     * 林晚（demo@example.com）为负责人，张宁为管理员，王远为普通成员。
+     * 返回新建家族 ID；家族已存在时跳过并返回 0。
+     */
+    private static function seedFamilyWorkspace(int $ownerUserId, int $familyUserId, int $claimantUserId, int $memorialId): int
+    {
+        if ((int) Db::value('SELECT COUNT(*) FROM families WHERE slug = ?', ['zhang-family']) > 0) {
+            return 0;
+        }
+        $owner = User::find($ownerUserId);
+        if ($owner === null) {
+            throw new \RuntimeException('演示家族负责人不存在');
+        }
+
+        // 说明：Db::transaction 不支持嵌套，而 FamilyService/GenealogyService 等内部已各自开事务，
+        // 因此这里不额外套外层事务；失败时统一补偿（删除该家族，级联清理成员/人物/档案等从属数据），
+        // 避免留下半截演示数据。档案文件本身不进入本清理范围（与档案删除的保留策略一致）。
+        try {
+            $familyId = self::buildFamilyWorkspace($owner, $ownerUserId, $familyUserId, $claimantUserId, $memorialId);
+        } catch (\Throwable $e) {
+            $stale = (int) Db::value('SELECT id FROM families WHERE slug = ? LIMIT 1', ['zhang-family']);
+            if ($stale > 0) {
+                self::removeWorkspace($stale);
+            }
+            Policy::clearCache();
+            throw $e;
+        }
+
+        Audit::log('seed.demo.family', 'family', $familyId, ['slug' => 'zhang-family'], $ownerUserId);
+        return $familyId;
+    }
+
+    /**
+     * 补偿清理演示家族：family_branches 的自引用外键在级联删除时会触发约束错误，
+     * 且 archives 外键为 RESTRICT，因此先按依赖顺序显式清理，再删除家族本身。
+     */
+    private static function removeWorkspace(int $familyId): void
+    {
+        Db::query(
+            'DELETE apl FROM archive_person_links apl INNER JOIN archives a ON a.id = apl.archive_id WHERE a.family_id = ?',
+            [$familyId]
+        );
+        Db::query(
+            'DELETE l FROM archive_tag_links l INNER JOIN archives a ON a.id = l.archive_id WHERE a.family_id = ?',
+            [$familyId]
+        );
+        Db::query('DELETE FROM archive_files WHERE archive_id IN (SELECT id FROM archives WHERE family_id = ?)', [$familyId]);
+        Db::query('DELETE FROM archives WHERE family_id = ?', [$familyId]);
+        Db::query('DELETE FROM family_branches WHERE family_id = ?', [$familyId]);
+        Db::query('DELETE FROM families WHERE id = ?', [$familyId]);
+    }
+
+    /** 演示家族空间的构建步骤（被 seedFamilyWorkspace 调用，失败时由调用方补偿清理）。 */
+    private static function buildFamilyWorkspace(array $owner, int $ownerUserId, int $familyUserId, int $claimantUserId, int $memorialId): int
+    {
+        $familyId = FamilyService::create($owner, '张氏家族', 'zhang-family', [
+            'surname' => '张',
+            'description' => '苏州平江路一支。三代人往来于苏州与西北之间，家中留有大量手写家谱、信札与旧物。',
+            'origin_place' => '江苏苏州',
+            'privacy' => 'private',
+        ]);
+
+        // 负责人由 FamilyService::create 写入；协作者直写 family_members（角色只能由服务流程写入）。
+        Db::insert('family_members', [
+            'family_id' => $familyId,
+            'user_id' => $familyUserId,
+            'role' => 'admin',
+            'status' => 'active',
+            'joined_at' => date('Y-m-d H:i:s', strtotime('-30 days')),
+            'invited_by' => $ownerUserId,
+        ]);
+        Db::insert('family_members', [
+            'family_id' => $familyId,
+            'user_id' => $claimantUserId,
+            'role' => 'member',
+            'status' => 'active',
+            'joined_at' => date('Y-m-d H:i:s', strtotime('-20 days')),
+            'invited_by' => $ownerUserId,
+        ]);
+
+        // 人物谱系：祖孙三代。活人资料必须保持私密；逝者可设为家族内可见。
+        $persons = [
+            'dechang' => ['name' => '张德昌', 'gender' => 'male', 'birth_date' => '1910-05-02', 'death_date' => '1980-12-19', 'birth_place' => '江苏苏州', 'death_place' => '江苏苏州', 'is_deceased' => 1, 'privacy' => 'family', 'biography' => '张明远之父，早年在苏州做木器手艺，晚年迁居城郊。'],
+            'mingyuan' => ['name' => '张明远', 'gender' => 'male', 'birth_date' => '1942-03-12', 'death_date' => '2023-11-08', 'birth_place' => '江苏苏州', 'death_place' => '江苏苏州', 'is_deceased' => 1, 'privacy' => 'family', 'biography' => '中学物理教师，晚年整理家谱，留下大量手写笔记。'],
+            'xiulan' => ['name' => '王秀兰', 'gender' => 'female', 'birth_date' => '1945-08-21', 'death_date' => null, 'birth_place' => '江苏无锡', 'death_place' => null, 'is_deceased' => 0, 'privacy' => 'private', 'biography' => '张明远之妻，退休前在苏州一所小学任教。'],
+            'ning' => ['name' => '张宁', 'gender' => 'male', 'birth_date' => '1972-04-16', 'death_date' => null, 'birth_place' => '甘肃兰州', 'death_place' => null, 'is_deceased' => 0, 'privacy' => 'private', 'biography' => '张明远之子，现居苏州，负责整理父亲的备课本与旧信。'],
+            'wan' => ['name' => '林晚', 'gender' => 'female', 'birth_date' => '1978-09-03', 'death_date' => null, 'birth_place' => '江苏苏州', 'death_place' => null, 'is_deceased' => 0, 'privacy' => 'private', 'biography' => '张明远之女，纪念馆的维护者，长期整理家族数字档案。'],
+        ];
+        $personIds = [];
+        foreach ($persons as $key => $data) {
+            $personIds[$key] = FamilyPersonService::create($owner, $familyId, $data);
+        }
+
+        // 张明远人物档案关联已有纪念馆。
+        FamilyPersonService::linkMemorial($owner, $familyId, $personIds['mingyuan'], $memorialId, '之子张宁、之女林晚共同维护的纪念馆');
+
+        // 关系候选提交后走审核确认，避免绕过人工复核流程。
+        $relations = [
+            ['mingyuan', 'dechang', 'child', '张德昌之子'],
+            ['mingyuan', 'xiulan', 'spouse', '夫妻'],
+            ['mingyuan', 'ning', 'parent', '父子'],
+            ['mingyuan', 'wan', 'parent', '父女'],
+            ['xiulan', 'ning', 'parent', '母子'],
+        ];
+        foreach ($relations as $relation) {
+            $relationId = GenealogyService::submit(
+                $owner,
+                $familyId,
+                $personIds[$relation[0]],
+                $personIds[$relation[1]],
+                $relation[2],
+                $relation[3]
+            );
+            GenealogyService::review($owner, $familyId, $relationId, 'confirmed');
+        }
+
+        // 支系：平江路本支下分长房、次房。
+        $mainBranch = GenealogyService::createBranch($owner, $familyId, '平江路本支', null);
+        $elderBranch = GenealogyService::createBranch($owner, $familyId, '长房（张宁一支）', $mainBranch);
+        GenealogyService::createBranch($owner, $familyId, '次房（林晚一支）', $mainBranch);
+        GenealogyService::assignBranch($owner, $familyId, $personIds['ning'], $elderBranch);
+
+        // 家族大事记：迁居、修谱、诞辰。私密家族只有成员能读到 public 事件，故可安全用于展馆。
+        $migrationEvent = FamilyTimelineService::create($owner, $familyId, [
+            'title' => '迁居苏州平江路',
+            'event_date' => '1951-10-02',
+            'event_type' => 'migration',
+            'location' => '江苏苏州',
+            'description' => '张德昌带着全家搬到平江路老宅，此后三代人在此居住。',
+            'privacy' => 'public',
+            'person_ids' => [$personIds['dechang'], $personIds['mingyuan']],
+        ]);
+        FamilyTimelineService::create($owner, $familyId, [
+            'title' => '张明远赴西北工作',
+            'event_date' => '1965-08-01',
+            'event_type' => 'migration',
+            'location' => '甘肃兰州',
+            'description' => '大学毕业后响应号召赴西北从事技术工作，张宁在此期间出生。',
+            'privacy' => 'family',
+            'person_ids' => [$personIds['mingyuan'], $personIds['ning']],
+        ]);
+        $birthdayEvent = FamilyTimelineService::create($owner, $familyId, [
+            'title' => '张明远八十诞辰纪念',
+            'event_date' => '2022-03-12',
+            'event_type' => 'birthday',
+            'location' => '江苏苏州',
+            'description' => '家人围坐一起，父亲讲了很久他自己的父亲与平江路老宅的往事。',
+            'privacy' => 'public',
+            'person_ids' => [$personIds['mingyuan']],
+        ]);
+        FamilyTimelineService::create($owner, $familyId, [
+            'title' => '第三次续修家谱',
+            'event_date' => '2023-04-05',
+            'event_type' => 'genealogy',
+            'location' => '江苏苏州',
+            'description' => '张宁与林晚根据父亲遗留的手写笔记，重新核对了三代人的生卒与迁徙记录。',
+            'privacy' => 'family',
+        ]);
+
+        // 数字档案：私密家族内使用 family 可见性，成员（含负责人）可查看与下载。
+        $photoArchiveId = ArchiveService::create($owner, $familyId, [
+            'title' => '平江路老宅门前合影',
+            'description' => '1968 年春节，张德昌一家在老宅门前拍的合影，后排左起为张明远与王秀兰。',
+            'archive_type' => 'photo',
+            'event_date' => '1968-01-30',
+            'location' => '江苏苏州',
+            'privacy' => 'family',
+        ]);
+        self::attachArchiveFile($owner, $photoArchiveId, self::makeImage('demo-family-courtyard.jpg', [206, 198, 180], [110, 102, 90]));
+        ArchiveService::linkPerson($owner, $photoArchiveId, $personIds['dechang'], 'subject');
+        ArchiveService::linkPerson($owner, $photoArchiveId, $personIds['mingyuan'], 'mentioned');
+        ArchiveService::addTag($owner, $photoArchiveId, '老照片');
+        ArchiveService::addTag($owner, $photoArchiveId, '春节');
+
+        $letterArchiveId = ArchiveService::create($owner, $familyId, [
+            'title' => '张明远家书手稿（1972）',
+            'description' => '在西北工作期间写给父亲的几封家书，提到张宁出生与兰州的冬天。',
+            'archive_type' => 'letter',
+            'event_date' => '1972-05-18',
+            'location' => '甘肃兰州',
+            'privacy' => 'family',
+        ]);
+        self::attachArchiveFile($owner, $letterArchiveId, self::makeImage('demo-family-letter.jpg', [221, 212, 195], [140, 126, 108]));
+        ArchiveService::linkPerson($owner, $letterArchiveId, $personIds['mingyuan'], 'author');
+        ArchiveService::addTag($owner, $letterArchiveId, '家书');
+
+        // 传家宝：关联到合影档案，形成“实物—档案—人物”的闭环。
+        HeirloomService::create($owner, $familyId, [
+            'name' => '铜壳怀表',
+            'era_label' => '约 1930 年代',
+            'material' => '黄铜、玻璃',
+            'dimensions' => '直径约 5 厘米',
+            'current_custodian' => '张宁',
+            'provenance' => '张德昌年轻时置办，后传给张明远，现由张宁保管。',
+            'story' => '表盖内侧刻着一行小字“守时守心”。父亲说这是爷爷对家里每个人的要求，也是他教书四十年的写照。',
+            'privacy' => 'family',
+            'archive_id' => $photoArchiveId,
+        ]);
+
+        // 数字展馆：公开档案 + 公开事件，发布后小程序展馆页可直接列出。
+        $exhibitionId = ExhibitionService::create($owner, $familyId, [
+            'title' => '平江路的记忆',
+            'description' => '从一张老照片、一次诞辰聚会出发，回看张氏家族在苏州的三代生活。',
+            'privacy' => 'public',
+            'theme' => 'ink',
+        ]);
+        ExhibitionService::addItem($owner, $exhibitionId, 'event', $migrationEvent, [
+            'section' => '旧影',
+            'sort_order' => 0,
+            'caption' => '1951 年，爷爷带着全家搬进平江路老宅。',
+        ]);
+        ExhibitionService::addItem($owner, $exhibitionId, 'event', $birthdayEvent, [
+            'section' => '往事',
+            'sort_order' => 1,
+            'caption' => '父亲的八十岁生日，我们第一次认真听他讲家族的故事。',
+        ]);
+        ExhibitionService::publish($owner, $exhibitionId);
+
+        // 家族空间已产生真实档案文件，刷新配额占用（容量由家族负责人套餐计费）。
+        StorageQuotaService::getQuota('family', $familyId);
+
+        return $familyId;
+    }
+
+    /**
+     * 通过统一档案存储服务写入演示文件。
+     * CLI 下无法构造 is_uploaded_file 为真的 $_FILES，因此走同一服务的“已落盘临时文件”入口
+     * （ArchiveStorageService::storeFromPath），MIME 校验、SHA-256、容量预留与 archive_files
+     * 元数据仍然全部真实生效。源文件按归档规则被移动，故先复制一份再提交。
+     *
+     * @param array<string,mixed> $user
+     * @param array{disk_path:string,original_name:string,mime:string,size_bytes:int,kind:string} $image
+     */
+    private static function attachArchiveFile(array $user, int $archiveId, array $image): int
+    {
+        $source = Storage::absolute($image['disk_path']);
+        if ($source === null) {
+            throw new \RuntimeException('演示档案图片不可访问');
+        }
+        $temp = tempnam(sys_get_temp_dir(), 'yxt-demo-');
+        if ($temp === false || !copy($source, $temp)) {
+            throw new \RuntimeException('无法准备演示档案文件');
+        }
+        try {
+            $stored = ArchiveStorageService::storeFromPath(
+                $user,
+                $archiveId,
+                $temp,
+                $image['original_name'],
+                'demo:archive:' . $archiveId
+            );
+        } finally {
+            if (is_file($temp)) {
+                @unlink($temp);
+            }
+        }
+        return (int) ($stored['id'] ?? 0);
     }
 
     private static function user(string $email, string $password, string $name): int

@@ -283,7 +283,10 @@ final class Policy
             if ($privacy === 'family') {
                 return $role !== null;
             }
-            return $privacy === 'public' && ($family['privacy'] ?? '') === 'public';
+            // public 档案=对外也可见：家族成员对本家族 public 档案始终可见；
+            // 非成员仅在所属家族同样 public 时才可见（private 家族的 public 档案不对外开放，
+            // 但绝不能反过来连同家族 owner 一起隐藏）。
+            return $privacy === 'public' && ($role !== null || ($family['privacy'] ?? '') === 'public');
         }
 
         // 活人资料默认私密；争议资料仅管理员可见。

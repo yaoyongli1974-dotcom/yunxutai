@@ -1,8 +1,8 @@
 # 云叙台小程序（开发参考骨架）
 
-这是 `/api/v1` 的最小客户端：登录、纪念馆列表、纪念馆详情（祭奠/留言）与馆主成员管理。用于说明如何对接服务端，完整接口文档见 [../docs/api.md](../docs/api.md)。
+这是 `/api/v1` 的客户端：覆盖纪念馆、家族、谱系、档案、时间轴、展馆、AI 工坊、通知、事务中心等 25 个页面。完整接口文档见 [../docs/api.md](../docs/api.md)。
 
-完整接口文档见 [../docs/api.md](../docs/api.md)。
+演示数据：`php bin/install.php --fresh --demo` 会创建一个纪念馆**和一个完整家族工作区**（张氏家族：人物谱系、关系、支系、大事记、档案、传家宝、已发布展馆）。用 `demo@example.com` / `Demo@123456` 登录即可在家族页看到真实数据。
 
 ## 快速运行
 
@@ -37,13 +37,26 @@ miniprogram/
   utils/api.js                     // 按端点一一对应的方法
   utils/media.js                   // 签名相对路径补 BASE_URL（不缓存）
   pages/login/                     // 登录页（邮箱密码 + 微信登录）
-  pages/memorials/list             // 纪念馆列表：公开馆 + 我管理的 + 新建入口（可未登录浏览）
-  pages/memorial/detail            // 纪念馆详情：生平/影像/祭奠/留言簿/文章与举报入口
-  pages/article/view               // 纪念文章阅读（rich-text 渲染服务端 content_html）
-  pages/manage/create              // 新建纪念馆（私密草稿）
-  pages/manage/members             // 成员与邀请管理（仅馆主）
-  pages/report/report              // 投诉与举报（活人被祭拜等紧急场景）
-  pages/account/account            // 个人中心：用户信息/成员馆/退出登录
+  pages/memorials/list             // 纪念馆列表（tabBar：纪念馆）
+  pages/families/list              // 家族列表（tabBar：家族）
+  pages/account/account            // 个人中心（tabBar：我的）
+  pages/memorial/detail            // 纪念馆详情：生平/影像/祭奠/留言/文章/举报
+  pages/article/view               // 纪念文章阅读（rich-text）
+  pages/manage/*                   // 馆内管理：新建/编辑/生平/文章/成员
+  pages/report/report              // 投诉与举报
+  pages/families/detail            // 家族详情（导航中枢：人物/档案/谱系/时间线/展馆/AI/工具/纪念日）
+  pages/persons/list               // 家族人物档案（含软删除/恢复）
+  pages/genealogy/index            // 家族谱系与支系
+  pages/archives/list              // 数字档案（版本回滚/归档恢复/批量）
+  pages/timeline/list              // 家族时间线事件
+  pages/exhibitions/list           // 数字展览（章节/展品/发布/下线）
+  pages/ai/workflow                // AI 工坊（工作流/口述会话）
+  pages/family-tools/index         // 称谓/检索/记忆胶囊/传家宝
+  pages/anniversaries/index        // 农历忌日与节气提醒
+  pages/notifications/list         // 通知中心
+  pages/todos/index                // 事务中心（待办）
+  pages/invitations/accept         // 邀请接受
+  pages/voice-note/record          // 语音口述录制
 ```
 
 ## 页面说明

@@ -4414,6 +4414,9 @@ require __DIR__ . '/integration/v310_doctor_schedule_test.php';
 echo "\n[v3.1 Batch 2/4 全文检索与支付收敛]\n";
 require __DIR__ . '/integration/v310_search_payment_test.php';
 
+echo "\n[v3.1 私密家族公开档案可见性修复]\n";
+require __DIR__ . '/integration/v310_archive_visibility_test.php';
+
 echo "\n========== 结果 ==========\n";
 echo "通过：{$passed}，失败：{$failed}\n";
 if ($failed > 0) {
