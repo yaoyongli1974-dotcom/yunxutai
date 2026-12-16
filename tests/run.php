@@ -4420,6 +4420,9 @@ require __DIR__ . '/integration/v310_archive_visibility_test.php';
 echo "\n[v3.2 阶段1 人物主数据闭环、搜索权限与年份过滤]\n";
 require __DIR__ . '/integration/v320_stage1_test.php';
 
+echo "\n[v3.2 阶段2 个人数字记忆中心与统一工作台]\n";
+require __DIR__ . '/integration/v320_workbench_test.php';
+
 echo "\n========== 结果 ==========\n";
 echo "通过：{$passed}，失败：{$failed}\n";
 if ($failed > 0) {

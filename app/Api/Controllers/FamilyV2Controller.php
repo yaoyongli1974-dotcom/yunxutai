@@ -23,6 +23,7 @@ use App\Services\FamilyTimelineService;
 use App\Services\GenealogyService;
 use App\Services\MemoryCollectionService;
 use App\Services\NotificationService;
+use App\Services\WorkbenchService;
 
 /**
  * 云叙台 2.0 家族业务 API。
@@ -915,102 +916,35 @@ final class FamilyV2Controller extends BaseController
      */
     public function todos(Request $request): Response
     {
-        $user = $this->user();
-        $userId = (int) $user['id'];
+        return Api::ok(WorkbenchService::todos($this->user()));
+    }
 
-        // 我作为 owner/admin 的 active 家族：待审关系与待审记忆投稿（限我为馆主/管理员的纪念馆）。
-        $managedFamilies = [];
-        foreach (FamilyService::forUser($user) as $family) {
-            $role = (string) ($family['member_role'] ?? '');
-            if (in_array($role, ['owner', 'admin'], true)) {
-                $managedFamilies[(int) $family['id']] = (string) $family['name'];
-            }
-        }
+    public function overview(Request $request): Response
+    {
+        return Api::ok(WorkbenchService::overview($this->user()));
+    }
 
-        $pendingRelationships = [];
-        $pendingSubmissions = [];
-        if ($managedFamilies !== []) {
-            $familyIds = array_keys($managedFamilies);
-            $placeholders = implode(',', array_fill(0, count($familyIds), '?'));
-            $relRows = Db::fetchAll(
-                "SELECT r.id, r.family_id, r.relationship_type, r.status, a.name AS person_a_name, b.name AS person_b_name
-                 FROM person_relationships r
-                 LEFT JOIN family_persons a ON a.id = r.person_a_id
-                 LEFT JOIN family_persons b ON b.id = r.person_b_id
-                 WHERE r.family_id IN ($placeholders) AND r.status = 'pending'
-                 ORDER BY r.id DESC LIMIT 50",
-                $familyIds
-            );
-            foreach ($relRows as $row) {
-                $pendingRelationships[] = [
-                    'id' => (int) $row['id'],
-                    'family_id' => (int) $row['family_id'],
-                    'family_name' => $managedFamilies[(int) $row['family_id']] ?? '',
-                    'relationship_type' => (string) $row['relationship_type'],
-                    'person_a_name' => (string) ($row['person_a_name'] ?? ''),
-                    'person_b_name' => (string) ($row['person_b_name'] ?? ''),
-                ];
-            }
-
-            $memorialRows = Db::fetchAll(
-                "SELECT m.id, m.title, m.family_id FROM memorials m
-                 WHERE m.family_id IN ($placeholders) AND m.status = 'active' ORDER BY m.id DESC LIMIT 50",
-                $familyIds
-            );
-            foreach ($memorialRows as $memorial) {
-                foreach (MemoryCollectionService::submissionsForMemorial((int) $memorial['id'], 'pending') as $sub) {
-                    $pendingSubmissions[] = [
-                        'id' => (int) $sub['id'],
-                        'memorial_id' => (int) $memorial['id'],
-                        'memorial_title' => (string) $memorial['title'],
-                        'family_name' => $managedFamilies[(int) $memorial['family_id']] ?? '',
-                        'title' => (string) ($sub['title'] ?? ''),
-                        'contributor_name' => (string) ($sub['contributor_name'] ?? ''),
-                    ];
-                }
-            }
-        }
-
-        // 待我接受的家族邀请（按登录邮箱匹配；family_invitations 仅有 email 一列）。
-        $email = strtolower(trim((string) ($user['email'] ?? '')));
-        $invites = $email === '' ? [] : Db::fetchAll(
-            "SELECT i.id, i.family_id, i.role, f.name AS family_name
-             FROM family_invitations i JOIN families f ON f.id = i.family_id
-             WHERE i.status = 'pending' AND i.email <> '' AND LOWER(i.email) = ?
-             ORDER BY i.id DESC LIMIT 50",
-            [$email]
-        );
-        $pendingInvitations = array_map(static fn (array $row): array => [
-            'id' => (int) $row['id'],
-            'family_id' => (int) $row['family_id'],
-            'family_name' => (string) $row['family_name'],
-            'role' => (string) $row['role'],
-        ], $invites);
-
-        // 我可恢复的草稿/停用纪念馆（我作为 owner 的 draft 馆）。
-        $draftMemorials = [];
-        foreach (Memorial::forUser($userId) as $memorial) {
-            if ((string) ($memorial['status'] ?? '') === 'draft') {
-                $draftMemorials[] = [
-                    'id' => (int) $memorial['id'],
-                    'slug' => (string) ($memorial['slug'] ?? ''),
-                    'title' => (string) ($memorial['title'] ?? ''),
-                ];
-            }
-        }
-
+    public function memory(Request $request): Response
+    {
+        $limit = max(1, min(100, Input::int($request, 'limit', 20)));
         return Api::ok([
-            'pending_relationships' => $pendingRelationships,
-            'pending_submissions' => $pendingSubmissions,
-            'pending_invitations' => $pendingInvitations,
-            'draft_memorials' => $draftMemorials,
-            'counts' => [
-                'pending_relationships' => count($pendingRelationships),
-                'pending_submissions' => count($pendingSubmissions),
-                'pending_invitations' => count($pendingInvitations),
-                'draft_memorials' => count($draftMemorials),
-                'total' => count($pendingRelationships) + count($pendingSubmissions) + count($pendingInvitations) + count($draftMemorials),
-            ],
+            'items' => WorkbenchService::myMemory($this->user(), $limit),
+        ]);
+    }
+
+    public function myArchives(Request $request): Response
+    {
+        $limit = max(1, min(100, Input::int($request, 'limit', 20)));
+        return Api::ok([
+            'items' => WorkbenchService::myArchives($this->user(), $limit),
+        ]);
+    }
+
+    public function myAiTasks(Request $request): Response
+    {
+        $limit = max(1, min(100, Input::int($request, 'limit', 20)));
+        return Api::ok([
+            'items' => WorkbenchService::myAiWork($this->user(), $limit),
         ]);
     }
 

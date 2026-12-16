@@ -2,12 +2,152 @@
     <div class="shell">
         <header class="dash-head">
             <div>
-                <p class="eyebrow">我的纪念馆</p>
-                <h1><?= e($user['display_name']) ?>，你在这里保管着 <?= count($memorials) ?> 座纪念馆</h1>
-                <p class="dash-head__greet">每一座馆都可由家人共同维护。右侧标示角色：馆主可整体管理，协作者可编辑内容，亲友可浏览私密馆。</p>
+                <p class="eyebrow">个人数字记忆中心</p>
+                <h1><?= e($user['display_name']) ?>，你在这里保管着 <?= count($memorials) ?> 座纪念馆、<?= count($families ?? []) ?> 个家族空间</h1>
+                <p class="dash-head__greet">从个人工作台进入我的记忆、家族、纪念馆、档案、待办与 AI 工作；所有统计与列表都只包含你有权查看的资料。</p>
             </div>
             <a class="button" href="<?= e(url('/manage/memorials/new')) ?>">为亲人创建纪念馆</a>
         </header>
+
+        <section class="section--tight" aria-label="个人概览">
+            <div class="grid grid--3">
+                <article class="card">
+                    <p class="eyebrow">我的记忆</p>
+                    <h2 style="margin-top:0;"><?= (int) ($stats['memories'] ?? 0) ?></h2>
+                    <p class="small muted" style="margin-bottom:0;">人物 <?= (int) ($stats['persons'] ?? 0) ?> · 档案 <?= (int) ($stats['archives'] ?? 0) ?> · 事件 <?= (int) ($stats['events'] ?? 0) ?> · 器物 <?= (int) ($stats['heirlooms'] ?? 0) ?></p>
+                </article>
+                <article class="card">
+                    <p class="eyebrow">我的家族 / 纪念馆</p>
+                    <h2 style="margin-top:0;"><?= (int) ($stats['families'] ?? 0) ?> / <?= (int) ($stats['memorials'] ?? 0) ?></h2>
+                    <p class="small muted" style="margin-bottom:0;"><a class="text-link" href="<?= e(url('/families')) ?>">进入家族空间</a></p>
+                </article>
+                <article class="card">
+                    <p class="eyebrow">我的待办 / AI 工作</p>
+                    <h2 style="margin-top:0;"><?= (int) ($stats['todos'] ?? 0) ?> / <?= (int) ($stats['ai_tasks'] ?? 0) ?></h2>
+                    <p class="small muted" style="margin-bottom:0;"><a class="text-link" href="<?= e(url('/notifications')) ?>">未读通知 <?= (int) ($stats['unread_notifications'] ?? 0) ?> 条</a></p>
+                </article>
+            </div>
+        </section>
+
+        <hr class="divider">
+        <section style="margin-bottom:2rem;" aria-label="我的记忆">
+            <div class="section-heading section-heading--row" style="margin-bottom:1rem;">
+                <div>
+                    <p class="eyebrow">我的记忆</p>
+                    <h2 style="font-size:1.3rem;margin-bottom:0.2rem;">我创建或参与整理的资料</h2>
+                </div>
+                <a class="text-link" href="<?= e(url('/families')) ?>">从家族继续整理</a>
+            </div>
+            <?php if (($memoryItems ?? []) === []): ?>
+                <div class="notice-card"><p style="margin:0;">还没有由你创建的记忆条目。可进入家族空间补充人物、上传档案或记录口述历史。</p></div>
+            <?php else: ?>
+                <div class="grid grid--3">
+                    <?php foreach ($memoryItems as $item): ?>
+                        <article class="card">
+                            <p class="eyebrow" style="margin-bottom:0.25rem;"><?= e(match ((string) $item['type']) {
+                                'person' => '人物', 'archive' => '档案', 'event' => '历史事件',
+                                'heirloom' => '传家宝', 'exhibition' => '数字展馆', 'oral' => '口述历史', default => '记忆',
+                            }) ?> · <?= e((string) ($item['family_name'] ?? '')) ?></p>
+                            <h3 style="margin-top:0;font-size:1.05rem;"><a href="<?= e(url((string) $item['url'])) ?>" style="text-decoration:none;color:inherit;"><?= e((string) $item['title']) ?></a></h3>
+                            <?php if ((string) ($item['excerpt'] ?? '') !== ''): ?><p class="small muted"><?= e((string) $item['excerpt']) ?></p><?php endif; ?>
+                            <p class="small muted" style="margin-bottom:0;"><?= e((string) ($item['date'] ?? '')) ?></p>
+                        </article>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
+        </section>
+
+        <hr class="divider">
+        <section style="margin-bottom:2rem;" aria-label="我的待办">
+            <div class="section-heading section-heading--row" style="margin-bottom:1rem;">
+                <div>
+                    <p class="eyebrow">我的待办</p>
+                    <h2 style="font-size:1.3rem;margin-bottom:0.2rem;">需要我处理的事项</h2>
+                </div>
+                <span class="chip">共 <?= (int) (($todos['counts']['total'] ?? 0)) ?> 项</span>
+            </div>
+            <?php if ((int) ($todos['counts']['total'] ?? 0) === 0): ?>
+                <div class="notice-card"><p style="margin:0;">当前没有待处理事项。可以继续整理家族资料或查看 AI 工作。</p></div>
+            <?php else: ?>
+                <div class="grid grid--3">
+                    <?php
+                    $todoCards = [];
+                    foreach (($todos['merge_candidates'] ?? []) as $row) {
+                        $todoCards[] = ['重复人物候选', $row['person_name'] . ' / ' . $row['candidate_name'], $row['family_name'], '/families/' . (int) $row['family_id'] . '/persons/merge'];
+                    }
+                    foreach (($todos['pending_relationships'] ?? []) as $row) {
+                        $todoCards[] = ['待审人物关系', $row['person_a_name'] . ' ↔ ' . $row['person_b_name'], $row['family_name'], '/families/' . (int) $row['family_id'] . '/genealogy'];
+                    }
+                    foreach (($todos['pending_facts'] ?? []) as $row) {
+                        $todoCards[] = ['AI 事实待确认', $row['fact_content'], $row['family_name'], '/families/' . (int) $row['family_id'] . '/ai'];
+                    }
+                    foreach (($todos['pending_archive_deletions'] ?? []) as $row) {
+                        $todoCards[] = ['档案删除待审批', $row['title'], $row['family_name'], '/families/' . (int) $row['family_id'] . '/archives'];
+                    }
+                    foreach (($todos['pending_submissions'] ?? []) as $row) {
+                        $todoCards[] = ['记忆投稿待审核', $row['title'], $row['family_name'] ?: $row['memorial_title'], '/manage/memorials/' . (int) $row['memorial_id'] . '/submissions'];
+                    }
+                    foreach (($todos['pending_invitations'] ?? []) as $row) {
+                        $todoCards[] = ['家族邀请待接受', $row['family_name'] . '（' . $row['role'] . '）', '家族邀请', '/families'];
+                    }
+                    foreach (($todos['draft_memorials'] ?? []) as $row) {
+                        $todoCards[] = ['草稿纪念馆', $row['title'], '纪念馆', '/manage/memorials/' . (int) $row['id']];
+                    }
+                    ?>
+                    <?php foreach (array_slice($todoCards, 0, 9) as $card): ?>
+                        <article class="card">
+                            <p class="eyebrow" style="margin-bottom:0.25rem;"><?= e($card[0]) ?> · <?= e($card[2]) ?></p>
+                            <h3 style="margin-top:0;font-size:1.05rem;"><a href="<?= e(url($card[3])) ?>" style="text-decoration:none;color:inherit;"><?= e(mb_substr((string) $card[1], 0, 60)) ?></a></h3>
+                        </article>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
+        </section>
+
+        <hr class="divider">
+        <section style="margin-bottom:2rem;" aria-label="我的档案与 AI 工作">
+            <div class="section-heading section-heading--row" style="margin-bottom:1rem;">
+                <div>
+                    <p class="eyebrow">我的档案</p>
+                    <h2 style="font-size:1.3rem;margin-bottom:0.2rem;">最近可访问的数字档案</h2>
+                </div>
+            </div>
+            <?php if (($workbenchArchives ?? []) === []): ?>
+                <div class="notice-card"><p style="margin:0;">还没有可访问的档案。进入家族档案馆即可上传照片、文献与音视频。</p></div>
+            <?php else: ?>
+                <table class="table"><thead><tr><th>档案</th><th>家族</th><th>隐私</th><th>状态</th></tr></thead><tbody>
+                <?php foreach ($workbenchArchives as $archive): ?>
+                    <tr>
+                        <td><a class="text-link" href="<?= e(url('/archives/' . (int) $archive['id'])) ?>"><?= e((string) $archive['title']) ?></a></td>
+                        <td><?= e((string) ($archive['family_name'] ?? '')) ?></td>
+                        <td><?= e((string) ($archive['privacy'] ?? '')) ?></td>
+                        <td><?= e((string) ($archive['status'] ?? '')) ?></td>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody></table>
+            <?php endif; ?>
+
+            <div class="section-heading section-heading--row" style="margin:2rem 0 1rem;">
+                <div>
+                    <p class="eyebrow">我的 AI 工作</p>
+                    <h2 style="font-size:1.3rem;margin-bottom:0.2rem;">AI 记忆工坊任务</h2>
+                </div>
+            </div>
+            <?php if (($aiTasks ?? []) === []): ?>
+                <div class="notice-card"><p style="margin:0;">还没有 AI 任务。可在家族 AI 工坊中从档案或文字创建整理任务。</p></div>
+            <?php else: ?>
+                <table class="table"><thead><tr><th>任务</th><th>家族</th><th>状态</th><th>创建时间</th></tr></thead><tbody>
+                <?php foreach ($aiTasks as $task): ?>
+                    <tr>
+                        <td><a class="text-link" href="<?= e(url('/families/' . (int) $task['family_id'] . '/ai')) ?>"><?= e((string) ($task['workflow_type'] ?? '')) ?> #<?= (int) ($task['id'] ?? 0) ?></a></td>
+                        <td><?= e((string) ($task['family_name'] ?? '')) ?></td>
+                        <td><?= e((string) ($task['status'] ?? '')) ?></td>
+                        <td><?= e((string) ($task['created_at'] ?? '')) ?></td>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody></table>
+            <?php endif; ?>
+        </section>
 
         <?php if ($memorials === []): ?>
             <?php $onboardingKey = 'yxt-onboarding-dismissed-' . (int) ($user['id'] ?? 0); ?>

@@ -7,10 +7,8 @@ use App\Core\Auth;
 use App\Core\Request;
 use App\Core\Response;
 use App\Core\View;
-use App\Models\Memorial;
 use App\Services\AnniversaryReminderService;
-use App\Services\FamilyService;
-use App\Services\NotificationService;
+use App\Services\WorkbenchService;
 
 final class DashboardController
 {
@@ -18,23 +16,25 @@ final class DashboardController
     {
         $user = Auth::user();
         $userId = (int) $user['id'];
-        $memorials = Memorial::forUser($userId);
-        $families = [];
-        $unreadNotifications = 0;
+        $workbench = WorkbenchService::overview($user);
         $upcomingAnniversaries = [];
         try {
-            $families = FamilyService::forUser($user);
-            $unreadNotifications = NotificationService::unreadCount($userId);
             $upcomingAnniversaries = AnniversaryReminderService::upcomingForUser($userId, 45);
         } catch (\Throwable) {
-            // 2.0 表尚未初始化时不阻断纪念馆主流程。
+            $upcomingAnniversaries = [];
         }
 
         return View::render('account/dashboard', [
-            'title' => '我的空间',
-            'memorials' => $memorials,
-            'families' => $families,
-            'unreadNotifications' => $unreadNotifications,
+            'title' => '个人数字记忆中心',
+            'memorials' => $workbench['memorials'],
+            'families' => $workbench['families'],
+            'stats' => $workbench['stats'],
+            'memoryItems' => $workbench['memory_items'],
+            'workbenchArchives' => $workbench['archives'],
+            'aiTasks' => $workbench['ai_tasks'],
+            'todos' => $workbench['todos'],
+            'recentNotifications' => $workbench['notifications'],
+            'unreadNotifications' => (int) ($workbench['stats']['unread_notifications'] ?? 0),
             'upcomingAnniversaries' => $upcomingAnniversaries,
             'user' => $user,
         ]);
