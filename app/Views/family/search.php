@@ -11,6 +11,8 @@ $scopes = [
     'events' => '家族时间轴',
     'oral' => '口述历史',
     'heirlooms' => '传家宝器物',
+    'memorials' => '关联纪念馆',
+    'exhibitions' => '数字展馆',
 ];
 ?>
 <div class="shell" style="padding:2.5rem 0;">
@@ -132,6 +134,34 @@ $scopes = [
                 <p><?= e(mb_substr((string) ($seg['corrected_transcript'] ?: $seg['transcript']), 0, 260)) ?></p>
             </div>
         <?php endforeach; ?>
+    </section>
+    <?php endif; ?>
+
+    <?php if (!empty($result['memorials'])): ?>
+    <section class="card" style="margin-bottom:1rem;">
+        <h2>关联纪念馆（<?= count($result['memorials']) ?>）</h2>
+        <ul>
+        <?php foreach ($result['memorials'] as $m): ?>
+            <li style="margin-bottom:0.4rem;">
+                <a class="text-link" href="<?= e(url('/m/' . $m['slug'])) ?>"><strong><?= e((string) $m['title']) ?></strong></a>
+                <span class="small muted">· <?= e((string) $m['visibility']) ?></span>
+            </li>
+        <?php endforeach; ?>
+        </ul>
+    </section>
+    <?php endif; ?>
+
+    <?php if (!empty($result['exhibitions'])): ?>
+    <section class="card" style="margin-bottom:1rem;">
+        <h2>数字展馆（<?= count($result['exhibitions']) ?>）</h2>
+        <ul>
+        <?php foreach ($result['exhibitions'] as $x): ?>
+            <li style="margin-bottom:0.4rem;">
+                <a class="text-link" href="<?= e(url('/exhibitions/' . (int) $x['id'])) ?>"><strong><?= e((string) $x['title']) ?></strong></a>
+                <span class="small muted">· <?= e((string) $x['privacy']) ?> · <?= e((string) $x['status']) ?></span>
+            </li>
+        <?php endforeach; ?>
+        </ul>
     </section>
     <?php endif; ?>
 

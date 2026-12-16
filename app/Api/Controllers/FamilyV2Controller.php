@@ -23,6 +23,7 @@ use App\Services\FamilyTimelineService;
 use App\Services\GenealogyService;
 use App\Services\MemoryCollectionService;
 use App\Services\NotificationService;
+use App\Services\PersonDetailService;
 use App\Services\WorkbenchService;
 
 /**
@@ -216,7 +217,8 @@ final class FamilyV2Controller extends BaseController
         if ($person === null) {
             throw ApiException::notFound('人物不存在');
         }
-        return Api::ok(['person' => $person]);
+        $extras = $this->call(fn () => PersonDetailService::extras($user, (int) $person['family_id'], (int) $person['id']));
+        return Api::ok(['person' => $person] + $extras);
     }
 
     /** @return array<string,int|string> */
@@ -448,11 +450,18 @@ final class FamilyV2Controller extends BaseController
 
     public function archive(Request $request, string $archiveId): Response
     {
-        $archive = $this->call(fn () => ArchiveService::getVisible($this->user(), $this->id($archiveId)));
+        $user = $this->user();
+        $archive = $this->call(fn () => ArchiveService::getVisible($user, $this->id($archiveId)));
         if ($archive === null) {
             throw ApiException::notFound('档案不存在');
         }
-        return Api::ok(['archive' => $archive, 'files' => ArchiveService::files((int) $archive['id'])]);
+        return Api::ok([
+            'archive' => $archive,
+            'files' => ArchiveService::files((int) $archive['id']),
+            'memorial_links' => ArchiveService::memorialLinks($user, (int) $archive['id']),
+            'event_links' => ArchiveService::eventLinks($user, (int) $archive['id']),
+            'ai_records' => ArchiveService::aiRecords($user, (int) $archive['id']),
+        ]);
     }
 
     /** v2.9 E6-2：移动端编辑档案（名称/说明/类型/日期/地点/隐私等，沿用 Web 端修剪与权限）。 */
@@ -953,6 +962,10 @@ final class FamilyV2Controller extends BaseController
         $data = [];
         foreach (['title', 'topic', 'interviewer', 'interviewee_person_id', 'audio_file_id'] as $key) {
             $data[$key] = Input::string($request, $key);
+        }
+        $data['person_ids'] = Input::get($request, 'person_ids', []);
+        if (is_string($data['person_ids'])) {
+            $data['person_ids'] = array_filter(array_map('intval', explode(',', $data['person_ids'])));
         }
         $sessionId = $this->call(fn () => AiWorkflowService::createOralSession($this->user(), $this->id($id), $data));
         return Api::ok(['id' => $sessionId], 201);

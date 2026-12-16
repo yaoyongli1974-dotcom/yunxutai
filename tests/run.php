@@ -4423,6 +4423,9 @@ require __DIR__ . '/integration/v320_stage1_test.php';
 echo "\n[v3.2 阶段2 个人数字记忆中心与统一工作台]\n";
 require __DIR__ . '/integration/v320_workbench_test.php';
 
+echo "\n[v3.2 阶段3 跨领域数据关联]\n";
+require __DIR__ . '/integration/v320_cross_domain_test.php';
+
 echo "\n========== 结果 ==========\n";
 echo "通过：{$passed}，失败：{$failed}\n";
 if ($failed > 0) {

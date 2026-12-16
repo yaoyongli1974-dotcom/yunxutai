@@ -561,6 +561,133 @@ final class ArchiveService
         );
     }
 
+    /** 关联纪念馆：档案编辑者可将本家族档案关联到同家族（或自己可见的）纪念馆。 */
+    public static function linkMemorial(?array $user, int $archiveId, int $memorialId): void
+    {
+        $archive = self::getVisible($user, $archiveId);
+        if ($archive === null) {
+            throw new HttpException(404, '档案不存在');
+        }
+        $familyId = (int) $archive['family_id'];
+        Policy::require('archive.edit', self::context($familyId), $user);
+        $memorial = Db::fetch("SELECT * FROM memorials WHERE id = ? AND status = 'active' LIMIT 1", [$memorialId]);
+        if ($memorial === null) {
+            throw new HttpException(404, '纪念馆不存在');
+        }
+        $memorialFamily = (int) ($memorial['family_id'] ?? 0);
+        if ($memorialFamily > 0 && $memorialFamily !== $familyId) {
+            throw new HttpException(404, '纪念馆不存在或不属于本家族');
+        }
+        if (!Policy::canView($memorial, $user)) {
+            throw new HttpException(404, '纪念馆不存在或无权访问');
+        }
+        Db::query(
+            'INSERT IGNORE INTO archive_memorial_links (family_id, archive_id, memorial_id, created_by) VALUES (?, ?, ?, ?)',
+            [$familyId, $archiveId, $memorialId, (int) ($user['id'] ?? 0)]
+        );
+        Audit::log('archive.memorial.link', 'archive', $archiveId, ['memorial_id' => $memorialId], (int) ($user['id'] ?? 0));
+    }
+
+    public static function unlinkMemorial(?array $user, int $archiveId, int $memorialId): void
+    {
+        $archive = self::getVisible($user, $archiveId);
+        if ($archive === null) {
+            throw new HttpException(404, '档案不存在');
+        }
+        Policy::require('archive.edit', self::context((int) $archive['family_id']), $user);
+        Db::query('DELETE FROM archive_memorial_links WHERE archive_id = ? AND memorial_id = ?', [$archiveId, $memorialId]);
+        Audit::log('archive.memorial.unlink', 'archive', $archiveId, ['memorial_id' => $memorialId], (int) ($user['id'] ?? 0));
+    }
+
+    /** @return list<array<string,mixed>> 查看者有权查看的关联纪念馆 */
+    public static function memorialLinks(?array $user, int $archiveId): array
+    {
+        $archive = self::getVisible($user, $archiveId);
+        if ($archive === null) {
+            return [];
+        }
+        $rows = Db::fetchAll(
+            'SELECT m.* FROM archive_memorial_links l
+             JOIN memorials m ON m.id = l.memorial_id
+             WHERE l.archive_id = ? AND l.family_id = ? ORDER BY m.id',
+            [$archiveId, (int) $archive['family_id']]
+        );
+        return array_values(array_filter($rows, static fn (array $row): bool => Policy::canView($row, $user)));
+    }
+
+    public static function linkEvent(?array $user, int $archiveId, int $eventId): void
+    {
+        $archive = self::getVisible($user, $archiveId);
+        if ($archive === null) {
+            throw new HttpException(404, '档案不存在');
+        }
+        $familyId = (int) $archive['family_id'];
+        Policy::require('archive.edit', self::context($familyId), $user);
+        $event = Db::fetch(
+            "SELECT id FROM family_events WHERE id = ? AND family_id = ? AND status = 'active' LIMIT 1",
+            [$eventId, $familyId]
+        );
+        if ($event === null) {
+            throw new HttpException(404, '事件不存在或不属于本家族');
+        }
+        Db::query(
+            'INSERT IGNORE INTO archive_event_links (family_id, archive_id, event_id, created_by) VALUES (?, ?, ?, ?)',
+            [$familyId, $archiveId, $eventId, (int) ($user['id'] ?? 0)]
+        );
+        Audit::log('archive.event.link', 'archive', $archiveId, ['event_id' => $eventId], (int) ($user['id'] ?? 0));
+    }
+
+    public static function unlinkEvent(?array $user, int $archiveId, int $eventId): void
+    {
+        $archive = self::getVisible($user, $archiveId);
+        if ($archive === null) {
+            throw new HttpException(404, '档案不存在');
+        }
+        Policy::require('archive.edit', self::context((int) $archive['family_id']), $user);
+        Db::query('DELETE FROM archive_event_links WHERE archive_id = ? AND event_id = ?', [$archiveId, $eventId]);
+        Audit::log('archive.event.unlink', 'archive', $archiveId, ['event_id' => $eventId], (int) ($user['id'] ?? 0));
+    }
+
+    /** @return list<array<string,mixed>> 查看者有权查看的关联历史事件 */
+    public static function eventLinks(?array $user, int $archiveId): array
+    {
+        $archive = self::getVisible($user, $archiveId);
+        if ($archive === null) {
+            return [];
+        }
+        $familyId = (int) $archive['family_id'];
+        $role = Policy::familyRole($familyId, $user === null ? null : (int) $user['id']);
+        return Db::fetchAll(
+            'SELECT e.* FROM archive_event_links l
+             JOIN family_events e ON e.id = l.event_id
+             WHERE l.archive_id = ? AND e.family_id = ? AND (' . Policy::eventVisibilitySql($role, 'e') . ')
+             ORDER BY e.event_date DESC, e.id DESC',
+            [$archiveId, $familyId]
+        );
+    }
+
+    /** @return list<array<string,mixed>> 与该档案相关的 AI/人工整理事实记录（仅家族成员可见）。 */
+    public static function aiRecords(?array $user, int $archiveId): array
+    {
+        $archive = self::getVisible($user, $archiveId);
+        if ($archive === null) {
+            return [];
+        }
+        $familyId = (int) $archive['family_id'];
+        $role = Policy::familyRole($familyId, $user === null ? null : (int) $user['id']);
+        if ($role === null) {
+            return [];
+        }
+        return Db::fetchAll(
+            "SELECT id, fact_type, fact_content, source_type, source_location, source_excerpt,
+                    verification_status, review_status, workflow_id, person_id, created_at
+             FROM memory_facts
+             WHERE family_id = ? AND (source_archive_id = ? OR (source_type = 'archive_ocr' AND source_id = ?))
+             ORDER BY id DESC LIMIT 50",
+            [$familyId, $archiveId, $archiveId]
+        );
+    }
+
     /** 人工照片区域标注：仅图片文件，坐标以百分比存储，标注默认待确认。 */
     public static function addPhotoTag(?array $user, int $fileId, int $personId, float $x, float $y, float $w, float $h): int
     {

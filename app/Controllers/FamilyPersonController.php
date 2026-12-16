@@ -15,6 +15,7 @@ use App\Core\View;
 use App\Services\FamilyPersonService;
 use App\Services\FamilyService;
 use App\Services\GenealogyService;
+use App\Services\PersonDetailService;
 
 final class FamilyPersonController
 {
@@ -137,6 +138,8 @@ final class FamilyPersonController
             return Policy::canViewResource('archive', (int) $row['id'], isset($user['id']) ? (int) $user['id'] : null);
         }));
 
+        $extras = PersonDetailService::extras($user, (int) $id, (int) $personId);
+
         return View::render('family/persons/show', [
             'title' => (string) $person['name'],
             'family' => $family,
@@ -153,6 +156,12 @@ final class FamilyPersonController
                 Db::fetchAll('SELECT branch_id FROM person_branch_members WHERE person_id = ?', [(int) $personId]),
                 'branch_id'
             ),
+            'relations' => $extras['relations'],
+            'linkedFamilies' => $extras['linked_families'],
+            'oralSessions' => $extras['oral_sessions'],
+            'facts' => $extras['facts'],
+            'aiLogs' => $extras['ai_logs'],
+            'disputes' => $extras['disputes'],
             'noindex' => true,
         ]);
     }

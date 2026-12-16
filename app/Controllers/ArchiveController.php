@@ -17,6 +17,7 @@ use App\Core\View;
 use App\Services\ArchiveService;
 use App\Services\FamilyPersonService;
 use App\Services\FamilyService;
+use App\Services\FamilyTimelineService;
 use App\Services\VoiceNoteService;
 
 /** 数字档案馆 Web 入口；与 API 共用 ArchiveService。 */
@@ -114,6 +115,22 @@ final class ArchiveController
             }
         }
         $files = ArchiveService::files((int) $archive['id']);
+        $user = Auth::user();
+        $allMemorials = [];
+        $allEvents = [];
+        if ($canEdit) {
+            $memorialRows = Db::fetchAll(
+                "SELECT * FROM memorials WHERE status = 'active' AND (family_id = ? OR family_id IS NULL) ORDER BY id DESC LIMIT 200",
+                [$familyId]
+            );
+            foreach ($memorialRows as $memorialRow) {
+                if (Policy::canView($memorialRow, $user)) {
+                    $allMemorials[] = ['id' => (int) $memorialRow['id'], 'title' => (string) $memorialRow['title']];
+                }
+            }
+            $allEvents = FamilyTimelineService::events($user, $familyId, '', 200);
+        }
+        $archiveCreator = Db::fetch('SELECT display_name FROM users WHERE id = ? LIMIT 1', [(int) $archive['created_by']]);
         return View::render('archive/show', [
             'title' => (string) $archive['title'],
             'family' => $family,
@@ -123,6 +140,12 @@ final class ArchiveController
             'persons' => ArchiveService::linkedPersons((int) $archive['id']),
             'allPersons' => $allPersons,
             'versions' => $canEdit ? ArchiveService::versions(Auth::user(), (int) $archive['id']) : [],
+            'linkedMemorials' => ArchiveService::memorialLinks($user, (int) $archive['id']),
+            'linkedEvents' => ArchiveService::eventLinks($user, (int) $archive['id']),
+            'aiRecords' => ArchiveService::aiRecords($user, (int) $archive['id']),
+            'allMemorials' => $allMemorials,
+            'allEvents' => $allEvents,
+            'archiveCreator' => (string) ($archiveCreator['display_name'] ?? ('用户 #' . (int) $archive['created_by'])),
             'photoTags' => (static function () use ($files): array {
                 $map = [];
                 foreach ($files as $file) {
@@ -149,6 +172,58 @@ final class ArchiveController
             if ($proposalId !== null) {
                 Flash::success('档案内容已保存；归档隐藏已提交双人共审，需另一位家族管理员批准。');
             }
+        } catch (HttpException $e) {
+            Flash::error($e->getMessage());
+        }
+        return Response::redirect('/archives/' . (int) $archive['id']);
+    }
+
+    public function linkMemorial(Request $request, string $id): Response
+    {
+        Csrf::verify($request);
+        $archive = $this->archive((int) $id);
+        try {
+            ArchiveService::linkMemorial(Auth::user(), (int) $archive['id'], (int) $request->input('memorial_id', 0));
+            Flash::success('纪念馆已关联到该档案。');
+        } catch (HttpException $e) {
+            Flash::error($e->getMessage());
+        }
+        return Response::redirect('/archives/' . (int) $archive['id']);
+    }
+
+    public function unlinkMemorial(Request $request, string $id): Response
+    {
+        Csrf::verify($request);
+        $archive = $this->archive((int) $id);
+        try {
+            ArchiveService::unlinkMemorial(Auth::user(), (int) $archive['id'], (int) $request->input('memorial_id', 0));
+            Flash::success('已解除纪念馆关联。');
+        } catch (HttpException $e) {
+            Flash::error($e->getMessage());
+        }
+        return Response::redirect('/archives/' . (int) $archive['id']);
+    }
+
+    public function linkEvent(Request $request, string $id): Response
+    {
+        Csrf::verify($request);
+        $archive = $this->archive((int) $id);
+        try {
+            ArchiveService::linkEvent(Auth::user(), (int) $archive['id'], (int) $request->input('event_id', 0));
+            Flash::success('历史事件已关联到该档案。');
+        } catch (HttpException $e) {
+            Flash::error($e->getMessage());
+        }
+        return Response::redirect('/archives/' . (int) $archive['id']);
+    }
+
+    public function unlinkEvent(Request $request, string $id): Response
+    {
+        Csrf::verify($request);
+        $archive = $this->archive((int) $id);
+        try {
+            ArchiveService::unlinkEvent(Auth::user(), (int) $archive['id'], (int) $request->input('event_id', 0));
+            Flash::success('已解除历史事件关联。');
         } catch (HttpException $e) {
             Flash::error($e->getMessage());
         }

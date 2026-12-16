@@ -1913,15 +1913,47 @@ final class AiWorkflowService
         if ($title === '') {
             throw new HttpException(422, '请填写采访标题');
         }
-        $id = Db::insert('oral_history_sessions', [
-            'family_id' => $familyId,
-            'title' => mb_substr($title, 0, 180),
-            'topic' => mb_substr(trim((string) ($data['topic'] ?? '')), 0, 120),
-            'interviewer' => mb_substr(trim((string) ($data['interviewer'] ?? '')), 0, 120),
-            'interviewee_person_id' => (int) ($data['interviewee_person_id'] ?? 0) ?: null,
-            'created_by' => (int) ($user['id'] ?? 0),
-        ]);
-        Audit::log('oral.session.created', 'oral_history_session', $id, ['family_id' => $familyId], (int) ($user['id'] ?? 0));
+        $intervieweeId = (int) ($data['interviewee_person_id'] ?? 0) ?: null;
+        $relatedIds = $data['person_ids'] ?? [];
+        if (is_string($relatedIds)) {
+            $relatedIds = array_filter(array_map('intval', explode(',', $relatedIds)));
+        } elseif (!is_array($relatedIds)) {
+            $relatedIds = [];
+        }
+        $personIds = [];
+        if ($intervieweeId !== null) {
+            $personIds[(int) $intervieweeId] = 'interviewee';
+        }
+        foreach ($relatedIds as $pid) {
+            $pid = (int) $pid;
+            if ($pid > 0 && !isset($personIds[$pid])) {
+                $personIds[$pid] = 'related';
+            }
+        }
+        $userId = (int) ($user['id'] ?? 0);
+        $id = Db::transaction(static function () use ($familyId, $data, $title, $intervieweeId, $personIds, $user, $userId): int {
+            $sessionId = Db::insert('oral_history_sessions', [
+                'family_id' => $familyId,
+                'title' => mb_substr($title, 0, 180),
+                'topic' => mb_substr(trim((string) ($data['topic'] ?? '')), 0, 120),
+                'interviewer' => mb_substr(trim((string) ($data['interviewer'] ?? '')), 0, 120),
+                'interviewee_person_id' => $intervieweeId,
+                'created_by' => $userId,
+            ]);
+            foreach ($personIds as $pid => $role) {
+                $person = FamilyPersonService::getVisible($user, $pid);
+                if ($person === null || (int) $person['family_id'] !== $familyId) {
+                    continue;
+                }
+                Db::query(
+                    'INSERT IGNORE INTO oral_history_session_persons (family_id, session_id, person_id, relation_role, created_by)
+                     VALUES (?, ?, ?, ?, ?)',
+                    [$familyId, $sessionId, $pid, $role, $userId]
+                );
+            }
+            return $sessionId;
+        });
+        Audit::log('oral.session.created', 'oral_history_session', $id, ['family_id' => $familyId], $userId);
         return $id;
     }
 

@@ -341,6 +341,10 @@ $router->get('/archives/files/{id}/download', [ArchiveController::class, 'downlo
 $router->get('/archives/voice-notes/{noteId}/play', [ArchiveController::class, 'playVoiceNote'], ['auth']);
 $router->get('/archives/{id}', [ArchiveController::class, 'show'], ['auth']);
 $router->post('/archives/{id}/edit', [ArchiveController::class, 'update'], ['auth']);
+$router->post('/archives/{id}/memorial-links', [ArchiveController::class, 'linkMemorial'], ['auth']);
+$router->post('/archives/{id}/memorial-links/remove', [ArchiveController::class, 'unlinkMemorial'], ['auth']);
+$router->post('/archives/{id}/event-links', [ArchiveController::class, 'linkEvent'], ['auth']);
+$router->post('/archives/{id}/event-links/remove', [ArchiveController::class, 'unlinkEvent'], ['auth']);
 $router->post('/archives/{id}/restore', [ArchiveController::class, 'restore'], ['auth']);
 $router->post('/archives/{id}/rollback', [ArchiveController::class, 'rollback'], ['auth']);
 $router->post('/archives/{id}/files', [ArchiveController::class, 'upload'], ['auth']);

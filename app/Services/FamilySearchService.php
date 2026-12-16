@@ -14,7 +14,7 @@ use App\Core\Policy;
  */
 final class FamilySearchService
 {
-    public const SCOPES = ['all', 'persons', 'archives', 'events', 'oral', 'heirlooms'];
+    public const SCOPES = ['all', 'persons', 'archives', 'events', 'oral', 'heirlooms', 'memorials', 'exhibitions'];
 
     /**
      * @param array<string,mixed>|null $user
@@ -61,6 +61,8 @@ final class FamilySearchService
             'events' => [],
             'oral' => [],
             'heirlooms' => [],
+            'memorials' => [],
+            'exhibitions' => [],
         ];
         $invalidYear = ($yearFrom > 0 && ($yearFrom < 1000 || $yearFrom > 9999))
             || ($yearTo > 0 && ($yearTo < 1000 || $yearTo > 9999))
@@ -74,6 +76,8 @@ final class FamilySearchService
         $events = [];
         $oral = [];
         $heirlooms = [];
+        $memorials = [];
+        $exhibitions = [];
 
         // 1. 人物档案
         if ($scope === 'all' || $scope === 'persons') {
@@ -213,7 +217,53 @@ final class FamilySearchService
             $heirlooms = Db::fetchAll($sql, $params);
         }
 
-        $total = count($persons) + count($archives) + count($events) + count($oral) + count($heirlooms);
+        // 6. 关联纪念馆（按纪念馆自身权限逐一过滤）
+        if ($scope === 'all' || $scope === 'memorials') {
+            $sql = 'SELECT * FROM memorials WHERE family_id = ?';
+            $params = [$familyId];
+            if ($likeQ !== '') {
+                $sql .= self::textFilter('memorials', $fulltext);
+                array_push($params, ...self::textParams('memorials', $fulltext, $likeQ, 3));
+            }
+            $sql .= ' ORDER BY id DESC LIMIT 40';
+            foreach (Db::fetchAll($sql, $params) as $row) {
+                if (Policy::canView($row, $user)) {
+                    $memorials[] = [
+                        'id' => (int) $row['id'],
+                        'title' => (string) $row['title'],
+                        'summary' => (string) ($row['summary'] ?? ''),
+                        'slug' => (string) $row['slug'],
+                        'visibility' => (string) $row['visibility'],
+                        'status' => (string) $row['status'],
+                    ];
+                }
+            }
+        }
+
+        // 7. 数字展馆（复用 ExhibitionService::visible 权限判断）
+        if ($scope === 'all' || $scope === 'exhibitions') {
+            $sql = 'SELECT * FROM exhibitions WHERE family_id = ?';
+            $params = [$familyId];
+            if ($likeQ !== '') {
+                $sql .= self::textFilter('exhibitions', $fulltext);
+                array_push($params, ...self::textParams('exhibitions', $fulltext, $likeQ, 2));
+            }
+            $sql .= ' ORDER BY id DESC LIMIT 40';
+            foreach (Db::fetchAll($sql, $params) as $row) {
+                if (ExhibitionService::visible($user, (int) $row['id']) !== null) {
+                    $exhibitions[] = [
+                        'id' => (int) $row['id'],
+                        'title' => (string) $row['title'],
+                        'description' => (string) ($row['description'] ?? ''),
+                        'privacy' => (string) $row['privacy'],
+                        'status' => (string) $row['status'],
+                    ];
+                }
+            }
+        }
+
+        $total = count($persons) + count($archives) + count($events) + count($oral)
+            + count($heirlooms) + count($memorials) + count($exhibitions);
         return [
             'family' => $family,
             'filters' => [
@@ -230,6 +280,8 @@ final class FamilySearchService
             'events' => $events,
             'oral' => $oral,
             'heirlooms' => $heirlooms,
+            'memorials' => $memorials,
+            'exhibitions' => $exhibitions,
         ];
     }
 
@@ -250,6 +302,8 @@ final class FamilySearchService
             'events' => '(e.title LIKE ? OR e.description LIKE ? OR e.location LIKE ?)',
             'oral' => '(hs.title LIKE ? OR s.speaker LIKE ? OR s.transcript LIKE ? OR s.corrected_transcript LIKE ?)',
             'heirlooms' => '(name LIKE ? OR era_label LIKE ? OR material LIKE ? OR provenance LIKE ? OR story LIKE ?)',
+            'memorials' => '(title LIKE ? OR summary LIKE ? OR slug LIKE ?)',
+            'exhibitions' => '(title LIKE ? OR description LIKE ?)',
         ][$scope] ?? '1=1';
         if ($fulltext === '' || !in_array($scope, self::FULLTEXT_SCOPES, true)) {
             return ' AND ' . $like;

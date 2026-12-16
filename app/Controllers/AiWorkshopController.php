@@ -279,6 +279,7 @@ final class AiWorkshopController
             'topic' => (string) $request->input('topic', ''),
             'interviewer' => (string) $request->input('interviewer', ''),
             'interviewee_person_id' => (int) $request->input('person_id', 0),
+            'person_ids' => $request->post['person_ids'] ?? [],
         ]);
         Flash::success('采访记录已创建，录入内容前需先取得受访者授权。');
         return Response::redirect(url('/families/' . $familyId . '/ai'));

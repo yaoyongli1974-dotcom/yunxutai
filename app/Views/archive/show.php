@@ -25,6 +25,88 @@
     <?php if ($archive['description']): ?><div class="notice-card"><p><?= nl2br(e($archive['description'])) ?></p></div><?php endif; ?>
     <?php if ($archive['status'] === 'delete_requested'): ?><div class="banner">该档案有待审核的删除申请。</div><?php endif; ?>
 
+    <section class="card" style="margin-top:1rem;" aria-label="档案来源与状态">
+        <h2>档案来源与当前状态</h2>
+        <table class="table">
+            <tr><th>资料来源</th><td><?= e((string) ($archive['source_type'] ?? '')) ?></td></tr>
+            <?php if (!empty($archive['source_description'])): ?><tr><th>来源说明</th><td><?= e((string) $archive['source_description']) ?></td></tr><?php endif; ?>
+            <tr><th>当前状态</th><td><?= e((string) $archive['status']) ?> · 可见范围 <?= e((string) $archive['privacy']) ?></td></tr>
+            <tr><th>归档人</th><td><?= e((string) ($archiveCreator ?? '')) ?></td></tr>
+            <tr><th>文件与版本</th><td><?= count($files) ?> 个文件 · <?= count($versions) ?> 个保留版本</td></tr>
+        </table>
+    </section>
+
+    <section class="card" style="margin-top:1rem;">
+        <h2>关联纪念馆与历史事件</h2>
+        <p class="small muted"><strong>关联纪念馆：</strong>
+            <?php if (($linkedMemorials ?? []) === []): ?><span class="muted">暂无</span><?php else: ?>
+                <?php foreach ($linkedMemorials as $m): ?><a class="chip" href="<?= e(url('/m/' . $m['slug'])) ?>"><?= e((string) $m['title']) ?></a><?php endforeach; ?>
+            <?php endif; ?>
+        </p>
+        <p class="small muted"><strong>关联历史事件：</strong>
+            <?php if (($linkedEvents ?? []) === []): ?><span class="muted">暂无</span><?php else: ?>
+                <?php foreach ($linkedEvents as $ev): ?><span class="chip"><?= e((string) $ev['title']) ?> · <?= e((string) $ev['event_date']) ?></span><?php endforeach; ?>
+            <?php endif; ?>
+        </p>
+        <?php if (($canEdit ?? false)): ?>
+            <div class="grid grid--2">
+                <?php if (($allMemorials ?? []) !== []): ?>
+                    <form method="post" action="<?= e(url('/archives/' . (int) $archive['id'] . '/memorial-links')) ?>" class="form">
+                        <?= csrf_field() ?>
+                        <label class="field">关联纪念馆
+                            <select name="memorial_id"><?php foreach ($allMemorials as $m): ?><option value="<?= (int) $m['id'] ?>"><?= e((string) $m['title']) ?></option><?php endforeach; ?></select>
+                        </label>
+                        <button class="button button--small" type="submit">关联纪念馆</button>
+                    </form>
+                <?php endif; ?>
+                <?php if (($allEvents ?? []) !== []): ?>
+                    <form method="post" action="<?= e(url('/archives/' . (int) $archive['id'] . '/event-links')) ?>" class="form">
+                        <?= csrf_field() ?>
+                        <label class="field">关联历史事件
+                            <select name="event_id"><?php foreach ($allEvents as $ev): ?><option value="<?= (int) $ev['id'] ?>"><?= e((string) $ev['title']) ?>（<?= e((string) $ev['event_date']) ?>）</option><?php endforeach; ?></select>
+                        </label>
+                        <button class="button button--small" type="submit">关联事件</button>
+                    </form>
+                <?php endif; ?>
+            </div>
+            <?php if (($linkedMemorials ?? []) !== []): ?>
+                <?php foreach ($linkedMemorials as $m): ?>
+                    <form method="post" action="<?= e(url('/archives/' . (int) $archive['id'] . '/memorial-links/remove')) ?>" style="display:inline;">
+                        <?= csrf_field() ?><input type="hidden" name="memorial_id" value="<?= (int) $m['id'] ?>">
+                        <button class="button button--small button--ghost" type="submit">解除 <?= e((string) $m['title']) ?></button>
+                    </form>
+                <?php endforeach; ?>
+            <?php endif; ?>
+            <?php if (($linkedEvents ?? []) !== []): ?>
+                <?php foreach ($linkedEvents as $ev): ?>
+                    <form method="post" action="<?= e(url('/archives/' . (int) $archive['id'] . '/event-links/remove')) ?>" style="display:inline;">
+                        <?= csrf_field() ?><input type="hidden" name="event_id" value="<?= (int) $ev['id'] ?>">
+                        <button class="button button--small button--ghost" type="submit">解除 <?= e((string) $ev['title']) ?></button>
+                    </form>
+                <?php endforeach; ?>
+            <?php endif; ?>
+        <?php endif; ?>
+    </section>
+
+    <section class="card" style="margin-top:1rem;">
+        <h2>AI 处理记录与人工整理结果</h2>
+        <p class="small muted">以下记录来自档案关联的记忆事实；待确认/争议结果不会自动成为已确认事实。</p>
+        <?php if (($aiRecords ?? []) === []): ?>
+            <p class="muted small">暂无该档案的 AI 处理或人工整理记录（仅家族成员可见）。</p>
+        <?php else: ?>
+            <table class="table"><thead><tr><th>结果</th><th>来源位置</th><th>状态</th><th>任务</th></tr></thead><tbody>
+            <?php foreach ($aiRecords as $record): ?>
+                <tr>
+                    <td><?= e((string) $record['fact_content']) ?></td>
+                    <td class="small muted"><?= e((string) ($record['source_location'] ?? $record['source_excerpt'] ?? '')) ?></td>
+                    <td class="small"><?= e((string) $record['verification_status']) ?> / <?= e((string) $record['review_status']) ?></td>
+                    <td class="small"><?php if (!empty($record['workflow_id'])): ?><a class="text-link" href="<?= e(url('/families/' . (int) $family['id'] . '/ai')) ?>">#<?= (int) $record['workflow_id'] ?></a><?php else: ?>—<?php endif; ?></td>
+                </tr>
+            <?php endforeach; ?>
+            </tbody></table>
+        <?php endif; ?>
+    </section>
+
     <section class="section section--tight">
         <h2>档案文件</h2>
         <?php if ($files === []): ?><div class="empty"><p>尚未上传文件。</p></div><?php endif; ?>
