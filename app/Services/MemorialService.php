@@ -158,7 +158,7 @@ final class MemorialService
                 'family_id' => $familyId > 0 ? $familyId : null,
             ]);
 
-            Memorial::updateDeceased((int) $memorial['deceased_id'], [
+            Memorial::updateDeceased((int) ($memorial['person_id'] ?? $memorial['deceased_id']), [
                 'full_name' => $data['full_name'],
                 'gender' => $data['gender'],
                 'birth_date' => $data['birth_date'] ?: null,

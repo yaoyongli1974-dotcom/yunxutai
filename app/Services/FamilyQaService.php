@@ -37,11 +37,9 @@ final class FamilyQaService
         }
 
         $role = Policy::familyRole($familyId, (int) ($user['id'] ?? 0));
-        $isMember = $role !== null;
-        $isEditor = in_array($role, ['owner', 'admin', 'genealogy_editor', 'archive_editor'], true);
         $userId = (int) ($user['id'] ?? 0);
 
-        $corpus = self::collectApprovedCorpus($familyId, $isMember, $isEditor, $userId);
+        $corpus = self::collectApprovedCorpus($familyId, $role);
         $tokens = self::tokenize($question);
         $scored = [];
 
@@ -149,19 +147,16 @@ final class FamilyQaService
     /**
      * @return list<array{source_type:string,source_label:string,title:string,date:string,text:string,url:string}>
      */
-    private static function collectApprovedCorpus(int $familyId, bool $isMember, bool $isEditor, int $userId): array
+    private static function collectApprovedCorpus(int $familyId, ?string $role): array
     {
         $items = [];
+        $isMember = $role !== null;
 
-        // 1. 已审核人物档案
-        $pSql = 'SELECT id, name, birth_date, death_date, birth_place, death_place, biography FROM family_persons WHERE family_id = ? AND deleted_at IS NULL';
+        // 1. 已审核人物档案（权限与 Policy::canViewResource / 统一搜索一致）
+        $pSql = 'SELECT id, name, birth_date, death_date, birth_place, death_place, biography
+                 FROM family_persons WHERE family_id = ? AND deleted_at IS NULL';
+        $pSql .= ' AND (' . Policy::personVisibilitySql($role) . ')';
         $pParams = [$familyId];
-        if (!$isMember) {
-            $pSql .= " AND privacy = 'public' AND verification_status = 'verified' AND death_date IS NOT NULL";
-        } elseif (!$isEditor) {
-            $pSql .= " AND (privacy IN ('public','family') OR created_by = ?)";
-            $pParams[] = $userId;
-        }
         foreach (Db::fetchAll($pSql . ' LIMIT 150', $pParams) as $p) {
             $bio = trim(implode(' ', array_filter([
                 $p['birth_date'] ? '生于' . $p['birth_date'] : '',
@@ -181,14 +176,10 @@ final class FamilyQaService
         }
 
         // 2. 家族时间轴大事记
-        $eSql = "SELECT id, title, description, event_date, location FROM family_events WHERE family_id = ? AND status = 'active'";
+        $eSql = 'SELECT e.id, e.title, e.description, e.event_date, e.location
+                 FROM family_events e WHERE e.family_id = ?';
+        $eSql .= ' AND (' . Policy::eventVisibilitySql($role, 'e') . ')';
         $eParams = [$familyId];
-        if (!$isMember) {
-            $eSql .= " AND privacy = 'public'";
-        } elseif (!$isEditor) {
-            $eSql .= " AND (privacy IN ('public','family') OR created_by = ?)";
-            $eParams[] = $userId;
-        }
         foreach (Db::fetchAll($eSql . ' LIMIT 200', $eParams) as $ev) {
             $items[] = [
                 'source_type' => 'event',
@@ -200,15 +191,11 @@ final class FamilyQaService
             ];
         }
 
-        // 3. 数字档案馆
-        $aSql = "SELECT id, title, description, archive_type, event_date, location FROM archives WHERE family_id = ? AND status = 'active' AND deleted_at IS NULL";
-        $aParams = [$familyId];
-        if (!$isMember) {
-            $aSql .= " AND privacy = 'public'";
-        } elseif (!$isEditor) {
-            $aSql .= " AND (privacy IN ('public','family') OR created_by = ?)";
-            $aParams[] = $userId;
-        }
+        // 3. 数字档案馆（问答语料只使用 active 档案；权限与 Policy 对齐）
+        $aSql = 'SELECT a.id, a.title, a.description, a.archive_type, a.event_date, a.location
+                 FROM archives a WHERE a.family_id = ? AND a.status = ? AND a.deleted_at IS NULL';
+        $aSql .= ' AND (' . Policy::archiveVisibilitySql($role, 'a') . ')';
+        $aParams = [$familyId, 'active'];
         foreach (Db::fetchAll($aSql . ' LIMIT 150', $aParams) as $ar) {
             $items[] = [
                 'source_type' => 'archive',
@@ -247,7 +234,7 @@ final class FamilyQaService
                 "SELECT s.id, s.speaker, s.corrected_transcript, s.transcript, os.title AS session_title
                  FROM oral_history_segments s
                  INNER JOIN oral_history_sessions os ON os.id = s.session_id
-                 WHERE os.family_id = ? AND s.review_status = 'confirmed'
+                 WHERE os.family_id = ? AND os.consent_status = 'granted' AND s.review_status = 'confirmed'
                  ORDER BY s.id DESC LIMIT 150",
                 [$familyId]
             );
@@ -268,14 +255,10 @@ final class FamilyQaService
         }
 
         // 5. 传家宝器物
-        $hSql = "SELECT id, name, era_label, current_custodian, provenance, story FROM family_heirlooms WHERE family_id = ? AND status = 'active'";
+        $hSql = 'SELECT h.id, h.name, h.era_label, h.current_custodian, h.provenance, h.story
+                 FROM family_heirlooms h WHERE h.family_id = ?';
+        $hSql .= ' AND (' . Policy::heirloomVisibilitySql($role, 'h') . ')';
         $hParams = [$familyId];
-        if (!$isMember) {
-            $hSql .= " AND privacy = 'public'";
-        } elseif (!$isEditor) {
-            $hSql .= " AND (privacy IN ('public','family') OR created_by = ?)";
-            $hParams[] = $userId;
-        }
         foreach (Db::fetchAll($hSql . ' LIMIT 100', $hParams) as $hl) {
             $items[] = [
                 'source_type' => 'heirloom',

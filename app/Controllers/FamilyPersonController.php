@@ -252,6 +252,8 @@ final class FamilyPersonController
                 'SELECT id, name, birth_date FROM family_persons WHERE family_id = ? AND deleted_at IS NULL ORDER BY name, id',
                 [$familyId]
             ),
+            'mergeCandidates' => GenealogyService::mergeCandidates(Auth::user(), $familyId),
+            'mergeLogs' => GenealogyService::mergeLogs(Auth::user(), $familyId),
             'errors' => [], 'noindex' => true,
         ]);
     }
@@ -270,10 +272,44 @@ final class FamilyPersonController
             return View::render('family/persons/merge', [
                 'title' => '合并重复人物', 'family' => $family,
                 'persons' => Db::fetchAll('SELECT id, name, birth_date FROM family_persons WHERE family_id = ? AND deleted_at IS NULL ORDER BY name, id', [$familyId]),
+                'mergeCandidates' => GenealogyService::mergeCandidates(Auth::user(), $familyId),
+                'mergeLogs' => GenealogyService::mergeLogs(Auth::user(), $familyId),
                 'errors' => [$e->getMessage()], 'noindex' => true,
             ], 'layout', $e->getStatusCode());
         }
-        Flash::success('重复人物已合并；原记录保留可追溯标记，关联资料已迁移。');
-        return Response::redirect('/families/' . $familyId . '/persons');
+        Flash::success('重复人物已合并；已保存可验证快照，可在合并历史中申请撤销。');
+        return Response::redirect('/families/' . $familyId . '/persons/merge');
+    }
+
+    public function restoreMerge(Request $request, string $id, string $mergeLogId): Response
+    {
+        Csrf::verify($request);
+        $familyId = (int) $id;
+        $this->family($request, $familyId, 'person.merge');
+        try {
+            GenealogyService::restoreMerge(Auth::user(), $familyId, (int) $mergeLogId);
+        } catch (HttpException $e) {
+            Flash::error($e->getMessage());
+            return Response::redirect('/families/' . $familyId . '/persons/merge');
+        }
+        Flash::success('人物合并已撤销，关联与人物状态已按快照恢复。');
+        return Response::redirect('/families/' . $familyId . '/persons/merge');
+    }
+
+    public function reviewMergeCandidate(Request $request, string $id, string $candidateId): Response
+    {
+        Csrf::verify($request);
+        $familyId = (int) $id;
+        $this->family($request, $familyId, 'person.merge');
+        try {
+            GenealogyService::reviewMergeCandidate(
+                Auth::user(), $familyId, (int) $candidateId, (string) $request->input('decision', '')
+            );
+        } catch (HttpException $e) {
+            Flash::error($e->getMessage());
+            return Response::redirect('/families/' . $familyId . '/persons/merge');
+        }
+        Flash::success('重复人物候选已处理。');
+        return Response::redirect('/families/' . $familyId . '/persons/merge');
     }
 }

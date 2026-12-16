@@ -25,20 +25,13 @@ final class HeirloomService
             throw new HttpException(404, '家族不存在');
         }
         $role = Policy::familyRole($familyId, (int) ($user['id'] ?? 0));
-        $isMember = $role !== null;
-        $isEditor = in_array($role, ['owner', 'admin', 'archive_editor', 'genealogy_editor'], true);
 
         $sql = "SELECT h.*, a.title AS archive_title
                 FROM family_heirlooms h
                 LEFT JOIN archives a ON a.id = h.archive_id
-                WHERE h.family_id = ? AND h.status = 'active'";
+                WHERE h.family_id = ?";
+        $sql .= ' AND (' . Policy::heirloomVisibilitySql($role, 'h') . ')';
         $params = [$familyId];
-        if (!$isMember) {
-            $sql .= " AND h.privacy = 'public'";
-        } elseif (!$isEditor) {
-            $sql .= " AND (h.privacy IN ('public','family') OR h.created_by = ?)";
-            $params[] = (int) ($user['id'] ?? 0);
-        }
         $sql .= ' ORDER BY h.id DESC LIMIT 100';
         return Db::fetchAll($sql, $params);
     }

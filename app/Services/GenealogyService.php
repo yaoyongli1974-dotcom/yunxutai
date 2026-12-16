@@ -353,7 +353,10 @@ final class GenealogyService
         if ((int) Db::value('SELECT COUNT(*) FROM person_merge_log WHERE duplicate_id = ?', [$duplicateId]) > 0) {
             throw new HttpException(409, '该人物已合并');
         }
-        Db::transaction(static function () use ($familyId, $primaryId, $duplicateId, $user): void {
+        $personIds = array_values(array_filter([(int) ($primary['person_id'] ?? 0), (int) ($duplicate['person_id'] ?? 0)]));
+        $pre = self::captureMergeState($familyId, $primaryId, $duplicateId);
+        $mergeLogId = 0;
+        Db::transaction(static function () use ($familyId, $primaryId, $duplicateId, $user, $personIds, $pre, &$mergeLogId): void {
             Db::query(
                 'UPDATE IGNORE person_memorial_links SET person_id = ? WHERE person_id = ? AND family_id = ?',
                 [$primaryId, $duplicateId, $familyId]
@@ -418,19 +421,32 @@ final class GenealogyService
                 'DELETE r1 FROM person_relationships r1 JOIN person_relationships r2
                  ON r2.id < r1.id AND r2.family_id = r1.family_id AND r2.person_a_id = r1.person_a_id
                  AND r2.person_b_id = r1.person_b_id AND r2.relationship_type = r1.relationship_type
-                 WHERE r1.family_id = ?',
-                [$familyId]
+                 WHERE r1.family_id = ? AND (r1.person_a_id = ? OR r1.person_b_id = ?)',
+                [$familyId, $primaryId, $primaryId]
             );
-            Db::insert('person_merge_log', [
-                'family_id' => $familyId, 'primary_id' => $primaryId, 'duplicate_id' => $duplicateId,
-                'created_by' => (int) $user['id'],
-            ]);
+            if (count($personIds) === 2 && $personIds[0] !== $personIds[1]) {
+                $a = $personIds[0];
+                $b = $personIds[1];
+                Db::query(
+                    "UPDATE person_merge_candidates SET status = 'merged', reviewed_at = ?, reviewed_by = ?
+                     WHERE family_id = ? AND status = 'pending'
+                       AND ((person_id = ? AND candidate_person_id = ?) OR (person_id = ? AND candidate_person_id = ?))",
+                    [date('Y-m-d H:i:s'), (int) $user['id'], $familyId, $a, $b, $b, $a]
+                );
+            }
             Db::update(
                 'family_persons',
                 ['deleted_at' => date('Y-m-d H:i:s'), 'privacy' => 'private', 'verification_status' => 'none'],
                 'id = ? AND family_id = ?',
                 [$duplicateId, $familyId]
             );
+            $post = self::captureMergeState($familyId, $primaryId, $duplicateId);
+            $mergeLogId = Db::insert('person_merge_log', [
+                'family_id' => $familyId, 'primary_id' => $primaryId, 'duplicate_id' => $duplicateId,
+                'created_by' => (int) $user['id'],
+                'snapshot_json' => json_encode(['pre' => $pre, 'post' => $post], JSON_UNESCAPED_UNICODE),
+                'status' => 'merged',
+            ]);
         });
         // 姓名属于个人信息：只保留摘要哈希，审计仍可关联到具体人物 ID。
         Audit::log('person.merge', 'person', $primaryId, [
@@ -439,6 +455,283 @@ final class GenealogyService
             'primary_name_hash' => hash('sha256', (string) $primary['name']),
         ], (int) $user['id']);
         Policy::clearCache();
+    }
+
+    /**
+     * 合并操作前的完整现场快照：人物行、受影响的关联表行、候选状态。
+     * 合并事务内再采集一次 post 状态，供撤销前做冲突检测。
+     *
+     * @return array<string,mixed>
+     */
+    private static function captureMergeState(int $familyId, int $primaryId, int $duplicateId): array
+    {
+        $familyPersons = Db::fetchAll(
+            'SELECT * FROM family_persons WHERE family_id = ? AND id IN (?, ?) ORDER BY id',
+            [$familyId, $primaryId, $duplicateId]
+        );
+        $tables = [
+            'person_memorial_links' => Db::fetchAll(
+                'SELECT * FROM person_memorial_links WHERE family_id = ? AND person_id IN (?, ?) ORDER BY id',
+                [$familyId, $primaryId, $duplicateId]
+            ),
+            'person_branch_members' => Db::fetchAll(
+                'SELECT * FROM person_branch_members WHERE family_id = ? AND person_id IN (?, ?) ORDER BY id',
+                [$familyId, $primaryId, $duplicateId]
+            ),
+            'archive_person_links' => Db::fetchAll(
+                'SELECT apl.* FROM archive_person_links apl
+                 INNER JOIN archives a ON a.id = apl.archive_id
+                 WHERE a.family_id = ? AND apl.person_id IN (?, ?)
+                 ORDER BY apl.archive_id, apl.person_id',
+                [$familyId, $primaryId, $duplicateId]
+            ),
+            'archive_photo_tags' => Db::fetchAll(
+                'SELECT * FROM archive_photo_tags WHERE family_id = ? AND person_id IN (?, ?) ORDER BY id',
+                [$familyId, $primaryId, $duplicateId]
+            ),
+            'memory_facts' => Db::fetchAll(
+                'SELECT * FROM memory_facts WHERE family_id = ? AND person_id IN (?, ?) ORDER BY id',
+                [$familyId, $primaryId, $duplicateId]
+            ),
+            'oral_history_sessions' => Db::fetchAll(
+                'SELECT * FROM oral_history_sessions WHERE family_id = ? AND interviewee_person_id IN (?, ?) ORDER BY id',
+                [$familyId, $primaryId, $duplicateId]
+            ),
+            'family_event_persons' => Db::fetchAll(
+                'SELECT fep.* FROM family_event_persons fep
+                 INNER JOIN family_events e ON e.id = fep.event_id
+                 WHERE e.family_id = ? AND fep.person_id IN (?, ?)
+                 ORDER BY fep.id',
+                [$familyId, $primaryId, $duplicateId]
+            ),
+            'person_relationships' => Db::fetchAll(
+                'SELECT * FROM person_relationships
+                 WHERE family_id = ? AND (person_a_id IN (?, ?) OR person_b_id IN (?, ?))
+                 ORDER BY id',
+                [$familyId, $primaryId, $duplicateId, $primaryId, $duplicateId]
+            ),
+        ];
+        $personIds = [];
+        foreach ($familyPersons as $row) {
+            if (!empty($row['person_id'])) {
+                $personIds[] = (int) $row['person_id'];
+            }
+        }
+        $personIds = array_values(array_unique($personIds));
+        $candidates = [];
+        if ($personIds !== []) {
+            $placeholders = implode(',', array_fill(0, count($personIds), '?'));
+            $candidates = Db::fetchAll(
+                "SELECT * FROM person_merge_candidates
+                 WHERE family_id = ? AND (person_id IN ($placeholders) OR candidate_person_id IN ($placeholders))
+                 ORDER BY id",
+                array_merge([$familyId], $personIds, $personIds)
+            );
+        }
+        return ['family_persons' => $familyPersons, 'tables' => $tables, 'candidates' => $candidates];
+    }
+
+    /**
+     * 撤销人物合并：仅 owner/admin，且当前数据必须与合并后快照完全一致，否则拒绝自动处理。
+     * @param array<string,mixed> $user
+     */
+    public static function restoreMerge(array $user, int $familyId, int $mergeLogId): void
+    {
+        $family = self::family($user, $familyId, 'person.merge');
+        $log = Db::fetch(
+            'SELECT * FROM person_merge_log WHERE id = ? AND family_id = ? LIMIT 1',
+            [$mergeLogId, $familyId]
+        );
+        if ($log === null) {
+            throw new HttpException(404, '合并记录不存在');
+        }
+        if ((string) ($log['status'] ?? 'merged') !== 'merged') {
+            throw new HttpException(409, '该合并记录已撤销');
+        }
+        $primaryId = (int) $log['primary_id'];
+        $duplicateId = (int) $log['duplicate_id'];
+        $snapshot = json_decode((string) ($log['snapshot_json'] ?? ''), true);
+        if (!is_array($snapshot) || !isset($snapshot['pre']['family_persons'], $snapshot['post']['family_persons'])) {
+            throw new HttpException(409, '合并记录缺少可验证快照，无法自动撤销');
+        }
+        $current = self::captureMergeState($familyId, $primaryId, $duplicateId);
+        if (json_encode($current, JSON_UNESCAPED_UNICODE) !== json_encode($snapshot['post'], JSON_UNESCAPED_UNICODE)) {
+            throw new HttpException(409, '合并后人物或关联数据已发生变化，无法自动撤销，请人工核对处理');
+        }
+        $pre = $snapshot['pre'];
+        $currentById = [];
+        foreach ($current['tables'] as $table => $rows) {
+            $currentById[$table] = [];
+            foreach ($rows as $row) {
+                if (isset($row['id'])) {
+                    $currentById[$table][(int) $row['id']] = $row;
+                }
+            }
+        }
+        Db::transaction(static function () use ($familyId, $mergeLogId, $primaryId, $duplicateId, $pre, $currentById, $user): void {
+            // 1. 恢复两个家族人物行（包括被合并人物的软删除/隐私/核验状态）。
+            foreach ($pre['family_persons'] as $row) {
+                $id = (int) $row['id'];
+                $fields = $row;
+                unset($fields['id']);
+                $existing = Db::value('SELECT id FROM family_persons WHERE id = ? AND family_id = ? LIMIT 1', [$id, $familyId]);
+                if ($existing === null) {
+                    Db::insert('family_persons', $row);
+                } else {
+                    Db::update('family_persons', $fields, 'id = ? AND family_id = ?', [$id, $familyId]);
+                }
+            }
+            // 2. 恢复带自增主键的关联表：按原始 id 更新/补回，保留原始关联记录。
+            foreach (['person_memorial_links', 'person_branch_members', 'archive_photo_tags', 'memory_facts', 'family_event_persons', 'person_relationships'] as $table) {
+                foreach (($pre['tables'][$table] ?? []) as $row) {
+                    $id = (int) $row['id'];
+                    $fields = $row;
+                    unset($fields['id']);
+                    if (isset($currentById[$table][$id])) {
+                        Db::update($table, $fields, 'id = ?', [$id]);
+                    } else {
+                        Db::insert($table, $row);
+                    }
+                }
+            }
+            // 3. archive_person_links 是联合主键，整体按本家族范围重建。
+            Db::query(
+                'DELETE apl FROM archive_person_links apl
+                 INNER JOIN archives a ON a.id = apl.archive_id
+                 WHERE a.family_id = ? AND apl.person_id IN (?, ?)',
+                [$familyId, $primaryId, $duplicateId]
+            );
+            foreach (($pre['tables']['archive_person_links'] ?? []) as $row) {
+                Db::insert('archive_person_links', $row);
+            }
+            // 4. 口述会话只恢复采访对象字段，避免误删会话/分段数据。
+            foreach (($pre['tables']['oral_history_sessions'] ?? []) as $row) {
+                Db::update(
+                    'oral_history_sessions',
+                    ['interviewee_person_id' => $row['interviewee_person_id']],
+                    'id = ? AND family_id = ?',
+                    [(int) $row['id'], $familyId]
+                );
+            }
+            // 5. 恢复合并候选的原始审核状态。
+            foreach (($pre['candidates'] ?? []) as $row) {
+                Db::update(
+                    'person_merge_candidates',
+                    [
+                        'status' => $row['status'],
+                        'reviewed_at' => $row['reviewed_at'],
+                        'reviewed_by' => $row['reviewed_by'],
+                    ],
+                    'id = ? AND family_id = ?',
+                    [(int) $row['id'], $familyId]
+                );
+            }
+            Db::update(
+                'person_merge_log',
+                [
+                    'status' => 'reverted',
+                    'reverted_at' => date('Y-m-d H:i:s'),
+                    'reverted_by' => (int) $user['id'],
+                ],
+                'id = ? AND family_id = ?',
+                [$mergeLogId, $familyId]
+            );
+            Audit::log('person.merge.undo', 'person', $primaryId, [
+                'family_id' => $familyId,
+                'merge_log_id' => $mergeLogId,
+                'duplicate_id' => $duplicateId,
+            ], (int) $user['id']);
+        });
+        Policy::clearCache();
+    }
+
+    /** @return list<array<string,mixed>> 本家族合并历史（含已撤销）。 */
+    public static function mergeLogs(array $user, int $familyId): array
+    {
+        self::family($user, $familyId, 'person.merge');
+        return Db::fetchAll(
+            'SELECT l.id, l.family_id, l.primary_id, l.duplicate_id, l.created_by, l.created_at,
+                    l.status, l.reverted_at, l.reverted_by,
+                    p.name AS primary_name, d.name AS duplicate_name
+             FROM person_merge_log l
+             LEFT JOIN family_persons p ON p.id = l.primary_id
+             LEFT JOIN family_persons d ON d.id = l.duplicate_id
+             WHERE l.family_id = ?
+             ORDER BY l.id DESC LIMIT 50',
+            [$familyId]
+        );
+    }
+
+    /** @return list<array<string,mixed>> 待审核重复人物候选。 */
+    public static function mergeCandidates(array $user, int $familyId): array
+    {
+        self::family($user, $familyId, 'person.merge');
+        return Db::fetchAll(
+            "SELECT c.id, c.family_id, c.person_id, c.candidate_person_id, c.reason, c.status, c.created_at,
+                    p.full_name AS person_name, cp.full_name AS candidate_name
+             FROM person_merge_candidates c
+             JOIN persons p ON p.id = c.person_id
+             JOIN persons cp ON cp.id = c.candidate_person_id
+             WHERE c.family_id = ? AND c.status = 'pending'
+             ORDER BY c.id DESC LIMIT 100",
+            [$familyId]
+        );
+    }
+
+    /** @param array<string,mixed> $user */
+    public static function reviewMergeCandidate(array $user, int $familyId, int $candidateId, string $decision): void
+    {
+        self::family($user, $familyId, 'person.merge');
+        if (!in_array($decision, ['merge', 'reject'], true)) {
+            throw new HttpException(422, '候选审核操作不合法');
+        }
+        $candidate = Db::fetch(
+            'SELECT * FROM person_merge_candidates WHERE id = ? AND family_id = ? LIMIT 1',
+            [$candidateId, $familyId]
+        );
+        if ($candidate === null) {
+            throw new HttpException(404, '候选记录不存在');
+        }
+        if ((string) $candidate['status'] !== 'pending') {
+            throw new HttpException(409, '候选记录已处理');
+        }
+        if ($decision === 'reject') {
+            Db::update(
+                'person_merge_candidates',
+                ['status' => 'rejected', 'reviewed_at' => date('Y-m-d H:i:s'), 'reviewed_by' => (int) $user['id']],
+                'id = ? AND family_id = ?',
+                [$candidateId, $familyId]
+            );
+            Audit::log('person.merge_candidate.review', 'family', $familyId, [
+                'candidate_id' => $candidateId, 'decision' => 'reject',
+            ], (int) $user['id']);
+            return;
+        }
+        $primary = Db::fetch(
+            'SELECT id FROM family_persons WHERE family_id = ? AND person_id = ? AND deleted_at IS NULL LIMIT 1',
+            [$familyId, (int) $candidate['person_id']]
+        );
+        $duplicate = Db::fetch(
+            'SELECT id FROM family_persons WHERE family_id = ? AND person_id = ? AND deleted_at IS NULL LIMIT 1',
+            [$familyId, (int) $candidate['candidate_person_id']]
+        );
+        if ($primary === null || $duplicate === null) {
+            throw new HttpException(409, '候选人物未同时关联到本家族的活跃人物档案，请先核对');
+        }
+        if ((int) $primary['id'] === (int) $duplicate['id']) {
+            throw new HttpException(409, '候选双方已指向同一人物');
+        }
+        self::mergePersons($user, $familyId, (int) $primary['id'], (int) $duplicate['id']);
+        Db::update(
+            'person_merge_candidates',
+            ['status' => 'merged', 'reviewed_at' => date('Y-m-d H:i:s'), 'reviewed_by' => (int) $user['id']],
+            'id = ? AND family_id = ? AND status = ?',
+            [$candidateId, $familyId, 'pending']
+        );
+        Audit::log('person.merge_candidate.review', 'family', $familyId, [
+            'candidate_id' => $candidateId, 'decision' => 'merge',
+            'primary_id' => (int) $primary['id'], 'duplicate_id' => (int) $duplicate['id'],
+        ], (int) $user['id']);
     }
 
     /** 同名候选（供人工确认，不是自动合并）。 */

@@ -311,4 +311,78 @@ final class Policy
     {
         self::$roles = [];
     }
+
+    /**
+     * 列表/检索 SQL 可见性片段，与 canViewResource() 保持同一口径。
+     * 调用方必须已完成 family.view 校验，并自行拼接 family_id / deleted_at 等基础条件。
+     *
+     * @param string $alias 表别名，空前缀不加别名
+     */
+    public static function personVisibilitySql(?string $role, string $alias = ''): string
+    {
+        $v = self::qualify($alias, 'verification_status');
+        $d = self::qualify($alias, 'is_deceased');
+        $p = self::qualify($alias, 'privacy');
+        if (in_array($role, ['owner', 'admin'], true)) {
+            return "(COALESCE($v, 'none') = 'disputed' OR $d = 0 OR COALESCE($p, 'private') <> 'public' OR $v = 'verified')";
+        }
+        if ($role === 'genealogy_editor') {
+            return "(COALESCE($v, 'none') <> 'disputed'
+                AND ($d = 0 OR COALESCE($p, 'private') IN ('private', 'family')
+                     OR (COALESCE($p, 'private') = 'public' AND $v = 'verified')))";
+        }
+        if ($role !== null) {
+            // archive_editor / member / guest：仅在世之外的 family 或已核验 public，且非争议。
+            return "(COALESCE($v, 'none') <> 'disputed' AND $d = 1
+                AND (COALESCE($p, 'private') = 'family'
+                     OR (COALESCE($p, 'private') = 'public' AND $v = 'verified')))";
+        }
+        return "(COALESCE($v, 'none') <> 'disputed' AND $d = 1
+            AND COALESCE($p, 'private') = 'public' AND $v = 'verified')";
+    }
+
+    public static function archiveVisibilitySql(?string $role, string $alias = ''): string
+    {
+        $s = self::qualify($alias, 'status');
+        $p = self::qualify($alias, 'privacy');
+        if (in_array($role, ['owner', 'admin', 'archive_editor'], true)) {
+            return "$s IN ('active', 'archived', 'delete_requested')";
+        }
+        if ($role !== null) {
+            return "$s IN ('active', 'archived', 'delete_requested')
+                AND COALESCE($p, 'private') IN ('family', 'public')";
+        }
+        return "$s IN ('active', 'archived') AND COALESCE($p, 'private') = 'public'";
+    }
+
+    public static function eventVisibilitySql(?string $role, string $alias = ''): string
+    {
+        $s = self::qualify($alias, 'status');
+        $p = self::qualify($alias, 'privacy');
+        if (in_array($role, ['owner', 'admin'], true)) {
+            return "$s = 'active'";
+        }
+        if ($role !== null) {
+            return "$s = 'active' AND COALESCE($p, 'private') IN ('family', 'public')";
+        }
+        return "$s = 'active' AND COALESCE($p, 'private') = 'public'";
+    }
+
+    public static function heirloomVisibilitySql(?string $role, string $alias = ''): string
+    {
+        $s = self::qualify($alias, 'status');
+        $p = self::qualify($alias, 'privacy');
+        if (in_array($role, ['owner', 'admin', 'archive_editor'], true)) {
+            return "$s = 'active'";
+        }
+        if ($role !== null) {
+            return "$s = 'active' AND COALESCE($p, 'private') IN ('family', 'public')";
+        }
+        return "$s = 'active' AND COALESCE($p, 'private') = 'public'";
+    }
+
+    private static function qualify(string $alias, string $column): string
+    {
+        return $alias === '' ? $column : $alias . '.' . $column;
+    }
 }

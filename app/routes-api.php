@@ -110,7 +110,11 @@ return static function (Router $router): void {
     $router->get('/api/v1/families/{id}/persons', Api::route([FamilyV2Controller::class, 'persons']), ['api-auth']);
     $router->get('/api/v1/families/{id}/persons/deleted', Api::route([FamilyV2Controller::class, 'deletedPersons']), ['api-auth']);
     $router->post('/api/v1/families/{id}/persons', Api::route([FamilyV2Controller::class, 'createPerson']), ['api-auth']);
-    // v3.0 Batch C：人物合并 / 支系移动维护
+    // v3.0 Batch C：人物合并 / 支系移动维护（v3.2 增加候选审核与撤销）
+    $router->get('/api/v1/families/{id}/person-merge/candidates', Api::route([FamilyV2Controller::class, 'mergeCandidates']), ['api-auth']);
+    $router->post('/api/v1/families/{id}/person-merge/candidates/{candidateId}/review', Api::route([FamilyV2Controller::class, 'reviewMergeCandidate']), ['api-auth']);
+    $router->get('/api/v1/families/{id}/person-merges', Api::route([FamilyV2Controller::class, 'mergeLogs']), ['api-auth']);
+    $router->post('/api/v1/families/{id}/person-merges/{mergeId}/restore', Api::route([FamilyV2Controller::class, 'restoreMerge']), ['api-auth']);
     $router->post('/api/v1/families/{id}/persons/{pid}/merge/{dupId}', Api::route([FamilyV2Controller::class, 'mergePersons']), ['api-auth']);
     $router->post('/api/v1/families/{id}/persons/{pid}/branch', Api::route([FamilyV2Controller::class, 'assignBranch']), ['api-auth']);
     $router->post('/api/v1/families/{id}/branches', Api::route([FamilyV2Controller::class, 'createBranch']), ['api-auth']);

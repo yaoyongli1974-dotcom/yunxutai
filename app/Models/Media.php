@@ -151,7 +151,7 @@ final class Media
     {
         $memorial = Memorial::find($memorialId);
         if ($memorial) {
-            Memorial::updateDeceased((int) $memorial['deceased_id'], ['cover_media_id' => $mediaId]);
+            Memorial::updateDeceased((int) ($memorial['person_id'] ?? $memorial['deceased_id']), ['cover_media_id' => $mediaId]);
         }
     }
 

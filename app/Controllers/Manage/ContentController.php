@@ -376,7 +376,7 @@ final class ContentController
         $media = $this->loadMedia((int) $mediaId, (int) $memorial['id']);
 
         if ((int) ($memorial['cover_media_id'] ?? 0) === (int) $media['id']) {
-            Memorial::updateDeceased((int) $memorial['deceased_id'], ['cover_media_id' => null]);
+            Memorial::updateDeceased((int) ($memorial['person_id'] ?? $memorial['deceased_id']), ['cover_media_id' => null]);
         }
 
         $deleted = Media::delete((int) $media['id']);

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Core\Auth;
 use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Policy;
@@ -29,7 +30,6 @@ final class FamilySearchService
 
         $role = Policy::familyRole($familyId, (int) ($user['id'] ?? 0));
         $isMember = $role !== null;
-        $isEditor = in_array($role, ['owner', 'admin', 'genealogy_editor', 'archive_editor'], true);
 
         $q = trim((string) ($filters['q'] ?? ''));
         $scope = (string) ($filters['scope'] ?? 'all');
@@ -45,6 +45,30 @@ final class FamilySearchService
         $likeLoc = $location !== '' ? '%' . self::escapeLike($location) . '%' : '';
         $fulltext = self::fulltextTerm($q);
 
+        $baseResponse = [
+            'family' => $family,
+            'filters' => [
+                'q' => $q,
+                'scope' => $scope,
+                'location' => $location,
+                'year_from' => $yearFrom > 0 ? $yearFrom : '',
+                'year_to' => $yearTo > 0 ? $yearTo : '',
+                'person_id' => $personId,
+            ],
+            'total' => 0,
+            'persons' => [],
+            'archives' => [],
+            'events' => [],
+            'oral' => [],
+            'heirlooms' => [],
+        ];
+        $invalidYear = ($yearFrom > 0 && ($yearFrom < 1000 || $yearFrom > 9999))
+            || ($yearTo > 0 && ($yearTo < 1000 || $yearTo > 9999))
+            || ($yearFrom > 0 && $yearTo > 0 && $yearFrom > $yearTo);
+        if ($invalidYear) {
+            return $baseResponse;
+        }
+
         $persons = [];
         $archives = [];
         $events = [];
@@ -53,15 +77,11 @@ final class FamilySearchService
 
         // 1. 人物档案
         if ($scope === 'all' || $scope === 'persons') {
-            $sql = 'SELECT id, name, gender, birth_date, death_date, birth_place, death_place, biography, privacy
+            $sql = 'SELECT id, name, gender, birth_date, death_date, birth_place, death_place, biography,
+                           privacy, verification_status, is_deceased
                     FROM family_persons WHERE family_id = ? AND deleted_at IS NULL';
+            $sql .= ' AND (' . Policy::personVisibilitySql($role) . ')';
             $params = [$familyId];
-            if (!$isMember) {
-                $sql .= " AND privacy = 'public'";
-            } elseif (!$isEditor) {
-                $sql .= " AND (privacy IN ('public','family') OR created_by = ?)";
-                $params[] = (int) ($user['id'] ?? 0);
-            }
             if ($personId > 0) {
                 $sql .= ' AND id = ?';
                 $params[] = $personId;
@@ -74,12 +94,16 @@ final class FamilySearchService
                 $sql .= ' AND (birth_place LIKE ? OR death_place LIKE ?)';
                 array_push($params, $likeLoc, $likeLoc);
             }
-            if ($yearFrom > 0) {
+            if ($yearFrom > 0 && $yearTo > 0) {
+                $from = sprintf('%04d-01-01', $yearFrom);
+                $to = sprintf('%04d-12-31', $yearTo);
+                $sql .= ' AND ((birth_date BETWEEN ? AND ?) OR (death_date BETWEEN ? AND ?))';
+                array_push($params, $from, $to, $from, $to);
+            } elseif ($yearFrom > 0) {
                 $sql .= ' AND (birth_date >= ? OR death_date >= ?)';
                 $d = sprintf('%04d-01-01', $yearFrom);
                 array_push($params, $d, $d);
-            }
-            if ($yearTo > 0) {
+            } elseif ($yearTo > 0) {
                 $sql .= ' AND (birth_date <= ? OR death_date <= ?)';
                 $d = sprintf('%04d-12-31', $yearTo);
                 array_push($params, $d, $d);
@@ -90,14 +114,13 @@ final class FamilySearchService
 
         // 2. 数字档案
         if ($scope === 'all' || $scope === 'archives') {
-            $sql = "SELECT a.id, a.title, a.description, a.archive_type, a.event_date, a.location, a.privacy
-                    FROM archives a WHERE a.family_id = ? AND a.status <> 'deleted'";
+            $sql = "SELECT a.id, a.title, a.description, a.archive_type, a.event_date, a.location, a.privacy, a.status
+                    FROM archives a WHERE a.family_id = ? AND a.deleted_at IS NULL";
+            $sql .= ' AND (' . Policy::archiveVisibilitySql($role, 'a') . ')';
             $params = [$familyId];
-            if (!$isMember) {
-                $sql .= " AND a.privacy = 'public'";
-            } elseif (!$isEditor) {
-                $sql .= " AND (a.privacy IN ('public','family') OR a.created_by = ?)";
-                $params[] = (int) ($user['id'] ?? 0);
+            if ($personId > 0) {
+                $sql .= ' AND EXISTS (SELECT 1 FROM archive_person_links apl WHERE apl.archive_id = a.id AND apl.person_id = ?)';
+                $params[] = $personId;
             }
             if ($personId > 0) {
                 $sql .= ' AND EXISTS (SELECT 1 FROM archive_person_links apl WHERE apl.archive_id = a.id AND apl.person_id = ?)';
@@ -126,14 +149,9 @@ final class FamilySearchService
         // 3. 家族时间轴大事
         if ($scope === 'all' || $scope === 'events') {
             $sql = "SELECT e.id, e.title, e.description, e.event_date, e.location, e.event_type, e.privacy
-                    FROM family_events e WHERE e.family_id = ? AND e.status = 'active'";
+                    FROM family_events e WHERE e.family_id = ?";
+            $sql .= ' AND (' . Policy::eventVisibilitySql($role, 'e') . ')';
             $params = [$familyId];
-            if (!$isMember) {
-                $sql .= " AND e.privacy = 'public'";
-            } elseif (!$isEditor) {
-                $sql .= " AND (e.privacy IN ('public','family') OR e.created_by = ?)";
-                $params[] = (int) ($user['id'] ?? 0);
-            }
             if ($personId > 0) {
                 $sql .= ' AND EXISTS (SELECT 1 FROM family_event_persons ep WHERE ep.event_id = e.id AND ep.person_id = ?)';
                 $params[] = $personId;
@@ -158,8 +176,8 @@ final class FamilySearchService
             $events = Db::fetchAll($sql, $params);
         }
 
-        // 4. 口述历史转写片段（仅家族成员且授权有效）
-        if ($isMember && ($scope === 'all' || $scope === 'oral')) {
+        // 4. 口述历史转写片段（仅家族成员或平台管理员；授权有效；返回审核状态供展示）
+        if (($isMember || Auth::isAdmin()) && ($scope === 'all' || $scope === 'oral')) {
             $sql = "SELECT s.id, s.session_id, s.speaker, s.transcript, s.corrected_transcript, s.review_status, hs.title AS session_title
                     FROM oral_history_segments s
                     JOIN oral_history_sessions hs ON hs.id = s.session_id
@@ -179,29 +197,20 @@ final class FamilySearchService
 
         // 5. 传家宝器物
         if ($scope === 'all' || $scope === 'heirlooms') {
-            try {
-                $sql = "SELECT id, name, era_label, material, current_custodian, provenance, story, privacy
-                        FROM family_heirlooms WHERE family_id = ? AND status = 'active'";
-                $params = [$familyId];
-                if (!$isMember) {
-                    $sql .= " AND privacy = 'public'";
-                } elseif (!$isEditor) {
-                    $sql .= " AND (privacy IN ('public','family') OR created_by = ?)";
-                    $params[] = (int) ($user['id'] ?? 0);
-                }
-                if ($likeQ !== '') {
-                    $sql .= self::textFilter('heirlooms', $fulltext);
-                    array_push($params, ...self::textParams('heirlooms', $fulltext, $likeQ, 5));
-                }
-                if ($likeLoc !== '') {
-                    $sql .= ' AND (provenance LIKE ? OR story LIKE ?)';
-                    array_push($params, $likeLoc, $likeLoc);
-                }
-                $sql .= ' ORDER BY id DESC LIMIT 30';
-                $heirlooms = Db::fetchAll($sql, $params);
-            } catch (\Throwable) {
-                $heirlooms = [];
+            $sql = "SELECT id, name, era_label, material, current_custodian, provenance, story, privacy
+                    FROM family_heirlooms WHERE family_id = ?";
+            $sql .= ' AND (' . Policy::heirloomVisibilitySql($role) . ')';
+            $params = [$familyId];
+            if ($likeQ !== '') {
+                $sql .= self::textFilter('heirlooms', $fulltext);
+                array_push($params, ...self::textParams('heirlooms', $fulltext, $likeQ, 5));
             }
+            if ($likeLoc !== '') {
+                $sql .= ' AND (provenance LIKE ? OR story LIKE ?)';
+                array_push($params, $likeLoc, $likeLoc);
+            }
+            $sql .= ' ORDER BY id DESC LIMIT 30';
+            $heirlooms = Db::fetchAll($sql, $params);
         }
 
         $total = count($persons) + count($archives) + count($events) + count($oral) + count($heirlooms);

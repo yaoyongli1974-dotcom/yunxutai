@@ -337,6 +337,41 @@ final class FamilyV2Controller extends BaseController
         return Api::ok(['ok' => true]);
     }
 
+    public function mergeCandidates(Request $request, string $id): Response
+    {
+        $familyId = $this->id($id);
+        $user = $this->user();
+        return Api::ok([
+            'items' => $this->call(fn () => GenealogyService::mergeCandidates($user, $familyId)),
+        ]);
+    }
+
+    public function reviewMergeCandidate(Request $request, string $id, string $candidateId): Response
+    {
+        $familyId = $this->id($id);
+        $candidate = $this->id($candidateId);
+        $decision = Input::string($request, 'decision');
+        $this->call(fn () => GenealogyService::reviewMergeCandidate($this->user(), $familyId, $candidate, $decision));
+        return Api::ok(['ok' => true]);
+    }
+
+    public function mergeLogs(Request $request, string $id): Response
+    {
+        $familyId = $this->id($id);
+        $user = $this->user();
+        return Api::ok([
+            'items' => $this->call(fn () => GenealogyService::mergeLogs($user, $familyId)),
+        ]);
+    }
+
+    public function restoreMerge(Request $request, string $id, string $mergeId): Response
+    {
+        $familyId = $this->id($id);
+        $mergeLogId = $this->id($mergeId);
+        $this->call(fn () => GenealogyService::restoreMerge($this->user(), $familyId, $mergeLogId));
+        return Api::ok(['ok' => true]);
+    }
+
     public function createBranch(Request $request, string $id): Response
     {
         $familyId = $this->id($id);

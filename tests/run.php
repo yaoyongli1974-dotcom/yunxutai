@@ -4417,6 +4417,9 @@ require __DIR__ . '/integration/v310_search_payment_test.php';
 echo "\n[v3.1 私密家族公开档案可见性修复]\n";
 require __DIR__ . '/integration/v310_archive_visibility_test.php';
 
+echo "\n[v3.2 阶段1 人物主数据闭环、搜索权限与年份过滤]\n";
+require __DIR__ . '/integration/v320_stage1_test.php';
+
 echo "\n========== 结果 ==========\n";
 echo "通过：{$passed}，失败：{$failed}\n";
 if ($failed > 0) {

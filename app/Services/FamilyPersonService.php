@@ -35,22 +35,51 @@ final class FamilyPersonService
             throw new HttpException(422, '活人资料必须保持私密，并需单独授权后才能公开');
         }
 
-        $id = Db::insert('family_persons', [
-            'family_id' => $familyId,
-            'name' => $name,
-            'gender' => self::enum($data['gender'] ?? 'unknown', ['unknown', 'male', 'female', 'other'], 'unknown'),
-            'birth_date' => self::date($data['birth_date'] ?? null),
-            'death_date' => self::date($data['death_date'] ?? null),
-            'birth_place' => self::text($data['birth_place'] ?? null, 190),
-            'death_place' => self::text($data['death_place'] ?? null, 190),
-            'biography' => self::text($data['biography'] ?? null),
-            'privacy' => $privacy,
-            // 公开仍须后续审核核验，创建时不得自动成为已确认事实。
-            'verification_status' => 'none',
-            'is_deceased' => $isDeceased ? 1 : 0,
-            'created_by' => (int) $user['id'],
-        ]);
-        Audit::log('person.create', 'person', $id, ['family_id' => $familyId], (int) $user['id']);
+        $gender = self::enum($data['gender'] ?? 'unknown', ['unknown', 'male', 'female', 'other'], 'unknown');
+        $birthDate = self::date($data['birth_date'] ?? null);
+        $deathDate = self::date($data['death_date'] ?? null);
+        $birthPlace = self::text($data['birth_place'] ?? null, 190);
+        $deathPlace = self::text($data['death_place'] ?? null, 190);
+        $biography = self::text($data['biography'] ?? null);
+        $userId = (int) $user['id'];
+
+        $id = self::transactional(static function () use (
+            $familyId, $name, $gender, $birthDate, $deathDate, $birthPlace, $deathPlace,
+            $biography, $privacy, $isDeceased, $userId
+        ): int {
+            $personId = Db::insert('persons', [
+                'full_name' => $name,
+                'gender' => $gender,
+                'birth_date' => $birthDate,
+                'death_date' => $deathDate,
+                'birth_place' => $birthPlace,
+                'death_place' => $deathPlace,
+                'bio' => $biography,
+                'verification_status' => 'none',
+                'created_by' => $userId,
+            ]);
+            $familyPersonId = Db::insert('family_persons', [
+                'family_id' => $familyId,
+                'person_id' => $personId,
+                'name' => $name,
+                'gender' => $gender,
+                'birth_date' => $birthDate,
+                'death_date' => $deathDate,
+                'birth_place' => $birthPlace,
+                'death_place' => $deathPlace,
+                'biography' => $biography,
+                'privacy' => $privacy,
+                // 公开仍须后续审核核验，创建时不得自动成为已确认事实。
+                'verification_status' => 'none',
+                'is_deceased' => $isDeceased ? 1 : 0,
+                'created_by' => $userId,
+            ]);
+            Audit::log('person.create', 'person', $familyPersonId, [
+                'family_id' => $familyId,
+                'person_id' => $personId,
+            ], $userId);
+            return $familyPersonId;
+        });
         return $id;
     }
 
@@ -301,11 +330,48 @@ final class FamilyPersonService
         if (!$deceased && $privacy !== 'private') {
             throw new HttpException(422, '活人资料必须保持私密，并需单独授权后才能公开');
         }
-        if ($changes !== []) {
-            Db::update('family_persons', $changes, 'id = ? AND family_id = ?', [$personId, $familyId]);
+        $hadChanges = $changes !== [];
+        $finalName = (string) ($changes['name'] ?? $person['name']);
+        $finalGender = (string) ($changes['gender'] ?? $person['gender'] ?? 'unknown');
+        $finalBirthDate = array_key_exists('birth_date', $changes) ? $changes['birth_date'] : $person['birth_date'];
+        $finalDeathDate = array_key_exists('death_date', $changes) ? $changes['death_date'] : $person['death_date'];
+        $finalBirthPlace = array_key_exists('birth_place', $changes) ? $changes['birth_place'] : $person['birth_place'];
+        $finalDeathPlace = array_key_exists('death_place', $changes) ? $changes['death_place'] : $person['death_place'];
+        $finalBiography = array_key_exists('biography', $changes) ? $changes['biography'] : $person['biography'];
+        $finalVerification = (string) ($person['verification_status'] ?? 'none');
+        $userId = (int) $user['id'];
+        $linkedNew = false;
+        self::transactional(static function () use (
+            &$changes, &$linkedNew, $person, $personId, $familyId, $userId,
+            $finalName, $finalGender, $finalBirthDate, $finalDeathDate, $finalBirthPlace,
+            $finalDeathPlace, $finalBiography, $finalVerification
+        ): void {
+            $personData = [
+                'full_name' => $finalName,
+                'gender' => $finalGender,
+                'birth_date' => $finalBirthDate,
+                'death_date' => $finalDeathDate,
+                'birth_place' => $finalBirthPlace,
+                'death_place' => $finalDeathPlace,
+                'bio' => $finalBiography,
+                'verification_status' => $finalVerification,
+            ];
+            $linkedPersonId = !empty($person['person_id']) ? (int) $person['person_id'] : 0;
+            if ($linkedPersonId > 0 && Db::value('SELECT id FROM persons WHERE id = ? LIMIT 1', [$linkedPersonId]) !== null) {
+                Db::update('persons', $personData + ['deleted_at' => null], 'id = ?', [$linkedPersonId]);
+            } else {
+                $linkedPersonId = Db::insert('persons', $personData + ['created_by' => $userId]);
+                $changes['person_id'] = $linkedPersonId;
+                $linkedNew = true;
+            }
+            if ($changes !== []) {
+                Db::update('family_persons', $changes, 'id = ? AND family_id = ?', [$personId, $familyId]);
+            }
+        });
+        if ($hadChanges || $linkedNew) {
             Audit::log('person.update', 'person', $personId, [
                 'family_id' => $familyId, 'fields' => array_keys($changes),
-            ], (int) $user['id']);
+            ], $userId);
         }
     }
 
@@ -328,13 +394,29 @@ final class FamilyPersonService
         if ($person === null) {
             throw new HttpException(404, '人物不存在');
         }
-        Db::update(
-            'family_persons',
-            ['deleted_at' => date('Y-m-d H:i:s'), 'privacy' => 'private', 'verification_status' => 'none'],
-            'id = ? AND family_id = ?',
-            [$personId, $familyId]
-        );
-        Audit::log('person.delete', 'person', $personId, ['family_id' => $familyId], (int) $user['id']);
+        $userId = (int) $user['id'];
+        self::transactional(static function () use ($person, $familyId, $personId): void {
+            Db::update(
+                'family_persons',
+                ['deleted_at' => date('Y-m-d H:i:s'), 'privacy' => 'private', 'verification_status' => 'none'],
+                'id = ? AND family_id = ?',
+                [$personId, $familyId]
+            );
+            $personIdLink = !empty($person['person_id']) ? (int) $person['person_id'] : 0;
+            if ($personIdLink > 0) {
+                $otherActive = (int) Db::value(
+                    'SELECT COUNT(*) FROM family_persons WHERE person_id = ? AND id <> ? AND deleted_at IS NULL',
+                    [$personIdLink, $personId]
+                );
+                if ($otherActive === 0) {
+                    Db::update('persons', [
+                        'deleted_at' => date('Y-m-d H:i:s'),
+                        'verification_status' => 'none',
+                    ], 'id = ?', [$personIdLink]);
+                }
+            }
+        });
+        Audit::log('person.delete', 'person', $personId, ['family_id' => $familyId], $userId);
         Policy::clearCache();
         return true;
     }
@@ -352,7 +434,7 @@ final class FamilyPersonService
         }
         Policy::require('person.edit', ['family_id' => $familyId, 'family' => $family], $user);
         $person = Db::fetch(
-            'SELECT id, deleted_at FROM family_persons WHERE id = ? AND family_id = ? LIMIT 1',
+            'SELECT id, person_id, deleted_at FROM family_persons WHERE id = ? AND family_id = ? LIMIT 1',
             [$personId, $familyId]
         );
         if ($person === null) {
@@ -361,8 +443,15 @@ final class FamilyPersonService
         if ($person['deleted_at'] === null) {
             return false;
         }
-        Db::update('family_persons', ['deleted_at' => null], 'id = ? AND family_id = ?', [$personId, $familyId]);
-        Audit::log('person.restore', 'person', $personId, ['family_id' => $familyId], (int) $user['id']);
+        $userId = (int) $user['id'];
+        self::transactional(static function () use ($person, $familyId, $personId): void {
+            Db::update('family_persons', ['deleted_at' => null], 'id = ? AND family_id = ?', [$personId, $familyId]);
+            $personIdLink = !empty($person['person_id']) ? (int) $person['person_id'] : 0;
+            if ($personIdLink > 0) {
+                Db::update('persons', ['deleted_at' => null], 'id = ?', [$personIdLink]);
+            }
+        });
+        Audit::log('person.restore', 'person', $personId, ['family_id' => $familyId], $userId);
         Policy::clearCache();
         return true;
     }
@@ -383,25 +472,38 @@ final class FamilyPersonService
         }
         Policy::require('person.edit', ['family_id' => $targetFamilyId, 'family' => $targetFamily], $user);
         $person = self::updatePersonGuard($user, $familyId, $personId);
-        Db::update(
-            'family_persons',
-            ['family_id' => $targetFamilyId],
-            'id = ?',
-            [$personId]
-        );
-        // 支系归属与家族事件/纪念馆关联脱离原家族，避免悬空引用。
-        Db::query('DELETE FROM person_branch_members WHERE person_id = ? AND family_id = ?', [$personId, $familyId]);
-        Db::query('DELETE FROM person_memorial_links WHERE person_id = ? AND family_id = ?', [$personId, $familyId]);
-        Db::query(
-            'DELETE fep FROM family_event_persons fep
-             INNER JOIN family_events e ON e.id = fep.event_id
-             WHERE fep.person_id = ? AND e.family_id = ?',
-            [$personId, $familyId]
-        );
+        $userId = (int) $user['id'];
+        self::transactional(static function () use ($person, $familyId, $personId, $targetFamilyId, $userId): void {
+            $changes = ['family_id' => $targetFamilyId];
+            if (empty($person['person_id'])) {
+                $linkedPersonId = Db::insert('persons', [
+                    'full_name' => (string) $person['name'],
+                    'gender' => (string) ($person['gender'] ?? 'unknown'),
+                    'birth_date' => $person['birth_date'],
+                    'death_date' => $person['death_date'],
+                    'birth_place' => $person['birth_place'],
+                    'death_place' => $person['death_place'],
+                    'bio' => $person['biography'],
+                    'verification_status' => (string) ($person['verification_status'] ?? 'none'),
+                    'created_by' => $userId,
+                ]);
+                $changes['person_id'] = $linkedPersonId;
+            }
+            Db::update('family_persons', $changes, 'id = ?', [$personId]);
+            // 支系归属与家族事件/纪念馆关联脱离原家族，避免悬空引用。
+            Db::query('DELETE FROM person_branch_members WHERE person_id = ? AND family_id = ?', [$personId, $familyId]);
+            Db::query('DELETE FROM person_memorial_links WHERE person_id = ? AND family_id = ?', [$personId, $familyId]);
+            Db::query(
+                'DELETE fep FROM family_event_persons fep
+                 INNER JOIN family_events e ON e.id = fep.event_id
+                 WHERE fep.person_id = ? AND e.family_id = ?',
+                [$personId, $familyId]
+            );
+        });
         Audit::log('person.transfer', 'person', $personId, [
             'from_family_id' => $familyId, 'to_family_id' => $targetFamilyId,
             'name_hash' => hash('sha256', (string) $person['name']),
-        ], (int) $user['id']);
+        ], $userId);
         Policy::clearCache();
         return $targetFamilyId;
     }
@@ -485,5 +587,14 @@ final class FamilyPersonService
         }
         $value = trim((string) $value);
         return $value === '' ? null : mb_substr($value, 0, $max);
+    }
+
+    /** 兼容外层已有事务（如 GEDCOM / CSV 导入）：不重复 beginTransaction。 */
+    private static function transactional(callable $callback): mixed
+    {
+        if (Db::pdo()->inTransaction()) {
+            return $callback();
+        }
+        return Db::transaction($callback);
     }
 }

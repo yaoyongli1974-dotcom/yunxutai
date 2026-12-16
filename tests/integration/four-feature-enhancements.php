@@ -62,7 +62,7 @@ test('新功能1：农历忌日提醒派发与幂等去重、仪表盘未来纪�
     check($mem !== null, '应找到新建纪念馆');
 
     // 设置农历正月初一忌日（2026-02-17）
-    AnniversaryReminderService::saveDeceasedLunarDates((int) $mem['deceased_id'], [
+    AnniversaryReminderService::saveDeceasedLunarDates((int) ($mem['person_id'] ?? $mem['deceased_id']), [
         'death_lunar_month' => 1,
         'death_lunar_day' => 1,
         'death_lunar_leap' => 0,

@@ -202,6 +202,8 @@ $router->get('/families/{id}/persons/new', [FamilyPersonController::class, 'crea
 $router->post('/families/{id}/persons', [FamilyPersonController::class, 'store'], ['auth']);
 $router->get('/families/{id}/persons/merge', [FamilyPersonController::class, 'mergeForm'], ['auth']);
 $router->post('/families/{id}/persons/merge', [FamilyPersonController::class, 'merge'], ['auth']);
+$router->post('/families/{id}/persons/merge/{mergeLogId}/restore', [FamilyPersonController::class, 'restoreMerge'], ['auth']);
+$router->post('/families/{id}/persons/merge-candidates/{candidateId}/review', [FamilyPersonController::class, 'reviewMergeCandidate'], ['auth']);
 $router->get('/families/{id}/persons/{personId}', [FamilyPersonController::class, 'show'], ['auth']);
 $router->get('/families/{id}/persons/{personId}/edit', [FamilyPersonController::class, 'edit'], ['auth']);
 $router->post('/families/{id}/persons/{personId}/edit', [FamilyPersonController::class, 'update'], ['auth']);
