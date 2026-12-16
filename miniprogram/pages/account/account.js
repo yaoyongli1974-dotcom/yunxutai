@@ -81,6 +81,10 @@ Page({
     wx.navigateTo({ url: '/pages/todos/index' });
   },
 
+  onWorkspaceTap: function () {
+    wx.switchTab({ url: '/pages/workspace/index' });
+  },
+
   onRevokeSubscription: function (e) {
     const that = this;
     const id = e.currentTarget.dataset.id;

@@ -1,0 +1,56 @@
+<view class="page" wx:if="{{loading}}">
+  <view class="state"><text>正在加载个人数字记忆中心…</text></view>
+</view>
+<view class="page" wx:elif="{{error}}">
+  <view class="state"><text class="error">{{error}}</text><button class="btn ghost" bindtap="load">重新加载</button></view>
+</view>
+<view class="page" wx:else>
+  <view class="head">
+    <text class="title">个人数字记忆中心</text>
+    <text class="sub">只统计与展示你有权查看的资料</text>
+  </view>
+
+  <view class="stats">
+    <view class="stat"><text class="stat-num">{{stats.memories || 0}}</text><text class="stat-label">我的记忆</text></view>
+    <view class="stat"><text class="stat-num">{{stats.families || 0}}</text><text class="stat-label">我的家族</text></view>
+    <view class="stat"><text class="stat-num">{{stats.memorials || 0}}</text><text class="stat-label">我的纪念馆</text></view>
+    <view class="stat"><text class="stat-num">{{todoCount}}</text><text class="stat-label">我的待办</text></view>
+    <view class="stat"><text class="stat-num">{{stats.archives || 0}}</text><text class="stat-label">我的档案</text></view>
+    <view class="stat"><text class="stat-num">{{stats.ai_tasks || 0}}</text><text class="stat-label">AI 工作</text></view>
+  </view>
+
+  <view class="shortcuts">
+    <view class="shortcut" data-url="/pages/families/list" bindtap="onNav">我的家族</view>
+    <view class="shortcut" data-url="/pages/memorials/list" bindtap="onNav">我的纪念馆</view>
+    <view class="shortcut" data-url="/pages/my-archives/index" bindtap="onNav">我的档案</view>
+    <view class="shortcut" data-url="/pages/todos/index" bindtap="onNav">我的待办</view>
+    <view class="shortcut" data-url="/pages/ai-work/index" bindtap="onNav">我的 AI 工作</view>
+    <view class="shortcut" data-url="/pages/contributions/index" bindtap="onNav">我的贡献</view>
+  </view>
+
+  <view class="block">
+    <text class="block-title">我的记忆</text>
+    <view class="empty" wx:if="{{!memoryItems.length}}">还没有由你创建的记忆条目。进入家族空间补充人物、上传档案或记录口述历史。</view>
+    <view class="card" wx:for="{{memoryItems}}" wx:key="url" data-url="{{item.miniUrl}}" bindtap="onMemoryTap">
+      <text class="card-title">{{item.title}}</text>
+      <text class="card-meta">{{item.typeLabel}} · {{item.family_name}} {{item.date ? ' · ' + item.date : ''}}</text>
+      <text class="card-desc" wx:if="{{item.excerpt}}">{{item.excerpt}}</text>
+    </view>
+  </view>
+
+  <view class="block" wx:if="{{families.length}}">
+    <text class="block-title">我的家族</text>
+    <view class="card" wx:for="{{families}}" wx:key="id" data-id="{{item.id}}" bindtap="onFamilyTap">
+      <text class="card-title">{{item.name}}</text>
+      <text class="card-meta">角色：{{item.member_role}} · 人物 {{item.counts.persons || 0}} · 档案 {{item.counts.archives || 0}}</text>
+    </view>
+  </view>
+
+  <view class="block" wx:if="{{memorials.length}}">
+    <text class="block-title">我的纪念馆</text>
+    <view class="card" wx:for="{{memorials}}" wx:key="id" data-slug="{{item.slug}}" bindtap="onMemorialTap">
+      <text class="card-title">{{item.title}}</text>
+      <text class="card-meta">逝者：{{item.full_name}} · 角色：{{item.member_role}}</text>
+    </view>
+  </view>
+</view>

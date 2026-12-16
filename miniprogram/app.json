@@ -24,7 +24,11 @@
     "pages/anniversaries/index",
     "pages/todos/index",
     "pages/voice-note/record",
-    "pages/family-tools/index"
+    "pages/family-tools/index",
+    "pages/workspace/index",
+    "pages/my-archives/index",
+    "pages/ai-work/index",
+    "pages/contributions/index"
   ],
   "window": {
     "navigationBarTitleText": "云叙台",
@@ -46,6 +50,10 @@
       {
         "pagePath": "pages/families/list",
         "text": "家族"
+      },
+      {
+        "pagePath": "pages/workspace/index",
+        "text": "记忆"
       },
       {
         "pagePath": "pages/account/account",

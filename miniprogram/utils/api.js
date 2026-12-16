@@ -2,6 +2,7 @@
  * /api/v1 方法映射：与 docs/api.md 一一对应。
  * 所有方法返回 Promise，成功时是响应包络中的 data，失败时是 { code, message }。
  */
+const config = require('../config');
 const request = require('./request');
 
 // request.js 的 buildUrl 已拼接 config.API_PREFIX（/api/v1），这里只写资源路径，
@@ -244,7 +245,7 @@ function uploadArchiveFile(id, filePath, uploadKey, extra) {
   return new Promise(function (resolve, reject) {
     var token = request.getToken ? request.getToken() : '';
     wx.uploadFile({
-      url: BASE + '/api/v1/archives/' + idPath(id) + '/files',
+      url: String(config.BASE_URL || '').replace(/\/+$/, '') + String(config.API_PREFIX || '/api/v1').replace(/\/+$/, '') + '/archives/' + idPath(id) + '/files',
       filePath: filePath,
       name: 'file',
       header: { 'Authorization': 'Bearer ' + token },
@@ -359,6 +360,14 @@ function updateFamily(id, payload) { return request.post(BASE + '/families/' + i
 /** POST /families/{id}/status/{action} —— 家族状态（archive/suspend/restore）。 */
 function familyStatus(id, action) { return request.post(BASE + '/families/' + idPath(id) + '/status/' + encodeURIComponent(String(action)), {}); }
 
+/* v3.2.0：个人数字记忆中心 / 工作台 / 贡献记录 / 事实异议 */
+function getOverview() { return request.get(BASE + '/me/overview'); }
+function getMyMemory(params) { return request.get(BASE + '/me/memory' + query(params || { limit: 20 })); }
+function getMyArchives(params) { return request.get(BASE + '/me/archives' + query(params || { limit: 20 })); }
+function getMyAiTasks(params) { return request.get(BASE + '/me/ai-tasks' + query(params || { limit: 20 })); }
+function getMyContributions(params) { return request.get(BASE + '/me/contributions' + query(params || { limit: 50 })); }
+function disputeFact(id, reason) { return request.post(BASE + '/ai/facts/' + idPath(id) + '/dispute', { reason: reason || '' }); }
+
 module.exports = {
   // auth
   login: login,
@@ -472,4 +481,11 @@ module.exports = {
   offlineExhibition: offlineExhibition,
   updateFamily: updateFamily,
   familyStatus: familyStatus,
+  // v3.2.0
+  getOverview: getOverview,
+  getMyMemory: getMyMemory,
+  getMyArchives: getMyArchives,
+  getMyAiTasks: getMyAiTasks,
+  getMyContributions: getMyContributions,
+  disputeFact: disputeFact,
 };

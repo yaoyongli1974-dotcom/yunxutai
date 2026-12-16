@@ -1,0 +1,11 @@
+<view class="page" wx:if="{{loading}}"><view class="state"><text>正在加载贡献记录…</text></view></view>
+<view class="page" wx:elif="{{error}}"><view class="state"><text class="err">{{error}}</text><button class="btn ghost" bindtap="load">重新加载</button></view></view>
+<view class="page" wx:else>
+  <view class="head"><text class="title">我的贡献记录</text><text class="sub">仅显示本人参与且当前仍有权查看的合法贡献</text></view>
+  <view class="empty" wx:if="{{!items.length}}">还没有可查看的贡献记录。</view>
+  <view class="card" wx:for="{{items}}" wx:key="id">
+    <text class="card-title">{{item.type_label}} · {{item.resource_title}}</text>
+    <text class="card-meta">{{item.family_name}} · {{item.created_at}}</text>
+    <text class="card-meta">状态：{{item.review_status}}{{item.result_note ? ' · ' + item.result_note : ''}}</text>
+  </view>
+</view>

@@ -147,4 +147,5 @@ module.exports = {
   isLoggedIn: isLoggedIn,
   getCachedUser: getCachedUser,
   clearSession: clearSession,
+  getToken: request.getToken,
 };

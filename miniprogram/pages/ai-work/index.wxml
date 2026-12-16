@@ -1,0 +1,10 @@
+<view class="page" wx:if="{{loading}}"><view class="state"><text>正在加载 AI 工作…</text></view></view>
+<view class="page" wx:elif="{{error}}"><view class="state"><text class="err">{{error}}</text><button class="btn ghost" bindtap="load">重新加载</button></view></view>
+<view class="page" wx:else>
+  <view class="head"><text class="title">我的 AI 工作</text><text class="sub">AI 生成结果需人工确认，不自动成为已确认事实</text></view>
+  <view class="empty" wx:if="{{!items.length}}">还没有 AI 任务。进入家族 AI 记忆工坊即可发起整理任务。</view>
+  <view class="card" wx:for="{{items}}" wx:key="id" data-family="{{item.family_id}}" bindtap="onOpen">
+    <text class="card-title">{{item.typeLabel}} #{{item.id}}</text>
+    <text class="card-meta">{{item.family_name}} · {{item.statusLabel}} · {{item.created_at}}</text>
+  </view>
+</view>

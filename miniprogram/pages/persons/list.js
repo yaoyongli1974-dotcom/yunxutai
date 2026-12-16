@@ -104,8 +104,7 @@ Page({
     const id = e.currentTarget.dataset.id;
     api.getPerson(id).then(function (res) {
       const p = (res && res.person) || {};
-      that.setData({
-        detail: {
+      const detail = {
           id: p.id || id,
           name: text(p.name),
           genderLabel: GENDER_LABELS[p.gender] || '未知',
@@ -116,7 +115,14 @@ Page({
           biography: text(p.biography),
           privacyLabel: PRIVACY_LABELS[p.privacy] || '私密',
           verificationLabel: p.verification_status === 'verified' ? '已核验' : '待核验',
-        },
+          linkedFamilies: (res && res.linked_families) || [],
+          relations: (res && res.relations) || [],
+          oralSessions: (res && res.oral_sessions) || [],
+          facts: (res && res.facts) || [],
+          disputes: (res && res.disputes) || [],
+        };
+      that.setData({
+        detail: detail,
         editForm: {
           name: text(p.name),
           birthDate: text(p.birth_date),

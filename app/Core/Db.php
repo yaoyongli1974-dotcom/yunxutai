@@ -8,6 +8,7 @@ use PDO;
 final class Db
 {
     private static ?PDO $pdo = null;
+    private static int $queryCount = 0;
 
     public static function pdo(): PDO
     {
@@ -36,9 +37,20 @@ final class Db
 
     public static function query(string $sql, array $params = []): \PDOStatement
     {
+        self::$queryCount++;
         $stmt = self::pdo()->prepare($sql);
         $stmt->execute($params);
         return $stmt;
+    }
+
+    public static function resetQueryCount(): void
+    {
+        self::$queryCount = 0;
+    }
+
+    public static function queryCount(): int
+    {
+        return self::$queryCount;
     }
 
     public static function fetch(string $sql, array $params = []): ?array

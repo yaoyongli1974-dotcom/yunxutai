@@ -21,6 +21,15 @@
   </view>
 
   <view class="block">
+    <text class="block-title">个人数字记忆中心</text>
+    <text class="note">个人概览、我的记忆、家族、纪念馆、档案、待办、AI 工作与贡献记录。</text>
+    <view class="todo-entry" bindtap="onWorkspaceTap">
+      <text class="todo-entry-label">进入个人数字记忆中心</text>
+      <text class="todo-entry-arrow">›</text>
+    </view>
+  </view>
+
+  <view class="block">
     <text class="block-title">事务中心</text>
     <text class="note">待处理事项一目了然：待审关系、待审投稿、家族邀请、草稿纪念馆。</text>
     <view class="todo-entry" bindtap="onTodosTap">

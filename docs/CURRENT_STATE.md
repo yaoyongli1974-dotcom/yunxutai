@@ -3,7 +3,7 @@
 > 本文件描述**仓库真实代码状态**，是长期维护的"现状快照"，区别于 `PRODUCT_ROADMAP.md`（长期规划）
 > 与 `docs/development/**`（逐版本实施与证据报告）。
 > 状态口径：`Implemented`（代码已实现）≠ `Verified`（已通过测试/联调）≠ `Released`（已生产发布）。
-> 最近更新：v3.1.0（人物主数据统一 / 全文检索 / 定时任务编排 / 支付收敛）。
+> 最近更新：v3.2.0（个人数字记忆中心 / 统一工作台 / 跨领域关联 / AI 与家族协作 / Web 与小程序一致性 / 人物主数据闭环与搜索权限修复）。
 
 ---
 
@@ -52,7 +52,9 @@ v3.1.0 起，人物数据收敛到统一主表，消除"纪念馆链 / 家族链
 - 回填工具：`php bin/migrate-persons.php`（幂等，支持 `--dry-run / --batch / --resume`）。
 
 **兼容做法**：全部 `JOIN deceased` 的业务查询已改为 `JOIN person_directory`；写 `deceased` 的
-`Db::update` 已改到 `persons`。新功能应直接使用 `persons` / `person_directory`，不再写 `deceased`。
+`Db::update` 已改到 `persons`。v3.2.0 起 `FamilyPersonService` 的全部写路径（create/update/delete/restore/transfer）
+在事务内同步 `persons` 并通过 `person_id` 关联；删除仅在无其他活跃家族引用时软删 `persons`；合并保存快照并支持冲突检测撤销；
+完整性检查见 `bin/check-person-integrity.php`。新功能继续使用 `persons` / `person_directory`，不再写 `deceased`。
 
 ## 4. 检索
 
