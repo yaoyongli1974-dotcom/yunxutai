@@ -578,6 +578,15 @@ jobs:
         env:
           PRODUCTION_EVIDENCE_HMAC_KEY: ${{ secrets.PRODUCTION_EVIDENCE_HMAC_KEY }}
         run: |
+          set -eu
+          # 仅显式 workflow_dispatch 发布门禁要求完整 GO（非 GO 退出码 2 阻断）。
+          # tag push / schedule 属于普通验证运行：report-only 模式下 CONDITIONAL_GO（代码通过、
+          # 发布授权未完成）退出码 0，不会伪装成代码构建失败；NO_GO（代码/证据失败）仍退出码 1 阻断。
+          GATE_ARGS=""
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            GATE_ARGS="--require-go"
+          fi
+          set +e
           php bin/release-gate.php \
             --expect-version="$APP_VERSION" \
             --expected-run-id="$GITHUB_RUN_ID" \
@@ -588,7 +597,35 @@ jobs:
             --release-tag="${{ github.event.inputs.release_tag }}" \
             --operator-confirm="${{ github.event.inputs.release_operator_confirm }}" \
             --out=storage/logs/v218/release-gate.json \
-            --require-go
+            $GATE_ARGS
+          gate_code=$?
+          set -e
+          # 码 2 = workflow_dispatch 严格门禁未取得 GO（发布授权未完成）；
+          # 码 1 = NO_GO（代码/证据验证失败）。区分两类原因，避免混淆。
+          if [ "$gate_code" -eq 2 ]; then
+            echo "::error::发布门禁未取得 GO：发布授权未完成或缺少发布确认，按严格 GO 门禁阻断（exit 2）"
+          elif [ "$gate_code" -eq 1 ]; then
+            echo "::error::发布门禁 NO_GO：代码/证据验证失败（exit 1）"
+          fi
+          exit "$gate_code"
+      - name: State release gate verdict (non-blocking)
+        if: always() && github.event_name != 'pull_request'
+        run: |
+          php -r '
+          $path = "storage/logs/v218/release-gate.json";
+          if (!is_file($path)) { exit(0); }
+          $g = json_decode((string) file_get_contents($path), true);
+          if (!is_array($g)) { exit(0); }
+          $verdict = (string) ($g["verdict"] ?? "");
+          $mode = (string) ($g["gate_mode"] ?? "");
+          $reasons = implode(", ", array_map("strval", (array) ($g["failure_reasons"] ?? [])));
+          echo "release-gate verdict=" . $verdict . " mode=" . $mode . " reasons=" . $reasons . "\n";
+          if ($verdict === "CONDITIONAL_GO") {
+              echo "::notice::代码验证已通过（code/capacity/ci/restore PASS），发布授权未完成（非代码构建失败）：" . $reasons;
+          } elseif ($verdict === "NO_GO") {
+              echo "::error::代码/证据验证失败（NO_GO）：" . $reasons;
+          }
+          '
       - uses: actions/upload-artifact@v4
         if: always() && github.event_name != 'pull_request'
         with:
