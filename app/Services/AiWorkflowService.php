@@ -200,6 +200,7 @@ final class AiWorkflowService
         Audit::log('ai.workflow.created', 'ai_workflow', $id, [
             'family_id' => $familyId, 'type' => $type,
         ], (int) ($user['id'] ?? 0));
+        ContributionService::record($user, $familyId, 'ai.workflow', 'ai_workflow', $id, 'pending', $type);
         return $id;
     }
 
@@ -1786,9 +1787,67 @@ final class AiWorkflowService
             'family_id' => (int) $fact['family_id'], 'from' => $before, 'to' => $verification,
             'version' => $version,
         ], (int) ($user['id'] ?? 0));
+        ContributionService::record(
+            $user, (int) $fact['family_id'], 'ai.fact.review', 'memory_fact', $factId,
+            $verification === 'rejected' ? 'rejected' : 'confirmed', $note
+        );
         if ($workflowId > 0) {
             self::syncWorkflowReview($workflowId, $user);
         }
+    }
+
+    /**
+     * 家族成员对事实记录提出异议：不覆盖事实内容，转为 disputed/needs_revision 并保留修订历史。
+     * 仅当前家族有效成员可提交；最终审核仍由 owner/admin 走 reviewFact。
+     */
+    public static function disputeFact(?array $user, int $factId, string $reason): void
+    {
+        $fact = Db::fetch('SELECT * FROM memory_facts WHERE id = ? LIMIT 1', [$factId]);
+        if ($fact === null) {
+            throw new HttpException(404, '事实记录不存在');
+        }
+        $familyId = (int) $fact['family_id'];
+        $userId = (int) ($user['id'] ?? 0);
+        if (Policy::familyRole($familyId, $userId) === null) {
+            throw new HttpException(404, '事实记录不存在');
+        }
+        $reason = trim($reason);
+        if ($reason === '' || mb_strlen($reason) > 500) {
+            throw new HttpException(422, '请填写 500 字以内的异议说明');
+        }
+        $before = (string) $fact['verification_status'];
+        if ($before === 'disputed') {
+            throw new HttpException(422, '该事实已处于争议状态');
+        }
+        $version = (int) ($fact['version'] ?? 1) + 1;
+        $now = date('Y-m-d H:i:s');
+        $note = mb_substr($reason, 0, 500);
+        Db::transaction(static function () use ($fact, $factId, $note, $version, $before, $now, $userId): void {
+            $updated = Db::update('memory_facts', [
+                'verification_status' => 'disputed',
+                'review_status' => 'needs_revision',
+                'review_note' => $note,
+                'version' => $version,
+                'reviewed_by' => $userId,
+                'reviewed_at' => $now,
+            ], 'id = ? AND verification_status = ?', [$factId, $before]);
+            if ($updated !== 1) {
+                throw new HttpException(409, '事实状态已被其他成员修改，请刷新后重试');
+            }
+            Db::insert('ai_fact_revisions', [
+                'fact_id' => $factId,
+                'fact_content' => (string) $fact['fact_content'],
+                'verification_status' => $before,
+                'review_status' => (string) ($fact['review_status'] ?? 'pending'),
+                'review_note' => $fact['review_note'] ?? null,
+                'version' => $version - 1,
+                'actor_id' => $userId,
+            ]);
+        });
+        Audit::log('ai.fact.disputed', 'memory_fact', $factId, [
+            'family_id' => $familyId, 'from' => $before, 'version' => $version,
+        ], $userId);
+        ContributionService::record($user, $familyId, 'ai.fact.dispute', 'memory_fact', $factId, 'pending', $note);
     }
 
     /**
@@ -1855,6 +1914,7 @@ final class AiWorkflowService
             'family_id' => $familyId,
             'event_id' => $eventId,
         ], (int) ($user['id'] ?? 0));
+        ContributionService::record($user, $familyId, 'ai.fact.promote', 'event', $eventId, 'confirmed', '事实 #' . $factId);
 
         return $eventId;
     }
@@ -1954,6 +2014,7 @@ final class AiWorkflowService
             return $sessionId;
         });
         Audit::log('oral.session.created', 'oral_history_session', $id, ['family_id' => $familyId], $userId);
+        ContributionService::record($user, $familyId, 'oral.create', 'oral_session', $id, 'pending', $title);
         return $id;
     }
 
@@ -2007,6 +2068,7 @@ final class AiWorkflowService
             'review_status' => 'pending',
         ]);
         Audit::log('oral.segment.created', 'oral_history_segment', $id, ['session_id' => $sessionId], (int) ($user['id'] ?? 0));
+        ContributionService::record($user, (int) $session['family_id'], 'oral.segment', 'oral_session', $sessionId, 'pending');
         return $id;
     }
 
@@ -2029,6 +2091,10 @@ final class AiWorkflowService
         Audit::log('oral.segment.reviewed', 'oral_history_segment', $segmentId, [
             'approve' => $approve,
         ], (int) ($user['id'] ?? 0));
+        ContributionService::record(
+            $user, (int) $session['family_id'], 'oral.review', 'oral_session',
+            (int) $session['id'], $approve ? 'confirmed' : 'rejected'
+        );
     }
 
     public static function segments(int $sessionId): array

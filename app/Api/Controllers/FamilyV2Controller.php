@@ -21,6 +21,7 @@ use App\Services\FamilyPersonService;
 use App\Services\FamilyService;
 use App\Services\FamilyTimelineService;
 use App\Services\GenealogyService;
+use App\Services\ContributionService;
 use App\Services\MemoryCollectionService;
 use App\Services\NotificationService;
 use App\Services\PersonDetailService;
@@ -689,6 +690,22 @@ final class FamilyV2Controller extends BaseController
             Input::string($request, 'status')
         ));
         return Api::ok(['ok' => true]);
+    }
+
+    public function disputeFact(Request $request, string $factId): Response
+    {
+        $this->call(fn () => AiWorkflowService::disputeFact(
+            $this->user(),
+            $this->id($factId),
+            Input::string($request, 'reason')
+        ));
+        return Api::ok(['ok' => true]);
+    }
+
+    public function contributions(Request $request): Response
+    {
+        $limit = max(1, min(100, Input::int($request, 'limit', 50)));
+        return Api::ok(['items' => ContributionService::forUser($this->user(), $limit)]);
     }
 
     public function oralSessions(Request $request, string $id): Response

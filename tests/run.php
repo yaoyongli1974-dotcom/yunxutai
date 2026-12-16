@@ -4426,6 +4426,9 @@ require __DIR__ . '/integration/v320_workbench_test.php';
 echo "\n[v3.2 阶段3 跨领域数据关联]\n";
 require __DIR__ . '/integration/v320_cross_domain_test.php';
 
+echo "\n[v3.2 阶段4 AI 记忆整理与家族协作闭环]\n";
+require __DIR__ . '/integration/v320_ai_collab_test.php';
+
 echo "\n========== 结果 ==========\n";
 echo "通过：{$passed}，失败：{$failed}\n";
 if ($failed > 0) {

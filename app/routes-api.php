@@ -99,12 +99,14 @@ return static function (Router $router): void {
     $router->get('/api/v1/ai/workflows/{id}', Api::route([FamilyV2Controller::class, 'workflow']), ['api-auth']);
     $router->post('/api/v1/ai/workflows/{id}/cancel', Api::route([FamilyV2Controller::class, 'cancelWorkflow']), ['api-auth']);
     $router->post('/api/v1/ai/facts/{id}/review', Api::route([FamilyV2Controller::class, 'reviewFact']), ['api-auth']);
+    $router->post('/api/v1/ai/facts/{id}/dispute', Api::route([FamilyV2Controller::class, 'disputeFact']), ['api-auth']);
     $router->get('/api/v1/notifications', Api::route([FamilyV2Controller::class, 'notifications']), ['api-auth']);
     $router->get('/api/v1/me/todos', Api::route([FamilyV2Controller::class, 'todos']), ['api-auth']);
     $router->get('/api/v1/me/overview', Api::route([FamilyV2Controller::class, 'overview']), ['api-auth']);
     $router->get('/api/v1/me/memory', Api::route([FamilyV2Controller::class, 'memory']), ['api-auth']);
     $router->get('/api/v1/me/archives', Api::route([FamilyV2Controller::class, 'myArchives']), ['api-auth']);
     $router->get('/api/v1/me/ai-tasks', Api::route([FamilyV2Controller::class, 'myAiTasks']), ['api-auth']);
+    $router->get('/api/v1/me/contributions', Api::route([FamilyV2Controller::class, 'contributions']), ['api-auth']);
     $router->post('/api/v1/notifications/read-all', Api::route([FamilyV2Controller::class, 'readAllNotifications']), ['api-auth']);
     $router->post('/api/v1/notifications/{id}/read', Api::route([FamilyV2Controller::class, 'readNotification']), ['api-auth']);
 

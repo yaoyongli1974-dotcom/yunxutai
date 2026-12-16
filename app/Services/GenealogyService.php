@@ -93,6 +93,7 @@ final class GenealogyService
         Audit::log('relationship.submit', 'family', $familyId, [
             'relationship_id' => $id, 'person_a_id' => $a, 'person_b_id' => $b, 'type' => $type,
         ], (int) $user['id']);
+        ContributionService::record($user, $familyId, 'relationship.submit', 'relationship', $id, 'pending');
         return $id;
     }
 
@@ -125,6 +126,7 @@ final class GenealogyService
         Audit::log('relationship.review', 'family', $familyId, [
             'relationship_id' => $relationId, 'status' => $status,
         ], (int) $user['id']);
+        ContributionService::record($user, $familyId, 'relationship.review', 'relationship', $relationId);
     }
 
     /** 撤销关系：审核者或提交者可撤销，撤销后不再出现在谱系中。 */
@@ -454,6 +456,7 @@ final class GenealogyService
             'duplicate_name_hash' => hash('sha256', (string) $duplicate['name']),
             'primary_name_hash' => hash('sha256', (string) $primary['name']),
         ], (int) $user['id']);
+        ContributionService::record($user, $familyId, 'person.merge', 'person', $primaryId);
         Policy::clearCache();
     }
 

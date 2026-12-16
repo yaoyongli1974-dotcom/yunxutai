@@ -269,6 +269,25 @@ final class AiWorkshopController
         return Response::redirect(url('/families/' . $familyId . '/ai'));
     }
 
+    public function disputeFact(Request $request, string $id): Response
+    {
+        Csrf::verify($request);
+        $factId = (int) $id;
+        $fact = Db::fetch('SELECT family_id FROM memory_facts WHERE id = ? LIMIT 1', [$factId]);
+        if ($fact === null) {
+            throw new HttpException(404, '事实记录不存在');
+        }
+        $familyId = (int) $fact['family_id'];
+        $this->family($familyId, 'family.view');
+        try {
+            AiWorkflowService::disputeFact(Auth::user(), $factId, (string) $request->input('reason', ''));
+            Flash::success('异议已提交，等待家族管理员复核。');
+        } catch (HttpException $e) {
+            Flash::error($e->getMessage());
+        }
+        return Response::redirect(url('/families/' . $familyId . '/ai'));
+    }
+
     public function createSession(Request $request, string $id): Response
     {
         Csrf::verify($request);

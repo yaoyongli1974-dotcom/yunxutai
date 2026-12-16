@@ -55,6 +55,7 @@ final class FamilyTimelineService
             return $eventId;
         });
         Audit::log('timeline.event.created', 'family_event', $id, ['family_id' => $familyId], (int) ($user['id'] ?? 0));
+        ContributionService::record($user, $familyId, 'event.create', 'event', $id);
         return $id;
     }
 

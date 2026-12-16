@@ -118,6 +118,7 @@ final class ArchiveService
         $fields['created_by'] = (int) ($user['id'] ?? 0);
         $id = Db::insert('archives', $fields);
         Audit::log('archive.create', 'archive', $id, ['family_id' => $familyId]);
+        ContributionService::record($user, $familyId, 'archive.create', 'archive', $id);
         return $id;
     }
 
@@ -300,6 +301,7 @@ final class ArchiveService
             Db::update('archives', $fields, 'id = ?', [$archiveId]);
             Audit::log('archive.update', 'archive', $archiveId, ['family_id' => (int) $archive['family_id'], 'version' => $nextVersion]);
         });
+        ContributionService::record($user, (int) $archive['family_id'], 'archive.update', 'archive', $archiveId);
         return $archiveProposal;
     }
 
@@ -549,6 +551,7 @@ final class ArchiveService
             [$archiveId, $personId, $relationType, (int) ($user['id'] ?? 0)]
         );
         Audit::log('archive.person.link', 'archive', $archiveId, ['person_id' => $personId]);
+        ContributionService::record($user, (int) $archive['family_id'], 'archive.link', 'archive', $archiveId);
     }
 
     public static function linkedPersons(int $archiveId): array
@@ -586,6 +589,7 @@ final class ArchiveService
             [$familyId, $archiveId, $memorialId, (int) ($user['id'] ?? 0)]
         );
         Audit::log('archive.memorial.link', 'archive', $archiveId, ['memorial_id' => $memorialId], (int) ($user['id'] ?? 0));
+        ContributionService::record($user, $familyId, 'archive.link', 'archive', $archiveId);
     }
 
     public static function unlinkMemorial(?array $user, int $archiveId, int $memorialId): void
@@ -635,6 +639,7 @@ final class ArchiveService
             [$familyId, $archiveId, $eventId, (int) ($user['id'] ?? 0)]
         );
         Audit::log('archive.event.link', 'archive', $archiveId, ['event_id' => $eventId], (int) ($user['id'] ?? 0));
+        ContributionService::record($user, $familyId, 'archive.link', 'archive', $archiveId);
     }
 
     public static function unlinkEvent(?array $user, int $archiveId, int $eventId): void

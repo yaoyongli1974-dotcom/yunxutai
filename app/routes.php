@@ -36,6 +36,7 @@ use App\Controllers\Admin\UserController as AdminUserController;
 use App\Controllers\Admin\VerificationController as AdminVerificationController;
 use App\Controllers\AuthController;
 use App\Controllers\CollectController;
+use App\Controllers\ContributionController;
 use App\Controllers\DashboardController;
 use App\Controllers\ArchiveController;
 use App\Controllers\FamilyController;
@@ -140,6 +141,7 @@ $router->post('/logout', [AuthController::class, 'logout'], ['auth']);
 
 // 登录用户
 $router->get('/dashboard', [DashboardController::class, 'index'], ['auth']);
+$router->get('/contributions', [ContributionController::class, 'index'], ['auth']);
 $router->get('/account', [AccountController::class, 'show'], ['auth']);
 $router->post('/account/profile', [AccountController::class, 'updateProfile'], ['auth']);
 $router->post('/account/password', [AccountController::class, 'updatePassword'], ['auth']);
@@ -299,6 +301,7 @@ $router->post('/families/{id}/ai/workflows/{jobId}/run', [AiWorkshopController::
 $router->post('/families/{id}/ai/workflows/{jobId}/retry', [AiWorkshopController::class, 'retryWorkflow'], ['auth']);
 $router->post('/families/{id}/ai/workflows/{jobId}/cancel', [AiWorkshopController::class, 'cancelWorkflow'], ['auth']);
 $router->post('/ai/facts/{id}/review', [AiWorkshopController::class, 'reviewFact'], ['auth']);
+$router->post('/ai/facts/{id}/dispute', [AiWorkshopController::class, 'disputeFact'], ['auth']);
 $router->post('/ai/facts/{id}/promote-timeline', [AiWorkshopController::class, 'promoteFact'], ['auth']);
 $router->post('/families/{id}/ai/oral-sessions', [AiWorkshopController::class, 'createSession'], ['auth']);
 $router->post('/families/{id}/ai/oral-sessions/{sessionId}/consent', [AiWorkshopController::class, 'consent'], ['auth']);

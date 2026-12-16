@@ -36,6 +36,7 @@ final class ExhibitionService
             'created_by' => (int) ($user['id'] ?? 0),
         ]);
         Audit::log('exhibition.created', 'exhibition', $id, ['family_id' => $familyId], (int) ($user['id'] ?? 0));
+        ContributionService::record($user, $familyId, 'exhibition.create', 'exhibition', $id);
         return $id;
     }
 

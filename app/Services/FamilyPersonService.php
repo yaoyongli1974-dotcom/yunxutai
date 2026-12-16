@@ -80,6 +80,7 @@ final class FamilyPersonService
             ], $userId);
             return $familyPersonId;
         });
+        ContributionService::record($user, $familyId, 'person.create', 'person', (int) $id);
         return $id;
     }
 
@@ -372,6 +373,7 @@ final class FamilyPersonService
             Audit::log('person.update', 'person', $personId, [
                 'family_id' => $familyId, 'fields' => array_keys($changes),
             ], $userId);
+            ContributionService::record($user, $familyId, 'person.update', 'person', $personId);
         }
     }
 

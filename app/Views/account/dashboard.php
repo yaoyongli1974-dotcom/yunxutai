@@ -24,7 +24,7 @@
                 <article class="card">
                     <p class="eyebrow">我的待办 / AI 工作</p>
                     <h2 style="margin-top:0;"><?= (int) ($stats['todos'] ?? 0) ?> / <?= (int) ($stats['ai_tasks'] ?? 0) ?></h2>
-                    <p class="small muted" style="margin-bottom:0;"><a class="text-link" href="<?= e(url('/notifications')) ?>">未读通知 <?= (int) ($stats['unread_notifications'] ?? 0) ?> 条</a></p>
+                    <p class="small muted" style="margin-bottom:0;"><a class="text-link" href="<?= e(url('/notifications')) ?>">未读通知 <?= (int) ($stats['unread_notifications'] ?? 0) ?> 条</a> · <a class="text-link" href="<?= e(url('/contributions')) ?>">我的贡献记录</a></p>
                 </article>
             </div>
         </section>

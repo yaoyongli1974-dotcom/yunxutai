@@ -128,6 +128,13 @@ $familyId = (int) $family['id'];
                         <input type="hidden" name="status" value="disputed"><button class="button button--ghost button--small" type="submit">标记争议</button>
                     </form>
                 <?php endif; ?>
+                <?php if (Policy::familyRole($familyId, (int) (auth_user()['id'] ?? 0)) !== null && ($fact['verification_status'] ?? '') !== 'disputed'): ?>
+                    <form method="post" action="<?= e(url('/ai/facts/' . (int) $fact['id'] . '/dispute')) ?>" style="display:inline-flex;gap:0.4rem;align-items:center;flex-wrap:wrap;margin-left:0.5rem;">
+                        <?= csrf_field() ?>
+                        <input type="text" name="reason" maxlength="500" required placeholder="异议说明" style="padding:0.2rem 0.4rem;font-size:0.85rem;">
+                        <button class="button button--ghost button--small" type="submit">提出异议</button>
+                    </form>
+                <?php endif; ?>
                 <?php if ((($fact['review_status'] ?? '') === 'approved' || ($fact['verification_status'] ?? '') === 'confirmed') && Policy::can('timeline.edit', ['family_id' => $familyId, 'family' => $family], Auth::user())): ?>
                     <?php $suggestedDate = AiWorkflowService::extractDateFromText((string) ($fact['fact_content'] ?? '')) ?? date('Y-m-d'); ?>
                     <form method="post" action="<?= e(url('/ai/facts/' . (int) $fact['id'] . '/promote-timeline')) ?>" style="display:inline-flex;gap:0.4rem;align-items:center;margin-left:0.5rem;flex-wrap:wrap;">
