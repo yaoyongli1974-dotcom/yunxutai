@@ -128,6 +128,9 @@ try {
         'schema_migrations',
         // v2.1.5：原子状态机依赖的必需表，缺失必须阻断发布。
         'ai_workflow_step_transitions', 'ai_workflow_status_history',
+        // v3.2.0：人物主数据/全文检索/合并快照/跨域关联/贡献记录，迁移记录为 applied 但表缺失时也必须阻断。
+        'persons', 'person_merge_candidates', 'person_merge_log', 'person_memorial_links',
+        'archive_memorial_links', 'archive_event_links', 'oral_history_session_persons', 'family_contributions',
     ];
     $missing = [];
     foreach ($required as $table) {
@@ -158,6 +161,12 @@ try {
     }
     if ($missingVersions === []) {
         ok('工作流原子状态机必需迁移已应用');
+        // v3.2.0 迁移版本核对（不只看失败行，防止迁移记录 applied 但结构缺失）。
+        foreach (['20261215_001', '20261216_001', '20261217_001', '20261217_002', '20261218_001'] as $v320Version) {
+            if ((int) Db::value("SELECT COUNT(*) FROM schema_migrations WHERE version = ? AND status = 'applied'", [$v320Version]) === 0) {
+                fail('缺少 v3.2.0 必需迁移：' . $v320Version . '（请执行 php bin/migrate-v2.php）');
+            }
+        }
     } else {
         fail('缺少必需数据库迁移：' . implode(', ', $missingVersions) . '（请执行 php bin/migrate-v2.php）');
     }
