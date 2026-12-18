@@ -1,0 +1,138 @@
+{
+    "tool": "bin\/restore-drill.php",
+    "version": "v3.2.0",
+    "target_version": "v3.2.0",
+    "git_commit": "9029a490d102838601fc26d657e910186a535381",
+    "branch": "audit\/v3.2.0-release-readiness",
+    "run_id": "",
+    "test_duration": 1.715,
+    "failure_reasons": [
+        "E_FILE_HASH: E_FILE_HASH: 文件哈希\/大小不匹配：[{\"storage_key\":\"archives\\\/2026\\\/12\\\/c28c5977695665beaa1faf4fcc45b39b.jpg\",\"reason\":\"hash_or_size_mismatch\"}]"
+    ],
+    "started_at": "2026-12-18T10:34:56+08:00",
+    "source_database": "jidian_upgrade_v320",
+    "parameters": {
+        "backup": "storage\/backups\/20261218-103026",
+        "database": "jidian_restore_drill_audit_v320_inject",
+        "restore_dir": "\/tmp\/yunxutai-restore-drill-inject"
+    },
+    "stages": [
+        {
+            "stage": "source_snapshot",
+            "status": "ok",
+            "ms": 1
+        },
+        {
+            "stage": "backup_authentication",
+            "status": "ok",
+            "ms": 157
+        },
+        {
+            "stage": "decrypt_artifacts",
+            "status": "ok",
+            "ms": 151
+        },
+        {
+            "stage": "database_import",
+            "status": "ok",
+            "ms": 541
+        },
+        {
+            "stage": "file_restore",
+            "status": "ok",
+            "ms": 852
+        },
+        {
+            "stage": "file_hash_check",
+            "status": "failed",
+            "ms": 6,
+            "error": "E_FILE_HASH: 文件哈希\/大小不匹配：[{\"storage_key\":\"archives\\\/2026\\\/12\\\/c28c5977695665beaa1faf4fcc45b39b.jpg\",\"reason\":\"hash_or_size_mismatch\"}]"
+        }
+    ],
+    "backup_id": "20261218-103026",
+    "injection": "HASH_MISMATCH",
+    "source_snapshot": {
+        "用户账户": 4,
+        "家庭": 2,
+        "家庭成员": 3,
+        "纪念人物": 8,
+        "档案": 2,
+        "档案版本": 0,
+        "档案文件": 2,
+        "AI 工作流": 0,
+        "订单": 0,
+        "通知": 1,
+        "订单金额汇总(分)": 0,
+        "支付记录": null,
+        "退款记录": null
+    },
+    "backup_authentication": {
+        "exit_code": 0,
+        "summary": "database.sql.gz sha256=4070059a0b1881ea3c0b1c9703778e21dbc5b4b3a8cb6f0e10732bca203d395e bytes=30662 OK (decrypted)\n  uploads.tar.gz sha256=752fcd30fe47484febc3cff0d503653b782087f451de8d58adaf050ff71861e3 bytes=43815624 OK (decrypted)\n  verifications.tar.gz sha256=e710eb11189629edc1e455466b9ba7424f43883c3d6ed543866e20ef0721650b bytes=19703 OK (decrypted)\n  config-snapshot.json sha256=5991c7b6bee1a406511f4d2a2e11275c2c6a4efc1009a06640953ee6a92deca8 bytes=652 OK (decrypted)\nOK sha256=4070059a0b1881ea3c0b1c9703778e21dbc5b4b3a8cb6f0e10732bca203d395e bytes=30662 tables=105 inserts=39"
+    },
+    "decrypt_artifacts": {
+        "manifest_version": 2,
+        "cipher": "aes-256-gcm",
+        "backup_created_at": "2026-12-18T10:30:28+08:00",
+        "database_type": "mariadb",
+        "schema_version": "20261218_001",
+        "backup_status": "completed",
+        "file_count": 4869,
+        "total_bytes": 119401920,
+        "artifacts": {
+            "database.sql.gz": {
+                "bytes": 30662,
+                "sha256": "4070059a0b1881ea3c0b1c9703778e21dbc5b4b3a8cb6f0e10732bca203d395e",
+                "encrypted": true
+            },
+            "uploads.tar.gz": {
+                "bytes": 43815624,
+                "sha256": "752fcd30fe47484febc3cff0d503653b782087f451de8d58adaf050ff71861e3",
+                "encrypted": true
+            },
+            "verifications.tar.gz": {
+                "bytes": 19703,
+                "sha256": "e710eb11189629edc1e455466b9ba7424f43883c3d6ed543866e20ef0721650b",
+                "encrypted": true
+            },
+            "config-snapshot.json": {
+                "bytes": 652,
+                "sha256": "5991c7b6bee1a406511f4d2a2e11275c2c6a4efc1009a06640953ee6a92deca8",
+                "encrypted": true
+            }
+        }
+    },
+    "database_import": {
+        "database": "jidian_restore_drill_audit_v320_inject",
+        "exit_code": 0
+    },
+    "file_restore": {
+        "archives": [
+            {
+                "archive": "uploads.tar.gz",
+                "entries": 4658,
+                "written": 4513,
+                "total_bytes": 118996425
+            },
+            {
+                "archive": "verifications.tar.gz",
+                "entries": 361,
+                "written": 356,
+                "total_bytes": 405495
+            }
+        ]
+    },
+    "status": "FAIL",
+    "error_code": "E_FILE_HASH",
+    "error": "E_FILE_HASH: 文件哈希\/大小不匹配：[{\"storage_key\":\"archives\\\/2026\\\/12\\\/c28c5977695665beaa1faf4fcc45b39b.jpg\",\"reason\":\"hash_or_size_mismatch\"}]",
+    "total_ms": 1715,
+    "finished_at": "2026-12-18T10:34:58+08:00",
+    "backup_verified": true,
+    "manifest_verified": true,
+    "database_restore_verified": true,
+    "file_restore_verified": false,
+    "business_sample_verified": false,
+    "rpo_calculation_basis": "备份 created_at -> 演练开始时刻(started_at) 的实测数据年龄",
+    "rto_calculation_basis": "本次演练墙钟总耗时 total_ms（started_at -> finished_at）",
+    "generated_at": "2026-12-18T10:34:58+08:00"
+}

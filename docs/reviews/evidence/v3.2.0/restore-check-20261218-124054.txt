@@ -1,0 +1,5 @@
+  database.sql.gz sha256=b4e329fb6cf625b1137329f332934f8546a67694ff39199c43707cbf5678989f bytes=571231 OK (decrypted)
+  uploads.tar.gz sha256=412198e696fc0d7b3e464c0c603413c1669d4f6a03b8deafb6e9db3bc169d653 bytes=44281293 OK (decrypted)
+  verifications.tar.gz sha256=1896cd981fa301a0ee0b2a2b0a2ed9916c4d85ecda255a4c913d646c775c74b2 bytes=19796 OK (decrypted)
+  config-snapshot.json sha256=8140648cc7108dd1318afecb76a8c16a5ba5058fe49974336d69acecbead7a01 bytes=652 OK (decrypted)
+OK sha256=b4e329fb6cf625b1137329f332934f8546a67694ff39199c43707cbf5678989f bytes=571231 tables=105 inserts=48
