@@ -16,7 +16,7 @@ require BASE_PATH . '/app/bootstrap.php';
 
 use App\Core\Db;
 
-$jsonOut = in_array('--json', $argv, true);
+$jsonOut = in_array('--json', $argv ?? [], true);
 
 $checks = [];
 
