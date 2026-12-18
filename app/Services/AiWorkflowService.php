@@ -1743,7 +1743,12 @@ final class AiWorkflowService
         if ($fact === null) {
             throw new HttpException(404, '事实记录不存在');
         }
-        Policy::require('ai.result.review', ['family_id' => (int) $fact['family_id'], 'resource' => null], $user);
+        $familyId = (int) $fact['family_id'];
+        // 先判断权限再暴露 404/422 差异：无权与不存在一律 404。
+        if (Policy::familyRole($familyId, (int) ($user['id'] ?? 0)) === null) {
+            throw new HttpException(404, '事实记录不存在');
+        }
+        Policy::require('ai.result.review', ['family_id' => $familyId, 'resource' => null], $user);
         $workflowId = (int) ($fact['workflow_id'] ?? 0);
         if ($workflowId > 0 && self::consentRevokedForWorkflow($workflowId)) {
             throw new HttpException(422, '受访者已撤回授权，不能审核该事实');
@@ -1865,6 +1870,9 @@ final class AiWorkflowService
             throw new HttpException(404, '事实记录不存在');
         }
         $familyId = (int) $fact['family_id'];
+        if (Policy::familyRole($familyId, (int) ($user['id'] ?? 0)) === null) {
+            throw new HttpException(404, '事实记录不存在');
+        }
         Policy::require('timeline.edit', ['family_id' => $familyId, 'resource' => null], $user);
 
         $workflowId = (int) ($fact['workflow_id'] ?? 0);

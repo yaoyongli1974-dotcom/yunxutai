@@ -3,7 +3,6 @@ declare(strict_types=1);
 
 namespace App\Services;
 
-use App\Core\Auth;
 use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Policy;
@@ -73,7 +72,7 @@ final class PersonDetailService
         }
 
         $oralSessions = [];
-        if ($role !== null || Auth::isAdmin()) {
+        if ($role !== null) {
             $oralSessions = Db::fetchAll(
                 "SELECT os.id, os.title, os.topic, os.consent_status, os.processing_status, os.created_at,
                         (SELECT COUNT(*) FROM oral_history_segments s WHERE s.session_id = os.id) AS segment_count

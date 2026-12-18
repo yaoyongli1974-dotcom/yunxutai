@@ -6,7 +6,6 @@ namespace App\Api\Controllers;
 use App\Api\Api;
 use App\Api\ApiException;
 use App\Api\Input;
-use App\Core\Auth;
 use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Policy;
@@ -66,7 +65,7 @@ final class FamilyV2Controller extends BaseController
      */
     private function assertOralMember(?array $user, int $familyId): void
     {
-        if (Policy::familyRole($familyId, (int) ($user['id'] ?? 0)) === null && !Auth::isAdmin()) {
+        if (Policy::familyRole($familyId, (int) ($user['id'] ?? 0)) === null) {
             throw ApiException::notFound('会话不存在');
         }
     }

@@ -113,9 +113,16 @@ final class ExhibitionService
 
     public static function listForFamily(?array $user, int $familyId): array
     {
+        $family = FamilyService::find($familyId);
+        if ($family === null || !Policy::can('family.view', ['family_id' => $familyId, 'family' => $family], $user)) {
+            throw new HttpException(404, '家族不存在');
+        }
         $member = Policy::familyRole($familyId, (int) ($user['id'] ?? 0)) !== null;
         $sql = 'SELECT * FROM exhibitions WHERE family_id = ?';
         if (!$member) {
+            if (($family['privacy'] ?? '') !== 'public') {
+                return [];
+            }
             $sql .= " AND privacy = 'public' AND status = 'published'";
         }
         $sql .= ' ORDER BY id DESC LIMIT 100';

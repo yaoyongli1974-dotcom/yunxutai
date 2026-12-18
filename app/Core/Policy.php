@@ -324,20 +324,20 @@ final class Policy
         $d = self::qualify($alias, 'is_deceased');
         $p = self::qualify($alias, 'privacy');
         if (in_array($role, ['owner', 'admin'], true)) {
-            return "(COALESCE($v, 'none') = 'disputed' OR $d = 0 OR COALESCE($p, 'private') <> 'public' OR $v = 'verified')";
+            return "(COALESCE($v, 'none') = 'disputed' OR COALESCE($d, 0) = 0 OR COALESCE($p, 'private') <> 'public' OR $v = 'verified')";
         }
         if ($role === 'genealogy_editor') {
             return "(COALESCE($v, 'none') <> 'disputed'
-                AND ($d = 0 OR COALESCE($p, 'private') IN ('private', 'family')
+                AND (COALESCE($d, 0) = 0 OR COALESCE($p, 'private') IN ('private', 'family')
                      OR (COALESCE($p, 'private') = 'public' AND $v = 'verified')))";
         }
         if ($role !== null) {
             // archive_editor / member / guest：仅在世之外的 family 或已核验 public，且非争议。
-            return "(COALESCE($v, 'none') <> 'disputed' AND $d = 1
+            return "(COALESCE($v, 'none') <> 'disputed' AND COALESCE($d, 0) = 1
                 AND (COALESCE($p, 'private') = 'family'
                      OR (COALESCE($p, 'private') = 'public' AND $v = 'verified')))";
         }
-        return "(COALESCE($v, 'none') <> 'disputed' AND $d = 1
+        return "(COALESCE($v, 'none') <> 'disputed' AND COALESCE($d, 0) = 1
             AND COALESCE($p, 'private') = 'public' AND $v = 'verified')";
     }
 

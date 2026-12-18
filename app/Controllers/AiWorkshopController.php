@@ -38,6 +38,9 @@ final class AiWorkshopController
     {
         $familyId = (int) $id;
         $family = $this->family($familyId, 'family.view');
+        if (Policy::familyRole($familyId, (int) (Auth::user()['id'] ?? 0)) === null) {
+            throw new HttpException(404, '家族不存在');
+        }
         $archives = \App\Services\ArchiveService::listForFamily(Auth::user(), $familyId, '', 30);
         return View::render('ai/index', [
             'title' => 'AI 家族记忆工坊 · 云叙台',
@@ -184,6 +187,9 @@ final class AiWorkshopController
     {
         $familyId = (int) $id;
         $this->family($familyId, 'family.view');
+        if (Policy::familyRole($familyId, (int) (Auth::user()['id'] ?? 0)) === null) {
+            throw new HttpException(404, '家族不存在');
+        }
         $workflow = AiWorkflowService::find((int) $jobId);
         if ($workflow === null || (int) $workflow['family_id'] !== $familyId) {
             throw new HttpException(404, '任务不存在');

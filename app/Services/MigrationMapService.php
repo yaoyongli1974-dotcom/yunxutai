@@ -91,7 +91,9 @@ final class MigrationMapService
             throw new HttpException(404, '家族不存在');
         }
 
-        $isMember = Policy::familyRole($familyId, (int) ($user['id'] ?? 0)) !== null;
+        $role = Policy::familyRole($familyId, (int) ($user['id'] ?? 0));
+        $isMember = $role !== null;
+        $familyPublic = ($family['privacy'] ?? '') === 'public';
 
         /** @var list<array{place:string, raw:string, lat:float, lng:float, province:string, date:string, label:string, kind:string}> $points */
         $points = [];
@@ -124,8 +126,10 @@ final class MigrationMapService
         }
 
         $personSql = 'SELECT name, birth_date, death_date, birth_place, death_place FROM family_persons WHERE family_id = ? AND deleted_at IS NULL';
-        if (!$isMember) {
-            $personSql .= " AND privacy = 'public'";
+        if (!$isMember && !$familyPublic) {
+            $personSql .= ' AND 1 = 0';
+        } else {
+            $personSql .= ' AND (' . Policy::personVisibilitySql($role) . ')';
         }
         foreach (Db::fetchAll($personSql . ' LIMIT 300', [$familyId]) as $p) {
             if (!empty($p['birth_place'])) {
@@ -137,16 +141,20 @@ final class MigrationMapService
         }
 
         $eventSql = "SELECT title, event_date, location FROM family_events WHERE family_id = ? AND status = 'active' AND location <> ''";
-        if (!$isMember) {
-            $eventSql .= " AND privacy = 'public'";
+        if (!$isMember && !$familyPublic) {
+            $eventSql .= ' AND 1 = 0';
+        } else {
+            $eventSql .= ' AND (' . Policy::eventVisibilitySql($role) . ')';
         }
         foreach (Db::fetchAll($eventSql . ' ORDER BY event_date ASC LIMIT 200', [$familyId]) as $ev) {
             $push((string) $ev['location'], (string) $ev['event_date'], (string) $ev['title'], 'event');
         }
 
-        $archSql = "SELECT title, event_date, location FROM archives WHERE family_id = ? AND status <> 'deleted' AND location IS NOT NULL AND location <> ''";
-        if (!$isMember) {
-            $archSql .= " AND privacy = 'public'";
+        $archSql = "SELECT title, event_date, location FROM archives WHERE family_id = ? AND deleted_at IS NULL AND location IS NOT NULL AND location <> ''";
+        if (!$isMember && !$familyPublic) {
+            $archSql .= ' AND 1 = 0';
+        } else {
+            $archSql .= ' AND (' . Policy::archiveVisibilitySql($role) . ')';
         }
         foreach (Db::fetchAll($archSql . ' ORDER BY event_date ASC LIMIT 200', [$familyId]) as $ar) {
             $push((string) $ar['location'], (string) ($ar['event_date'] ?: '1950-01-01'), '档案：' . (string) $ar['title'], 'archive');

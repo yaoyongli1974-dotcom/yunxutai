@@ -107,12 +107,22 @@ final class WorkbenchService
             'SELECT COUNT(*) FROM family_heirlooms WHERE family_id = ? AND (' . Policy::heirloomVisibilitySql($roleParam) . ')',
             [$familyId]
         );
-        $oral = (int) Db::value(
+        // 口述历史、AI 任务属于家族内部工作数据，仅对家族成员统计；
+        // 展馆仅统计当前角色可见范围（非 owner/admin 仅公开且已发布）。
+        $oral = $role === '' ? 0 : (int) Db::value(
             "SELECT COUNT(*) FROM oral_history_sessions WHERE family_id = ? AND consent_status = 'granted'",
             [$familyId]
         );
-        $exhibitions = (int) Db::value('SELECT COUNT(*) FROM exhibitions WHERE family_id = ?', [$familyId]);
-        $aiTasks = (int) Db::value('SELECT COUNT(*) FROM ai_workflows WHERE family_id = ?', [$familyId]);
+        if (in_array($role, ['owner', 'admin'], true)) {
+            $exhibitions = (int) Db::value('SELECT COUNT(*) FROM exhibitions WHERE family_id = ?', [$familyId]);
+            $aiTasks = (int) Db::value('SELECT COUNT(*) FROM ai_workflows WHERE family_id = ?', [$familyId]);
+        } else {
+            $exhibitions = (int) Db::value(
+                "SELECT COUNT(*) FROM exhibitions WHERE family_id = ? AND privacy = 'public' AND status = 'published'",
+                [$familyId]
+            );
+            $aiTasks = 0;
+        }
         return [
             'persons' => $persons,
             'archives' => $archives,

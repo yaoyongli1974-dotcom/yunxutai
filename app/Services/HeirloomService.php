@@ -26,7 +26,9 @@ final class HeirloomService
         }
         $role = Policy::familyRole($familyId, (int) ($user['id'] ?? 0));
 
-        $sql = "SELECT h.*, a.title AS archive_title
+        $sql = "SELECT h.*,
+                       CASE WHEN a.id IS NOT NULL AND a.deleted_at IS NULL AND (" . Policy::archiveVisibilitySql($role, 'a') . ")
+                            THEN a.title ELSE NULL END AS archive_title
                 FROM family_heirlooms h
                 LEFT JOIN archives a ON a.id = h.archive_id
                 WHERE h.family_id = ?";

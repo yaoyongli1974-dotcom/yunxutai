@@ -3,7 +3,6 @@ declare(strict_types=1);
 
 namespace App\Services;
 
-use App\Core\Auth;
 use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Policy;
@@ -181,7 +180,7 @@ final class FamilySearchService
         }
 
         // 4. 口述历史转写片段（仅家族成员或平台管理员；授权有效；返回审核状态供展示）
-        if (($isMember || Auth::isAdmin()) && ($scope === 'all' || $scope === 'oral')) {
+        if ($isMember && ($scope === 'all' || $scope === 'oral')) {
             $sql = "SELECT s.id, s.session_id, s.speaker, s.transcript, s.corrected_transcript, s.review_status, hs.title AS session_title
                     FROM oral_history_segments s
                     JOIN oral_history_sessions hs ON hs.id = s.session_id

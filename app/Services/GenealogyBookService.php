@@ -28,7 +28,6 @@ final class GenealogyBookService
         $role = Policy::familyRole($familyId, (int) ($user['id'] ?? 0));
         $isMember = $role !== null;
         $isEditor = in_array($role, ['owner', 'admin', 'genealogy_editor', 'archive_editor'], true);
-        $userId = (int) ($user['id'] ?? 0);
 
         $pSql = "SELECT fp.*, m.slug AS memorial_slug, m.title AS memorial_title,
                         m.visibility AS memorial_visibility, m.verification_status AS memorial_verified,
@@ -39,11 +38,10 @@ final class GenealogyBookService
                  LEFT JOIN person_branch_members pbm ON pbm.person_id = fp.id AND pbm.family_id = fp.family_id
                  WHERE fp.family_id = ? AND fp.deleted_at IS NULL";
         $pParams = [$familyId];
-        if (!$isMember) {
-            $pSql .= " AND fp.privacy = 'public' AND fp.verification_status = 'verified' AND fp.death_date IS NOT NULL";
-        } elseif (!$isEditor) {
-            $pSql .= " AND (fp.privacy IN ('public','family') OR fp.created_by = ?)";
-            $pParams[] = $userId;
+        if (!$isMember && ($family['privacy'] ?? '') !== 'public') {
+            $pSql .= ' AND 1 = 0';
+        } else {
+            $pSql .= ' AND ' . Policy::personVisibilitySql($role, 'fp');
         }
         $pSql .= ' ORDER BY fp.birth_date ASC, fp.id ASC LIMIT 300';
         $persons = Db::fetchAll($pSql, $pParams);
@@ -102,11 +100,10 @@ final class GenealogyBookService
         // 大事年表
         $eSql = "SELECT id, title, description, event_date, location FROM family_events WHERE family_id = ? AND status = 'active'";
         $eParams = [$familyId];
-        if (!$isMember) {
-            $eSql .= " AND privacy = 'public'";
-        } elseif (!$isEditor) {
-            $eSql .= " AND (privacy IN ('public','family') OR created_by = ?)";
-            $eParams[] = $userId;
+        if (!$isMember && ($family['privacy'] ?? '') !== 'public') {
+            $eSql .= ' AND 1 = 0';
+        } else {
+            $eSql .= ' AND ' . Policy::eventVisibilitySql($role, 'family_events');
         }
         $eSql .= ' ORDER BY event_date ASC, id ASC LIMIT 200';
         $events = Db::fetchAll($eSql, $eParams);
