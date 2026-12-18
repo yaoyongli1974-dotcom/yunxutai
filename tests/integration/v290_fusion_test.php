@@ -25,8 +25,14 @@ function v29_make_family(array $owner, string $label, string $privacy = 'private
 
 function v29_make_person(array $owner, int $familyId, string $name, string $privacy = 'family', int $deceased = 0, string $verification = 'none'): int
 {
+    $personId = (int) Db::insert('persons', [
+        'full_name' => $name,
+        'verification_status' => $verification,
+        'created_by' => (int) $owner['id'],
+    ]);
     return (int) Db::insert('family_persons', [
         'family_id' => $familyId,
+        'person_id' => $personId,
         'name' => $name,
         'privacy' => $privacy,
         'verification_status' => $verification,

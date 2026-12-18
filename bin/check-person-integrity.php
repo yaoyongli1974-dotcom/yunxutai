@@ -21,8 +21,17 @@ $jsonOut = in_array('--json', $argv ?? [], true);
 $checks = [];
 
 $checks['active_family_persons_missing_person_id'] = (int) Db::value(
-    'SELECT COUNT(*) FROM family_persons WHERE deleted_at IS NULL AND person_id IS NULL'
+    "SELECT COUNT(*) FROM family_persons fp
+     WHERE fp.deleted_at IS NULL AND fp.person_id IS NULL
+       AND NOT EXISTS (
+           SELECT 1 FROM person_merge_candidates c
+           WHERE c.family_id = fp.family_id AND c.status = 'pending'
+             AND c.reason LIKE CONCAT('%family_person_id=', fp.id, '%')
+       )"
 );
+// 回填过程中按设计登记为「待人工复核」候选的缺 person_id 记录，属于合法历史兼容态（非自动修复），单独披露，
+// 不视为硬性损坏；其余无 person_id 的活跃记录仍计入 failures。
+
 $checks['family_persons_orphan_person_id'] = (int) Db::value(
     'SELECT COUNT(*) FROM family_persons fp
      LEFT JOIN persons p ON p.id = fp.person_id
@@ -80,6 +89,18 @@ $checks['orphan_oral_history_sessions_interviewee'] = (int) Db::value(
 );
 
 $warnings = [];
+$warnings['pending_review_candidates_open'] = (int) Db::value(
+    "SELECT COUNT(*) FROM person_merge_candidates WHERE status = 'pending'"
+);
+$warnings['active_family_persons_pending_manual_binding'] = (int) Db::value(
+    "SELECT COUNT(*) FROM family_persons fp
+     WHERE fp.deleted_at IS NULL AND fp.person_id IS NULL
+       AND EXISTS (
+           SELECT 1 FROM person_merge_candidates c
+           WHERE c.family_id = fp.family_id AND c.status = 'pending'
+             AND c.reason LIKE CONCAT('%family_person_id=', fp.id, '%')
+       )"
+);
 $warnings['old_merge_logs_without_snapshot'] = (int) Db::value(
     "SELECT COUNT(*) FROM person_merge_log WHERE status = 'merged' AND (snapshot_json IS NULL OR snapshot_json = '')"
 );

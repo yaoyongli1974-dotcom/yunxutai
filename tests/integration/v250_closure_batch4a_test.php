@@ -155,8 +155,16 @@ test('v2.5 A18 家庭 ICS 先过滤再截断且仪表盘仍限量 12 条', funct
 
     $now = time();
     $insertPerson = static function (int $familyId, int $userId, string $name, int $offsetDays): void {
+        $personId = Db::insert('persons', [
+            'full_name' => $name,
+            'gender' => 'male',
+            'death_date' => date('Y-m-d', time() + $offsetDays * 86400),
+            'verification_status' => 'none',
+            'created_by' => $userId,
+        ]);
         Db::insert('family_persons', [
             'family_id' => $familyId,
+            'person_id' => $personId,
             'name' => $name,
             'gender' => 'male',
             'death_date' => date('Y-m-d', time() + $offsetDays * 86400),
