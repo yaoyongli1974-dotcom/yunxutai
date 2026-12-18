@@ -356,9 +356,23 @@ final class GenealogyService
             throw new HttpException(409, '该人物已合并');
         }
         $personIds = array_values(array_filter([(int) ($primary['person_id'] ?? 0), (int) ($duplicate['person_id'] ?? 0)]));
+        foreach ($personIds as $sharedPersonId) {
+            $otherFamily = (int) Db::value(
+                'SELECT COUNT(*) FROM family_persons WHERE person_id = ? AND family_id <> ? AND deleted_at IS NULL',
+                [$sharedPersonId, $familyId]
+            );
+            if ($otherFamily > 0) {
+                throw new HttpException(409, '该人物身份被其他家族共享，合并前请先处理跨家族引用');
+            }
+        }
         $pre = self::captureMergeState($familyId, $primaryId, $duplicateId);
         $mergeLogId = 0;
         Db::transaction(static function () use ($familyId, $primaryId, $duplicateId, $user, $personIds, $pre, &$mergeLogId): void {
+            // 行锁防止并发合并/撤销同一对人物
+            Db::fetch('SELECT id FROM family_persons WHERE id IN (?, ?) AND family_id = ? ORDER BY id FOR UPDATE', [$primaryId, $duplicateId, $familyId]);
+            if ((int) Db::value('SELECT COUNT(*) FROM person_merge_log WHERE duplicate_id = ? FOR UPDATE', [$duplicateId]) > 0) {
+                throw new HttpException(409, '该人物已合并');
+            }
             Db::query(
                 'UPDATE IGNORE person_memorial_links SET person_id = ? WHERE person_id = ? AND family_id = ?',
                 [$primaryId, $duplicateId, $familyId]
@@ -394,6 +408,23 @@ final class GenealogyService
             );
             Db::query(
                 'UPDATE oral_history_sessions SET interviewee_person_id = ? WHERE interviewee_person_id = ? AND family_id = ?',
+                [$primaryId, $duplicateId, $familyId]
+            );
+            // v3.2 阶段 3：口述会话多人物关联（唯一键 session_id+person_id）
+            $oralMultiExists = (int) Db::value(
+                'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?',
+                ['oral_history_session_persons']
+            ) > 0;
+            if ($oralMultiExists) {
+                Db::query(
+                    'UPDATE IGNORE oral_history_session_persons SET person_id = ? WHERE person_id = ? AND family_id = ?',
+                    [$primaryId, $duplicateId, $familyId]
+                );
+                Db::query('DELETE FROM oral_history_session_persons WHERE person_id = ? AND family_id = ?', [$duplicateId, $familyId]);
+            }
+            // memory_facts 的 subject 指向（subject_type='person' 时）一并迁移
+            Db::query(
+                "UPDATE memory_facts SET subject_id = ? WHERE subject_type = 'person' AND subject_id = ? AND family_id = ?",
                 [$primaryId, $duplicateId, $familyId]
             );
             // 家族事件人物（唯一键 event_id + person_id，无 family_id，经 family_events 限定）
@@ -514,6 +545,16 @@ final class GenealogyService
                 [$familyId, $primaryId, $duplicateId, $primaryId, $duplicateId]
             ),
         ];
+        $oralMulti = (int) Db::value(
+            'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?',
+            ['oral_history_session_persons']
+        ) > 0;
+        if ($oralMulti) {
+            $tables['oral_history_session_persons'] = Db::fetchAll(
+                'SELECT * FROM oral_history_session_persons WHERE family_id = ? AND person_id IN (?, ?) ORDER BY id',
+                [$familyId, $primaryId, $duplicateId]
+            );
+        }
         $personIds = [];
         foreach ($familyPersons as $row) {
             if (!empty($row['person_id'])) {
@@ -557,6 +598,10 @@ final class GenealogyService
         if (!is_array($snapshot) || !isset($snapshot['pre']['family_persons'], $snapshot['post']['family_persons'])) {
             throw new HttpException(409, '合并记录缺少可验证快照，无法自动撤销');
         }
+        Db::transaction(static function () use ($mergeLogId, $familyId, $primaryId, $duplicateId): void {
+            Db::fetch('SELECT id FROM family_persons WHERE id IN (?, ?) AND family_id = ? ORDER BY id FOR UPDATE', [$primaryId, $duplicateId, $familyId]);
+            Db::fetch('SELECT id FROM person_merge_log WHERE id = ? AND family_id = ? FOR UPDATE', [$mergeLogId, $familyId]);
+        });
         $current = self::captureMergeState($familyId, $primaryId, $duplicateId);
         if (json_encode($current, JSON_UNESCAPED_UNICODE) !== json_encode($snapshot['post'], JSON_UNESCAPED_UNICODE)) {
             throw new HttpException(409, '合并后人物或关联数据已发生变化，无法自动撤销，请人工核对处理');
@@ -585,7 +630,11 @@ final class GenealogyService
                 }
             }
             // 2. 恢复带自增主键的关联表：按原始 id 更新/补回，保留原始关联记录。
-            foreach (['person_memorial_links', 'person_branch_members', 'archive_photo_tags', 'memory_facts', 'family_event_persons', 'person_relationships'] as $table) {
+            $restoreTables = ['person_memorial_links', 'person_branch_members', 'archive_photo_tags', 'memory_facts', 'family_event_persons', 'person_relationships'];
+            if (isset($pre['tables']['oral_history_session_persons'])) {
+                $restoreTables[] = 'oral_history_session_persons';
+            }
+            foreach ($restoreTables as $table) {
                 foreach (($pre['tables'][$table] ?? []) as $row) {
                     $id = (int) $row['id'];
                     $fields = $row;
@@ -629,16 +678,19 @@ final class GenealogyService
                     [(int) $row['id'], $familyId]
                 );
             }
-            Db::update(
+            $reverted = Db::update(
                 'person_merge_log',
                 [
                     'status' => 'reverted',
                     'reverted_at' => date('Y-m-d H:i:s'),
                     'reverted_by' => (int) $user['id'],
                 ],
-                'id = ? AND family_id = ?',
+                "id = ? AND family_id = ? AND status = 'merged'",
                 [$mergeLogId, $familyId]
             );
+            if ($reverted !== 1) {
+                throw new HttpException(409, '合并记录已被其他请求撤销');
+            }
             Audit::log('person.merge.undo', 'person', $primaryId, [
                 'family_id' => $familyId,
                 'merge_log_id' => $mergeLogId,

@@ -24,10 +24,11 @@ final class GenealogyBookService
         if ($family === null || !Policy::can('family.view', ['family_id' => $familyId, 'family' => $family], $user)) {
             throw new HttpException(404, '家族不存在');
         }
-
+        // 世谱含全家族资料（含在世/私密人物），仅家族成员可读；非成员即便是公开家族也拒绝。
         $role = Policy::familyRole($familyId, (int) ($user['id'] ?? 0));
-        $isMember = $role !== null;
-        $isEditor = in_array($role, ['owner', 'admin', 'genealogy_editor', 'archive_editor'], true);
+        if ($role === null) {
+            throw new HttpException(404, '家族不存在');
+        }
 
         $pSql = "SELECT fp.*, m.slug AS memorial_slug, m.title AS memorial_title,
                         m.visibility AS memorial_visibility, m.verification_status AS memorial_verified,
@@ -38,11 +39,7 @@ final class GenealogyBookService
                  LEFT JOIN person_branch_members pbm ON pbm.person_id = fp.id AND pbm.family_id = fp.family_id
                  WHERE fp.family_id = ? AND fp.deleted_at IS NULL";
         $pParams = [$familyId];
-        if (!$isMember && ($family['privacy'] ?? '') !== 'public') {
-            $pSql .= ' AND 1 = 0';
-        } else {
-            $pSql .= ' AND ' . Policy::personVisibilitySql($role, 'fp');
-        }
+        $pSql .= ' AND ' . Policy::personVisibilitySql($role, 'fp');
         $pSql .= ' ORDER BY fp.birth_date ASC, fp.id ASC LIMIT 300';
         $persons = Db::fetchAll($pSql, $pParams);
 
@@ -100,11 +97,7 @@ final class GenealogyBookService
         // 大事年表
         $eSql = "SELECT id, title, description, event_date, location FROM family_events WHERE family_id = ? AND status = 'active'";
         $eParams = [$familyId];
-        if (!$isMember && ($family['privacy'] ?? '') !== 'public') {
-            $eSql .= ' AND 1 = 0';
-        } else {
-            $eSql .= ' AND ' . Policy::eventVisibilitySql($role, 'family_events');
-        }
+        $eSql .= ' AND ' . Policy::eventVisibilitySql($role, 'family_events');
         $eSql .= ' ORDER BY event_date ASC, id ASC LIMIT 200';
         $events = Db::fetchAll($eSql, $eParams);
 

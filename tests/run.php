@@ -4432,6 +4432,9 @@ require __DIR__ . '/integration/v320_ai_collab_test.php';
 echo "\n[v3.2 阶段5 Web/小程序一致性与跨端回归]\n";
 require __DIR__ . '/integration/v320_consistency_test.php';
 
+echo "\n[v3.2 发布复审权限与统计回归]\n";
+require __DIR__ . '/integration/v320_release_audit_test.php';
+
 echo "\n========== 结果 ==========\n";
 echo "通过：{$passed}，失败：{$failed}\n";
 if ($failed > 0) {

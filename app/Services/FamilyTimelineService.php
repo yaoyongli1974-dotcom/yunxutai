@@ -45,7 +45,8 @@ final class FamilyTimelineService
             ]);
             foreach (($data['person_ids'] ?? []) as $personId) {
                 $personId = (int) $personId;
-                if ($personId > 0 && FamilyPersonService::getVisible($user, $personId) !== null) {
+                if ($personId > 0 && FamilyPersonService::getVisible($user, $personId) !== null
+                    && (int) Db::value('SELECT family_id FROM family_persons WHERE id = ? LIMIT 1', [$personId]) === (int) $familyId) {
                     Db::insert('family_event_persons', [
                         'event_id' => $eventId, 'person_id' => $personId,
                         'created_by' => (int) ($user['id'] ?? 0),
@@ -203,7 +204,7 @@ final class FamilyTimelineService
         if (!in_array($source, self::SOURCES, true)) {
             throw new HttpException(422, '无效的事件来源');
         }
-        Db::transaction(static function () use ($user, $id, $data, $title, $date, $privacy, $source): void {
+        Db::transaction(static function () use ($user, $id, $familyId, $data, $title, $date, $privacy, $source): void {
             Db::update('family_events', [
                 'title' => mb_substr($title, 0, 180),
                 'description' => mb_substr(trim((string) ($data['description'] ?? '')), 0, 4000),
@@ -219,7 +220,8 @@ final class FamilyTimelineService
                 Db::query('DELETE FROM family_event_persons WHERE event_id = ?', [$id]);
                 foreach ((array) $data['person_ids'] as $personId) {
                     $personId = (int) $personId;
-                    if ($personId > 0 && FamilyPersonService::getVisible($user, $personId) !== null) {
+                    if ($personId > 0 && FamilyPersonService::getVisible($user, $personId) !== null
+                    && (int) Db::value('SELECT family_id FROM family_persons WHERE id = ? LIMIT 1', [$personId]) === (int) $familyId) {
                         Db::insert('family_event_persons', [
                             'event_id' => $id, 'person_id' => $personId,
                             'created_by' => (int) ($user['id'] ?? 0),

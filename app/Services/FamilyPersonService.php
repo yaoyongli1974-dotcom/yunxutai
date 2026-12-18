@@ -299,6 +299,7 @@ final class FamilyPersonService
         if ($person === null) {
             throw new HttpException(404, '人物不存在');
         }
+        self::assertNotMerged($familyId, $personId);
         $changes = [];
         foreach (['name', 'birth_place', 'death_place', 'biography'] as $field) {
             if (array_key_exists($field, $data)) {
@@ -358,8 +359,17 @@ final class FamilyPersonService
                 'verification_status' => $finalVerification,
             ];
             $linkedPersonId = !empty($person['person_id']) ? (int) $person['person_id'] : 0;
-            if ($linkedPersonId > 0 && Db::value('SELECT id FROM persons WHERE id = ? LIMIT 1', [$linkedPersonId]) !== null) {
-                Db::update('persons', $personData + ['deleted_at' => null], 'id = ?', [$linkedPersonId]);
+            if ($linkedPersonId > 0) {
+                $existingDeletedAt = Db::value('SELECT deleted_at FROM persons WHERE id = ? LIMIT 1', [$linkedPersonId]);
+                if ($existingDeletedAt !== null) {
+                    // 仅当该身份其他家族档案仍活跃时才随编辑恢复 persons，避免复活已被删除/合并的身份。
+                    $otherActive = (int) Db::value(
+                        'SELECT COUNT(*) FROM family_persons WHERE person_id = ? AND id <> ? AND deleted_at IS NULL',
+                        [$linkedPersonId, $personId]
+                    );
+                    $personData['deleted_at'] = $otherActive > 0 ? null : $existingDeletedAt;
+                }
+                Db::update('persons', $personData, 'id = ?', [$linkedPersonId]);
             } else {
                 $linkedPersonId = Db::insert('persons', $personData + ['created_by' => $userId]);
                 $changes['person_id'] = $linkedPersonId;
@@ -445,12 +455,27 @@ final class FamilyPersonService
         if ($person['deleted_at'] === null) {
             return false;
         }
+        self::assertNotMerged($familyId, $personId);
         $userId = (int) $user['id'];
-        self::transactional(static function () use ($person, $familyId, $personId): void {
+        self::transactional(static function () use ($person, $familyId, $personId, $userId): void {
             Db::update('family_persons', ['deleted_at' => null], 'id = ? AND family_id = ?', [$personId, $familyId]);
             $personIdLink = !empty($person['person_id']) ? (int) $person['person_id'] : 0;
             if ($personIdLink > 0) {
                 Db::update('persons', ['deleted_at' => null], 'id = ?', [$personIdLink]);
+            } else {
+                $full = (array) Db::fetch('SELECT * FROM family_persons WHERE id = ? AND family_id = ? LIMIT 1', [$personId, $familyId]);
+                $newPersonId = Db::insert('persons', [
+                    'full_name' => (string) $full['name'],
+                    'gender' => (string) ($full['gender'] ?? 'unknown'),
+                    'birth_date' => $full['birth_date'],
+                    'death_date' => $full['death_date'],
+                    'birth_place' => $full['birth_place'],
+                    'death_place' => $full['death_place'],
+                    'bio' => $full['biography'],
+                    'verification_status' => (string) ($full['verification_status'] ?? 'none'),
+                    'created_by' => $userId,
+                ]);
+                Db::update('family_persons', ['person_id' => $newPersonId], 'id = ? AND family_id = ?', [$personId, $familyId]);
             }
         });
         Audit::log('person.restore', 'person', $personId, ['family_id' => $familyId], $userId);
@@ -492,7 +517,7 @@ final class FamilyPersonService
                 $changes['person_id'] = $linkedPersonId;
             }
             Db::update('family_persons', $changes, 'id = ?', [$personId]);
-            // 支系归属与家族事件/纪念馆关联脱离原家族，避免悬空引用。
+            // 原家族绑定的人类关系/支系/纪念馆/事件/照片标注/记忆事实/口述关联一并脱离原家族，避免 family_id 与人物归属错配或跨族泄露。
             Db::query('DELETE FROM person_branch_members WHERE person_id = ? AND family_id = ?', [$personId, $familyId]);
             Db::query('DELETE FROM person_memorial_links WHERE person_id = ? AND family_id = ?', [$personId, $familyId]);
             Db::query(
@@ -501,6 +526,27 @@ final class FamilyPersonService
                  WHERE fep.person_id = ? AND e.family_id = ?',
                 [$personId, $familyId]
             );
+            Db::query(
+                'DELETE r FROM person_relationships r
+                 WHERE r.family_id = ? AND (r.person_a_id = ? OR r.person_b_id = ?)',
+                [$familyId, $personId, $personId]
+            );
+            Db::query(
+                'DELETE apl FROM archive_person_links apl
+                 INNER JOIN archives a ON a.id = apl.archive_id
+                 WHERE apl.person_id = ? AND a.family_id = ?',
+                [$personId, $familyId]
+            );
+            Db::query('DELETE FROM archive_photo_tags WHERE person_id = ? AND family_id = ?', [$personId, $familyId]);
+            Db::query('UPDATE memory_facts SET person_id = NULL WHERE person_id = ? AND family_id = ?', [$personId, $familyId]);
+            Db::query('UPDATE oral_history_sessions SET interviewee_person_id = NULL WHERE interviewee_person_id = ? AND family_id = ?', [$personId, $familyId]);
+            $oralMultiExists = (int) Db::value(
+                'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?',
+                ['oral_history_session_persons']
+            ) > 0;
+            if ($oralMultiExists) {
+                Db::query('DELETE FROM oral_history_session_persons WHERE person_id = ? AND family_id = ?', [$personId, $familyId]);
+            }
         });
         Audit::log('person.transfer', 'person', $personId, [
             'from_family_id' => $familyId, 'to_family_id' => $targetFamilyId,
@@ -508,6 +554,17 @@ final class FamilyPersonService
         ], $userId);
         Policy::clearCache();
         return $targetFamilyId;
+    }
+
+    private static function assertNotMerged(int $familyId, int $personId): void
+    {
+        $merged = (int) Db::value(
+            'SELECT COUNT(*) FROM person_merge_log WHERE family_id = ? AND duplicate_id = ? LIMIT 1',
+            [$familyId, $personId]
+        );
+        if ($merged > 0) {
+            throw new HttpException(409, '该人物已被合并，请先撤销合并再编辑/恢复');
+        }
     }
 
     /** @param array<string,mixed> $user */

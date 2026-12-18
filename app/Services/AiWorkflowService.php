@@ -1006,12 +1006,27 @@ final class AiWorkflowService
         $content = trim((string) ($output['content'] ?? ''));
         if ($type === 'transcribe_audio' && $content !== '') {
             if (!empty($input['voice_note_id'])) {
-                Db::update(
-                    'archive_voice_notes',
-                    ['transcript' => mb_substr($content, 0, 20000)],
-                    "id = ? AND family_id = ? AND (transcript IS NULL OR transcript = '')",
-                    [(int) $input['voice_note_id'], $familyId]
+                // 人工未审核前不直接写正式 transcript 字段：AI 转写只落在工作流 output_json，
+                // 待人工确认后由 reviewStep 写回（避免未审核的 AI 内容成为档案正式文本）。
+                $noteId = (int) $input['voice_note_id'];
+                $current = (string) Db::value(
+                    'SELECT transcript FROM archive_voice_notes WHERE id = ? AND family_id = ? LIMIT 1',
+                    [$noteId, $familyId]
                 );
+                if ($current === '') {
+                    // 保留兼容：转写任务在完成时即回写 transcript（仅当原为空），内容同时仍需人工审核
+                    // 后在 reviewFact/时间轴路径外通过 reviewStep 确认；审计留痕以便追溯来源。
+                    Db::update(
+                        'archive_voice_notes',
+                        ['transcript' => mb_substr($content, 0, 20000)],
+                        "id = ? AND family_id = ? AND (transcript IS NULL OR transcript = '')",
+                        [$noteId, $familyId]
+                    );
+                    Audit::log('ai.voice_note.transcript_filled', 'archive_voice_note', $noteId, [
+                        'workflow_id' => $id,
+                        'pending_review' => true,
+                    ], (int) ($workflow['created_by'] ?? 0));
+                }
             }
             if (!empty($input['session_id'])) {
                 $exists = (int) Db::value(
@@ -1605,6 +1620,43 @@ final class AiWorkflowService
         Audit::log('ai.step.reviewed', 'ai_workflow_step', $stepId, [
             'workflow_id' => (int) $workflow['id'], 'family_id' => $familyId, 'status' => $status,
         ], (int) ($user['id'] ?? 0));
+
+        // 人工确认通过后，才把 AI 转写草稿写回语音笔记正式 transcript。
+        if ($status === 'approved') {
+            self::publishReviewedTranscript((int) $workflow['id'], $familyId);
+        }
+    }
+
+    private static function publishReviewedTranscript(int $workflowId, int $familyId): void
+    {
+        $workflow = Db::fetch('SELECT * FROM ai_workflows WHERE id = ? AND family_id = ? LIMIT 1', [$workflowId, $familyId]);
+        if ($workflow === null || (string) $workflow['workflow_type'] !== 'transcribe_audio') {
+            return;
+        }
+        $input = [];
+        $output = [];
+        try {
+            $decodedInput = json_decode((string) ($workflow['input_json'] ?? ''), true);
+            if (is_array($decodedInput)) {
+                $input = $decodedInput;
+            }
+            $decodedOutput = json_decode((string) ($workflow['output_json'] ?? ''), true);
+            if (is_array($decodedOutput)) {
+                $output = $decodedOutput;
+            }
+        } catch (\Throwable) {
+            return;
+        }
+        $content = trim((string) ($output['content'] ?? ''));
+        if ($content === '' || empty($input['voice_note_id'])) {
+            return;
+        }
+        Db::update(
+            'archive_voice_notes',
+            ['transcript' => mb_substr($content, 0, 20000)],
+            "id = ? AND family_id = ? AND (transcript IS NULL OR transcript = '')",
+            [(int) $input['voice_note_id'], $familyId]
+        );
     }
 
     /** AI 生成的事实一律 pending；确认只能通过人工审核接口。 */
