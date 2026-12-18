@@ -100,6 +100,11 @@ if ($mailDriver === 'smtp') {
     warn('未知邮件驱动 MAIL_DRIVER=' . $mailDriver . '；邮件通知会静默失败');
 }
 
+$smsDriver = strtolower(trim((string) config('sms.driver', 'log')));
+if ($smsDriver === 'log' && config('app.env') === 'production') {
+    fail('生产环境 SMS_DRIVER=log：短信验证码将明文写入日志，请配置真实通道或 none');
+}
+
 foreach (['storage', 'storage/uploads', 'storage/logs', 'storage/cache', 'storage/backups', 'storage/verifications'] as $dir) {
     $path = BASE_PATH . '/' . $dir;
     if (!is_dir($path)) {

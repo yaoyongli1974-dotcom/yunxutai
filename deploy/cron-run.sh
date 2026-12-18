@@ -2,7 +2,7 @@
 # 云叙台定时任务统一包装脚本（v3.1 U3-1）
 #
 # 用法：
-#   sh deploy/cron-run.sh <jobname> [--no-alert] -- <命令> [参数...]
+#   bash deploy/cron-run.sh <jobname> [--no-alert] -- <命令> [参数...]
 # 示例：
 #   sh deploy/cron-run.sh ai-workflow-worker -- /usr/bin/php bin/ai-workflow-worker.php --limit=5
 #
@@ -15,7 +15,8 @@
 #
 # 注意：PHP 可执行文件可用 CRON_RUN_PHP 覆盖（默认 PATH 中 php，其次 /usr/bin/php）。
 
-set -euo pipefail
+# systemd/cron 可能以 /bin/sh(dash) 调用；pipefail 仅 bash 支持，改为显式管道检查。
+set -eu
 
 # systemd 直接执行 /bin/sh 时 $0 为脚本路径；find 兜底覆盖被相对路径调用的情况。
 SCRIPT=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
@@ -27,7 +28,7 @@ LOG_DIR="$ROOT/storage/logs"
 mkdir -p "$LOG_DIR"
 
 usage() {
-    echo "用法：sh deploy/cron-run.sh <jobname> [--no-alert] -- <命令> [参数...]" >&2
+    echo "用法：bash deploy/cron-run.sh <jobname> [--no-alert] -- <命令> [参数...]" >&2
     exit 2
 }
 

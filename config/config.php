@@ -25,6 +25,10 @@ $appDebug = filter_var(getenv('APP_DEBUG') ?: 'false', FILTER_VALIDATE_BOOL);
 if ($appEnv === 'production' && $appDebug) {
     throw new RuntimeException('生产环境禁止开启 APP_DEBUG（调试模式）；请将 APP_DEBUG 设为 false 后再启动。');
 }
+// 真实支付渠道未接入：生产环境不得以 demo 驱动启动，避免把演示支付误认为真实收款/权益履约。
+if ($appEnv === 'production' && (getenv('PAYMENT_DRIVER') ?: 'demo') === 'demo') {
+    throw new RuntimeException('生产环境未接入真实支付渠道：PAYMENT_DRIVER=demo 仅用于本地/测试流程验证，禁止在生产启用。');
+}
 
 /** 整数配置：缺省/非法值回退默认值，并强制上下限，避免无限执行或负数。 */
 $aiInt = static function (string $name, int $default, int $min, int $max): int {

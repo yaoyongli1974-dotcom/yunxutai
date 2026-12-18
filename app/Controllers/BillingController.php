@@ -148,7 +148,7 @@ final class BillingController
         return View::render('billing/checkout', [
             'title' => '收银台 · ' . (string) $tx['trade_no'],
             'tx' => $tx,
-            'isDemoAllowed' => (string) config('payment.driver', 'demo') === 'demo' && (string) config('app.env', '') !== 'production',
+            'isDemoAllowed' => (string) config('payment.driver', 'demo') === 'demo' && !self::isProductionLike(),
             'noindex' => true,
         ]);
     }
@@ -161,7 +161,7 @@ final class BillingController
         if ($tx === null || (int) $tx['user_id'] !== (int) ($user['id'] ?? 0)) {
             throw new HttpException(404, '交易单不存在');
         }
-        if ((string) config('payment.driver', 'demo') !== 'demo' || (string) config('app.env', '') === 'production') {
+        if ((string) config('payment.driver', 'demo') !== 'demo' || self::isProductionLike()) {
             throw new HttpException(403, '生产环境禁止使用模拟支付确认');
         }
         PaymentGatewayService::markPaid($tradeNo, 'DEMO-' . bin2hex(random_bytes(4)), ['source' => 'demo_checkout']);
@@ -172,8 +172,8 @@ final class BillingController
     /** 微信支付 / 支付宝异步回调核销端点（带 HMAC 签名校验）。 */
     public function notify(Request $request, string $provider): Response
     {
-        if ($provider !== 'demo') {
-            // v3.1 U4：仅演示支付对外开放；真实渠道未接入时不得接受任何回调。
+        if ($provider !== 'demo' || self::isProductionLike()) {
+            // v3.1 U4：仅演示支付对外开放；真实渠道未接入时不得接受任何回调（生产环境关闭）。
             return Response::json(['error' => 'unsupported_provider'], 404);
         }
         $rawBody = @file_get_contents('php://input');
@@ -193,5 +193,10 @@ final class BillingController
         $providerTradeNo = trim((string) ($data['provider_trade_no'] ?? ''));
         $tx = PaymentGatewayService::markPaid($tradeNo, $providerTradeNo, $data);
         return Response::json(['ok' => true, 'trade_no' => $tx['trade_no'], 'status' => $tx['status']]);
+    }
+
+    private static function isProductionLike(): bool
+    {
+        return (string) config('app.env', '') === 'production' || !(bool) config('app.debug', false);
     }
 }

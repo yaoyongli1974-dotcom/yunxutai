@@ -64,7 +64,11 @@ final class Sms
             'phone' => $phone,
             'text' => '【' . $sign . '】' . $message,
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-        return file_put_contents($path, $line . "\n", FILE_APPEND | LOCK_EX) !== false;
+        $ok = file_put_contents($path, $line . "\n", FILE_APPEND | LOCK_EX) !== false;
+        if ($ok) {
+            @chmod($path, 0600);
+        }
+        return $ok;
     }
 
     /** @param array<string,mixed> $cfg */

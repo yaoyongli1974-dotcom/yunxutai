@@ -116,6 +116,7 @@ final class Notify
             }
             fflush($handle);
             flock($handle, LOCK_UN);
+            @chmod($path, 0600);
             return true;
         } finally {
             fclose($handle);

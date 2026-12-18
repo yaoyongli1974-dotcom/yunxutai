@@ -211,6 +211,24 @@ final class StorageBackendService
             // 当前签名实现只使用 scheme/host/port，带路径会被静默丢弃，必须在保存时拒绝。
             throw new RuntimeException('Endpoint 不能包含路径，请改用对象前缀（object_prefix）');
         }
+        // 防 SSRF：非本地/测试环境对象存储 Endpoint 不得指向回环/内网/链路本地地址（含解析后 IP）。
+        $isLocalEnv = in_array((string) config('app.env', ''), ['local', 'testing'], true);
+        $host = strtolower(trim((string) $endpointParts['host'], '[]'));
+        $hostIp = filter_var($host, FILTER_VALIDATE_IP) ? $host : '';
+        if (!$isLocalEnv) {
+            if ($hostIp === '') {
+                $resolved = @gethostbynamel($host);
+                if (is_array($resolved) && $resolved !== []) {
+                    foreach ($resolved as $ip) {
+                        if (!self::isPublicIp($ip)) {
+                            throw new RuntimeException('Endpoint 解析到内网或保留地址，已拒绝');
+                        }
+                    }
+                }
+            } elseif (!self::isPublicIp($hostIp)) {
+                throw new RuntimeException('Endpoint 不允许指向回环、内网或保留地址');
+            }
+        }
         if ($bucket === '') {
             throw new RuntimeException('Bucket 不能为空');
         }
@@ -649,5 +667,14 @@ final class StorageBackendService
         } catch (\Throwable $e) {
             throw new RuntimeException('E_SECRET_DECRYPT：存储凭据解密失败，请检查 SETTINGS_ENCRYPTION_KEY');
         }
+    }
+
+    private static function isPublicIp(string $ip): bool
+    {
+        return filter_var(
+            $ip,
+            FILTER_VALIDATE_IP,
+            FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE
+        ) !== false;
     }
 }

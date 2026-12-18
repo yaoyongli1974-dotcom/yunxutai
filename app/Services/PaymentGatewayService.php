@@ -96,6 +96,10 @@ final class PaymentGatewayService
         }
         $secret = (string) config('payment.webhook_secret', '');
         if ($secret === '') {
+            // 未配置专用回调密钥时回退应用密钥仅限本地/测试；生产环境拒绝验签，避免 APP_KEY 轮换/泄露导致伪造回调。
+            if ((string) config('app.env', '') === 'production') {
+                return false;
+            }
             $secret = (string) config('app.key', '');
         }
         $expected = hash_hmac('sha256', $provider . '|' . $rawBody, $secret);
