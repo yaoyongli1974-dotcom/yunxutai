@@ -4435,6 +4435,9 @@ require __DIR__ . '/integration/v320_consistency_test.php';
 echo "\n[v3.2 发布复审权限与统计回归]\n";
 require __DIR__ . '/integration/v320_release_audit_test.php';
 
+echo "\n[v3.2 Phase 2 COS 配置与 Provider 状态]\n";
+require __DIR__ . '/integration/v320_cos_provider_test.php';
+
 echo "\n========== 结果 ==========\n";
 echo "通过：{$passed}，失败：{$failed}\n";
 if ($failed > 0) {

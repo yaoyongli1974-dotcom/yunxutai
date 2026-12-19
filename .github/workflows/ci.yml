@@ -173,6 +173,18 @@ jobs:
           set -o pipefail
           bash bin/test.sh 2>&1 | tee storage/logs/v218/ci/test-output.log
 
+      - name: Real COS provider test (NOT_RUN unless COS secrets are configured)
+        env:
+          COS_BUCKET: ${{ secrets.COS_BUCKET }}
+          COS_REGION: ${{ secrets.COS_REGION }}
+          COS_ENDPOINT: ${{ secrets.COS_ENDPOINT }}
+          COS_ACCESS_KEY: ${{ secrets.COS_ACCESS_KEY }}
+          COS_SECRET_KEY: ${{ secrets.COS_SECRET_KEY }}
+          COS_CONFIRM: ${{ secrets.COS_CONFIRM }}
+        run: |
+          set -o pipefail
+          php docs/releases/v3.2.0/tools/cos_real_provider_test.php 2>&1 | tee storage/logs/v218/ci/cos-real-provider.json
+
       - name: Migration status
         id: migration
         run: |

@@ -253,22 +253,69 @@ return [
         'charging' => filter_var(getenv('AI_CHARGING') ?: 'false', FILTER_VALIDATE_BOOL),
         'ffmpeg' => getenv('FFMPEG_BIN') ?: '/usr/bin/ffmpeg',
     ],
-    'storage' => [
-        'driver' => getenv('STORAGE_DRIVER') ?: 'local', // local | s3
-        'path' => BASE_PATH . '/storage',
-        'uploads_path' => BASE_PATH . '/storage/uploads',
-        'verification_path' => BASE_PATH . '/storage/verifications',
-        's3' => [
-            'endpoint' => rtrim((string) (getenv('S3_ENDPOINT') ?: ''), '/'),
-            'bucket' => trim((string) (getenv('S3_BUCKET') ?: '')),
-            'region' => trim((string) (getenv('S3_REGION') ?: 'us-east-1')),
-            'access_key' => trim((string) (getenv('S3_ACCESS_KEY') ?: '')),
-            'secret_key' => (string) (getenv('S3_SECRET_KEY') ?: ''),
-            'prefix' => trim((string) (getenv('S3_PREFIX') ?: 'media'), '/'),
-            'public_cdn_base' => rtrim((string) (getenv('S3_PUBLIC_CDN_BASE') ?: ''), '/'),
-            'presign_ttl' => max(30, min(3600, (int) (getenv('S3_PRESIGN_TTL') ?: 300))),
-        ],
-    ],
+    // v3.2.0 Phase 2（COS 生产化）：COS_* 优先，兼容旧 S3_* 变量；密钥只从环境/后台设置读取。
+    'storage' => (static function (): array {
+        $pick = static function (string $cosKey, string $s3Key, string $default = ''): string {
+            $cos = getenv($cosKey);
+            if ($cos !== false && $cos !== '') {
+                return (string) $cos;
+            }
+            $s3 = getenv($s3Key);
+            return ($s3 !== false && $s3 !== '') ? (string) $s3 : $default;
+        };
+        $cosEnabledRaw = getenv('COS_ENABLED');
+        $cosEnabled = ($cosEnabledRaw !== false && $cosEnabledRaw !== '')
+            ? filter_var($cosEnabledRaw, FILTER_VALIDATE_BOOL)
+            : null;
+        $driverRaw = strtolower(trim((string) (getenv('STORAGE_DRIVER') ?: '')));
+        if ($driverRaw === '') {
+            $driver = $cosEnabled === true ? 's3' : 'local';
+        } elseif ($driverRaw === 'cos') {
+            $driver = 's3';
+        } else {
+            $driver = $driverRaw;
+        }
+        $numPick = static function (string $cosKey, string $s3Key, int $default, int $min, int $max) use ($pick): int {
+            $raw = trim($pick($cosKey, $s3Key, ''));
+            if ($raw === '') {
+                return $default;
+            }
+            $value = filter_var($raw, FILTER_VALIDATE_INT);
+            return $value === false ? $default : max($min, min($max, (int) $value));
+        };
+        $connectTimeout = $numPick('COS_CONNECT_TIMEOUT', 'S3_CONNECT_TIMEOUT', 10, 1, 120);
+        $readTimeout = $numPick('COS_READ_TIMEOUT', 'S3_READ_TIMEOUT', 120, 5, 3600);
+        $retryLimit = $numPick('COS_RETRY_LIMIT', 'S3_RETRY_LIMIT', 0, 0, 10);
+        $uploadTimeout = $numPick('COS_UPLOAD_TIMEOUT', 'S3_UPLOAD_TIMEOUT', $readTimeout, 5, 3600);
+        $downloadTimeout = $numPick('COS_DOWNLOAD_TIMEOUT', 'S3_DOWNLOAD_TIMEOUT', $readTimeout, 5, 3600);
+        $headTimeout = $numPick('COS_HEAD_TIMEOUT', 'S3_HEAD_TIMEOUT', min($readTimeout, 30), 5, 3600);
+        $deleteTimeout = $numPick('COS_DELETE_TIMEOUT', 'S3_DELETE_TIMEOUT', min($readTimeout, 20), 5, 3600);
+        $listTimeout = $numPick('COS_LIST_TIMEOUT', 'S3_LIST_TIMEOUT', min($readTimeout, 30), 5, 3600);
+        return [
+            'driver' => $driver, // local | s3（兼容值 cos 归一为 s3）
+            'path' => BASE_PATH . '/storage',
+            'uploads_path' => BASE_PATH . '/storage/uploads',
+            'verification_path' => BASE_PATH . '/storage/verifications',
+            's3' => [
+                'endpoint' => rtrim($pick('COS_ENDPOINT', 'S3_ENDPOINT', ''), '/'),
+                'bucket' => trim($pick('COS_BUCKET', 'S3_BUCKET', '')),
+                'region' => trim($pick('COS_REGION', 'S3_REGION', 'us-east-1')),
+                'access_key' => trim($pick('COS_ACCESS_KEY', 'S3_ACCESS_KEY', '')),
+                'secret_key' => $pick('COS_SECRET_KEY', 'S3_SECRET_KEY', ''),
+                'prefix' => trim($pick('COS_PREFIX', 'S3_PREFIX', 'media'), '/'),
+                'public_cdn_base' => rtrim($pick('COS_PUBLIC_CDN_BASE', 'S3_PUBLIC_CDN_BASE', ''), '/'),
+                'presign_ttl' => max(30, min(3600, (int) $pick('COS_PRESIGN_TTL', 'S3_PRESIGN_TTL', '300'))),
+                'connect_timeout' => $connectTimeout,
+                'read_timeout' => $readTimeout,
+                'retry_limit' => $retryLimit,
+                'upload_timeout' => $uploadTimeout,
+                'download_timeout' => $downloadTimeout,
+                'head_timeout' => $headTimeout,
+                'delete_timeout' => $deleteTimeout,
+                'list_timeout' => $listTimeout,
+            ],
+        ];
+    })(),
     // v2.1.3：监控告警阈值与通道全部配置化，业务代码中不写死地址、密钥或阈值。
     'monitoring' => [
         'channel' => getenv('ALERT_CHANNEL') ?: 'log', // log | webhook | none

@@ -38,6 +38,13 @@ final class ObjectStorage
             'public_cdn_base' => (string) ($backend['public_cdn_base'] ?? ''),
             'max_upload_bytes' => config('storage.s3.max_upload_bytes', 536870912),
             'upload_timeout' => config('storage.s3.upload_timeout', 60),
+            'download_timeout' => config('storage.s3.download_timeout', 120),
+            'head_timeout' => config('storage.s3.head_timeout', 10),
+            'delete_timeout' => config('storage.s3.delete_timeout', 20),
+            'list_timeout' => config('storage.s3.list_timeout', 30),
+            'connect_timeout' => config('storage.s3.connect_timeout', 10),
+            'read_timeout' => config('storage.s3.read_timeout', 120),
+            'retry_limit' => config('storage.s3.retry_limit', 0),
         ];
     }
 
@@ -57,17 +64,42 @@ final class ObjectStorage
         }
     }
 
-    /** @param array<string,mixed>|null $backend */
+    /**
+     * 生产环境 fail-closed：声明启用了对象存储但必填项缺失时必须显式失败，
+     * 不得静默回退本地存储（本地/测试环境保持兼容返回 false）。
+     *
+     * @param array<string,mixed>|null $backend
+     */
     public static function isEnabled(?array $backend = null): bool
     {
+        $driver = null;
         if ($backend === null) {
             Settings::load();
-            if (strtolower(trim((string) config('storage.driver', 'local'))) !== 's3') {
+            $driver = strtolower(trim((string) config('storage.driver', 'local')));
+            if ($driver !== 's3' && $driver !== 'cos') {
                 return false;
             }
         }
         $s3 = self::cfg($backend);
-        return !empty($s3['endpoint']) && !empty($s3['bucket']) && !empty($s3['access_key']) && !empty($s3['secret_key']);
+        $complete = !empty($s3['endpoint']) && !empty($s3['bucket'])
+            && !empty($s3['access_key']) && !empty($s3['secret_key']);
+        if ($complete) {
+            return true;
+        }
+        $production = strtolower(trim((string) config('app.env', ''))) === 'production';
+        if ($production) {
+            $missing = [];
+            foreach (['endpoint', 'bucket', 'access_key', 'secret_key'] as $field) {
+                if (empty($s3[$field])) {
+                    $missing[] = $field;
+                }
+            }
+            throw new RuntimeException(
+                'E_STORAGE_CONFIG_INCOMPLETE：生产环境对象存储配置不完整（缺少 ' . implode(',', $missing)
+                . '），拒绝回退本地存储'
+            );
+        }
+        return false;
     }
 
     /**
@@ -174,7 +206,9 @@ final class ObjectStorage
         if ($maxBytes > 0 && $size > $maxBytes) {
             throw new RuntimeException('E_OBJECT_TOO_LARGE：对象超过允许的最大上传大小');
         }
-        $timeout = max(5, (int) config('storage.s3.upload_timeout', 60));
+        $timeout = max(5, (int) ($s3['upload_timeout'] ?? 60));
+        $connectTimeout = max(1, (int) ($s3['connect_timeout'] ?? 10));
+        $retryLimit = max(0, min(10, (int) ($s3['retry_limit'] ?? 0)));
 
         // 由传输层根据实际发送字节生成 Content-Length，避免与签名头重复/冲突。
         unset($headersMap['Content-Length'], $headersMap['content-length']);
@@ -182,46 +216,67 @@ final class ObjectStorage
 
         // COS/OSS 不接受 PHP http 流封装的 chunked PUT；必须用 cURL 真流式上传。
         if (function_exists('curl_init')) {
-            $headerLines = [];
-            foreach ($headersMap as $k => $v) {
-                $headerLines[] = $k . ': ' . $v;
-            }
             $handle = fopen($localFile, 'rb');
             if ($handle === false) {
                 throw new RuntimeException('待上传本地文件不可读');
             }
+            $attempts = $retryLimit + 1;
+            $lastMessage = '';
             try {
-                $ch = curl_init($url);
-                curl_setopt_array($ch, [
-                    CURLOPT_UPLOAD => true,
-                    CURLOPT_INFILE => $handle,
-                    CURLOPT_INFILESIZE => $size,
-                    CURLOPT_CUSTOMREQUEST => 'PUT',
-                    CURLOPT_HTTPHEADER => $headerLines,
-                    CURLOPT_RETURNTRANSFER => true,
-                    CURLOPT_HEADER => false,
-                    CURLOPT_TIMEOUT => $timeout,
-                    CURLOPT_CONNECTTIMEOUT => 10,
-                    CURLOPT_FOLLOWLOCATION => false,
-                    CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
-                    CURLOPT_SSL_VERIFYPEER => true,
-                    CURLOPT_SSL_VERIFYHOST => 2,
-                ]);
-                $body = curl_exec($ch);
-                $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-                $err = curl_error($ch);
-                curl_close($ch);
-                if ($body === false || $code === 0) {
-                    throw new RuntimeException('对象存储上传失败：网络不可达' . ($err !== '' ? '：' . $err : ''));
+                for ($attempt = 0; $attempt < $attempts; $attempt++) {
+                    if ($attempt > 0) {
+                        rewind($handle);
+                        usleep(min(2000000, 100000 * (2 ** ($attempt - 1))));
+                    }
+                    // 每次重试重新签名，避免跨日期/时钟窗口导致签名失效。
+                    $signed = S3SyncClient::buildSignedHeaders('PUT', $host, $canonicalUri, $sha256, $accessKey, $secretKey, $region);
+                    $headerLines = [];
+                    foreach ($signed as $k => $v) {
+                        $headerLines[] = $k . ': ' . $v;
+                    }
+                    $headerLines[] = 'Content-Type: ' . $mime;
+                    $headerLines[] = 'Expect:';
+                    $ch = curl_init($url);
+                    curl_setopt_array($ch, [
+                        CURLOPT_UPLOAD => true,
+                        CURLOPT_INFILE => $handle,
+                        CURLOPT_INFILESIZE => $size,
+                        CURLOPT_CUSTOMREQUEST => 'PUT',
+                        CURLOPT_HTTPHEADER => $headerLines,
+                        CURLOPT_RETURNTRANSFER => true,
+                        CURLOPT_HEADER => false,
+                        CURLOPT_TIMEOUT => $timeout,
+                        CURLOPT_CONNECTTIMEOUT => $connectTimeout,
+                        CURLOPT_FOLLOWLOCATION => false,
+                        CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+                        CURLOPT_SSL_VERIFYPEER => true,
+                        CURLOPT_SSL_VERIFYHOST => 2,
+                    ]);
+                    $body = curl_exec($ch);
+                    $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+                    $err = curl_error($ch);
+                    curl_close($ch);
+                    if ($body === false || $code === 0) {
+                        $lastMessage = '对象存储上传失败：网络不可达' . ($err !== '' ? '：' . $err : '');
+                        if ($attempt < $attempts - 1) {
+                            continue;
+                        }
+                        throw new RuntimeException($lastMessage);
+                    }
+                    if ($code < 200 || $code >= 300) {
+                        $codeName = self::extractErrorCode((string) $body);
+                        $lastMessage = '对象存储上传失败：HTTP/1.1 ' . $code . ($codeName !== '' ? '（' . $codeName . '）' : '');
+                        if ($attempt < $attempts - 1 && self::isRetryableStatus($code)) {
+                            continue;
+                        }
+                        throw new RuntimeException($lastMessage);
+                    }
+                    return;
                 }
-                if ($code < 200 || $code >= 300) {
-                    $codeName = preg_match('#<Code>([^<]+)</Code>#', (string) $body, $m) === 1 ? $m[1] : '';
-                    throw new RuntimeException('对象存储上传失败：HTTP/1.1 ' . $code . ($codeName !== '' ? '（' . $codeName . '）' : ''));
-                }
+                throw new RuntimeException($lastMessage);
             } finally {
                 fclose($handle);
             }
-            return;
         }
 
         // 降级路径（无 ext-curl）：使用字符串请求体，保证兼容性；大小受 max_upload_bytes 限制。
@@ -283,7 +338,7 @@ final class ObjectStorage
         $ctx = stream_context_create([
             'http' => [
                 'method' => 'DELETE',
-                'timeout' => max(5, (int) config('storage.s3.delete_timeout', 20)),
+                'timeout' => max(5, (int) ($s3['delete_timeout'] ?? 20)),
                 'ignore_errors' => true,
                 'header' => implode("\r\n", $headerLines) . "\r\n",
             ],
@@ -348,7 +403,7 @@ final class ObjectStorage
         $ctx = stream_context_create([
             'http' => [
                 'method' => 'HEAD',
-                'timeout' => max(5, (int) config('storage.s3.head_timeout', 10)),
+                'timeout' => max(5, (int) ($s3['head_timeout'] ?? 10)),
                 'ignore_errors' => true,
                 'header' => implode("\r\n", $headerLines) . "\r\n",
             ],
@@ -454,7 +509,8 @@ final class ObjectStorage
         foreach ($headersMap as $k => $v) {
             $headerLines[] = $k . ': ' . $v;
         }
-        $timeout = max(5, (int) config('storage.s3.download_timeout', 120));
+        $timeout = max(5, (int) ($s3['download_timeout'] ?? 120));
+        $connectTimeout = max(1, (int) ($s3['connect_timeout'] ?? 10));
         $tmpFile = $saveTo;
 
         if (function_exists('curl_init')) {
@@ -475,7 +531,7 @@ final class ObjectStorage
                 CURLOPT_RETURNTRANSFER => false,
                 CURLOPT_HEADER => false,
                 CURLOPT_TIMEOUT => $timeout,
-                CURLOPT_CONNECTTIMEOUT => 10,
+                CURLOPT_CONNECTTIMEOUT => $connectTimeout,
                 CURLOPT_FOLLOWLOCATION => false,
                 CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
                 CURLOPT_SSL_VERIFYPEER => true,
@@ -622,7 +678,7 @@ final class ObjectStorage
             $ctx = stream_context_create([
                 'http' => [
                     'method' => 'GET',
-                    'timeout' => max(5, (int) config('storage.s3.list_timeout', 30)),
+                    'timeout' => max(5, (int) ($s3['list_timeout'] ?? 30)),
                     'ignore_errors' => true,
                     'header' => implode("\r\n", $headerLines) . "\r\n",
                 ],
@@ -726,5 +782,15 @@ final class ObjectStorage
         $signature = hash_hmac('sha256', $stringToSign, $kSigning);
 
         return $urlBase . '?' . $canonicalQuery . '&X-Amz-Signature=' . $signature;
+    }
+
+    private static function extractErrorCode(string $body): string
+    {
+        return preg_match('#<Code>([^<]+)</Code>#', $body, $m) === 1 ? $m[1] : '';
+    }
+
+    private static function isRetryableStatus(int $status): bool
+    {
+        return $status === 408 || $status === 429 || $status >= 500;
     }
 }
