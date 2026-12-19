@@ -80,3 +80,13 @@
 1. 负责人决定是否投入真实资源补齐 G1/G4/G5（推荐），还是对缺失项做书面风险接受。
 2. 资源到位后按 `37_PRODUCTION_READINESS_OPERATOR_RUNBOOK.md` 执行，结果回填 `28`/`29`/`30`/`31`/`32`/`33` 报告并重新评定 G1–G5。
 3. 仅在负责人明确批准后，才执行 main 合并、Tag、Release 或生产部署。
+
+## 9. Phase 1 增补（2026-12-19 晚，生产准入专项第二阶段）
+
+- 本轮仅执行 Phase 1（基线核验、能力盘点、供应商选型建议、工作包差距评估），**未实现任何厂商专有签名，未修改业务代码/配置/迁移/测试**。
+- 新增报告：
+  - `38_OBJECT_STORAGE_PROVIDER_SELECTION.md`：对象存储架构/Provider 能力/认证/风险/成本对比与推荐路线（首选 S3 兼容路线：COS/AWS S3，待负责人决策；OSS4 未实现，未获确认前不实现）。
+  - `42_G1_HISTORICAL_SNAPSHOT_READINESS.md`：G1 工具链盘点与差距（缺真实快照+附件、结构化对账/回滚编排/业务抽样能力）。
+  - `45_G5_PRODUCTION_EQUIVALENT_ENVIRONMENT.md`：G5 环境差异矩阵（修正：本机已安装并运行 nginx 与 php-fpm 8.4，但未配置项目 vhost/HTTPS/生产模式，仍非生产等价环境）、告警规则缺口。
+  - `48_G3_PERFORMANCE_DR_EVIDENCE_RECONCILIATION.md`：RTO 1839ms/RPO 28s 与 RTO 3916ms/RPO 17s 分属两次不同演练批次，分列保留，不取较优值。
+- G1–G5 状态无变化：G1 BLOCKED、G2 PASS（`06d688c`，Run `50470162022`）、G3 CONDITIONAL PASS、G4 BLOCKED、G5 BLOCKED；`release_gate` 仍为 `CONDITIONAL_GO` / `production_ready=false` / `release_authorized=false`。
