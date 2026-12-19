@@ -1,0 +1,94 @@
+{
+    "started_at": "2026-12-19T09:08:12+08:00",
+    "database": "jidian_test_v320",
+    "cases": [
+        {
+            "rule": "disk_low",
+            "firing_rules": [
+                "disk_low",
+                "restore_drill_failed"
+            ],
+            "sent": 3,
+            "failed": 0,
+            "events": [
+                {
+                    "rule": "",
+                    "type": "firing"
+                },
+                {
+                    "rule": "",
+                    "type": "firing"
+                },
+                {
+                    "rule": "",
+                    "type": "recovered"
+                }
+            ],
+            "elapsed_ms": 40.4,
+            "triggered_at": "2026-12-19T09:08:12+08:00",
+            "delivered_at": "2026-12-19T09:08:12+08:00"
+        },
+        {
+            "rule": "backup_stale",
+            "firing_rules": [
+                "backup_stale",
+                "restore_drill_failed"
+            ],
+            "sent": 2,
+            "failed": 0,
+            "events": [
+                {
+                    "rule": "",
+                    "type": "firing"
+                },
+                {
+                    "rule": "",
+                    "type": "recovered"
+                }
+            ],
+            "elapsed_ms": 17.13,
+            "triggered_at": "2026-12-19T09:08:12+08:00",
+            "delivered_at": "2026-12-19T09:08:12+08:00"
+        },
+        {
+            "rule": "database_connection_failure",
+            "firing_rules": [
+                "database_connection_failure",
+                "restore_drill_failed"
+            ],
+            "sent": 2,
+            "failed": 0,
+            "events": [
+                {
+                    "rule": "",
+                    "type": "firing"
+                },
+                {
+                    "rule": "",
+                    "type": "recovered"
+                }
+            ],
+            "elapsed_ms": 20.7,
+            "triggered_at": "2026-12-19T09:08:12+08:00",
+            "delivered_at": "2026-12-19T09:08:12+08:00"
+        },
+        {
+            "rule": "restore_drill_failed",
+            "firing_rules": [
+                "restore_drill_failed"
+            ],
+            "sent": 1,
+            "failed": 0,
+            "events": [
+                {
+                    "rule": "",
+                    "type": "recovered"
+                }
+            ],
+            "elapsed_ms": 6.98,
+            "triggered_at": "2026-12-19T09:08:12+08:00",
+            "delivered_at": "2026-12-19T09:08:12+08:00"
+        }
+    ],
+    "finished_at": "2026-12-19T09:08:12+08:00"
+}

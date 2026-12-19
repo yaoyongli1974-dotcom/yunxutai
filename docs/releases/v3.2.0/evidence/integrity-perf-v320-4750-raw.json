@@ -1,0 +1,26 @@
+{
+    "ok": false,
+    "failures": 4750,
+    "checks": {
+        "active_family_persons_missing_person_id": 4750,
+        "family_persons_orphan_person_id": 0,
+        "active_family_persons_pointing_deleted_person": 0,
+        "memorials_orphan_person_id": 0,
+        "deceased_orphan_person_id": 0,
+        "orphan_person_memorial_links_person": 0,
+        "orphan_person_branch_members_person": 0,
+        "orphan_archive_person_links_person": 0,
+        "orphan_archive_photo_tags_person": 0,
+        "orphan_family_event_persons_person": 0,
+        "orphan_memory_facts_person": 0,
+        "orphan_person_relationships_person_a": 0,
+        "orphan_person_relationships_person_b": 0,
+        "orphan_oral_history_sessions_interviewee": 0
+    },
+    "warnings": {
+        "pending_review_candidates_open": 0,
+        "active_family_persons_pending_manual_binding": 0,
+        "old_merge_logs_without_snapshot": 0,
+        "same_family_duplicate_person_links": 0
+    }
+}
