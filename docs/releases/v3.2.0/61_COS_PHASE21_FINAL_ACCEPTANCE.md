@@ -48,9 +48,12 @@ Phase 2.1 最终判定：CONDITIONAL PASS
 - 远程 CI：最终代码提交后触发 `workflow_dispatch profile=full`，结果在本文件 §6 追加（不在本阶段伪造）。
 - 代码 SHA 与远程分支状态见最终交付报告。
 
-## 6. CI 结果占位（提交后更新）
+## 6. CI 结果（最终代码 SHA `fbc4c96`，Run `50508982108`）
 
-（提交后由实际 GitHub Actions Run 回填）
+- 提交：`fbc4c969030308747dde05f25ef66db837ef5463`；`workflow_dispatch` `profile=full`；URL https://github.com/yaoyongli1974-dotcom/yunxutai/actions/runs/50508982108
+- 结果：**4 tests 矩阵 + 2 load-matrix 全部 success**（PHP 8.4/8.5 × MySQL 8.4/MariaDB 11；含全量集成套件 603 用例、PHPStan、迁移/重复迁移、doctor、安全扫描、真实 COS 步骤 NOT_RUN）。`release_gate` failure **exit 2 = CONDITIONAL_GO**（`code=PASS, capacity=PASS, ci=PASS, restore=PASS, production_ready=false, release_authorized=false`，缺 4 项发布授权证据，属预期）。
+- skipped：3 个非 `php84-mysql84` 矩阵的 `Isolated backup and restore drill (one matrix)`（设计）与 `release_gate` 的 `Gate lint (PR)`（仅 PR 事件）。
+- 本报告后续仅文档提交会改变 HEAD，不循环追求报告自身专属 CI；代码验证以 `fbc4c96` 为准。
 
 ## 7. Provider 状态与证据保护
 

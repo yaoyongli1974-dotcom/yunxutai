@@ -50,3 +50,8 @@
 ## 5. 真实 COS 边界
 
 `real_cos_test_status = NOT_RUN`；无真实 COS 测试通过计数。真实 COS 需在 Phase 2.2 提供独立测试 Bucket 与最小权限凭据后执行（Multipart、If-None-Match、重试/超时、一致性、迁移）。
+
+
+## 6. 远程 CI
+
+Run `50508982108` @ `fbc4c969030308747dde05f25ef66db837ef5463`（`workflow_dispatch`，`profile=full`）：4 tests 矩阵 + 2 load-matrix success；`release_gate` exit 2 = `CONDITIONAL_GO`（仅发布授权证据缺失）；矩阵中的真实 COS 步骤输出 `NOT_RUN`（无 Secrets）。详见 `61` §6。
