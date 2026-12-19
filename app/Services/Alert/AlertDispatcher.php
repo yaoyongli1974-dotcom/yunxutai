@@ -96,6 +96,37 @@ final class AlertDispatcher
         if (($state['restore_drill']['status'] ?? null) === 'FAIL') {
             $add('restore_drill_failed', 'P0', 1, 0, '恢复演练失败');
         }
+        // v3.2.0 Phase 2.1：对象存储结构化事件聚合指标（由 StorageOperationLog 采集）。
+        $storageFailures = (int) $num('cos_operation_failures');
+        $storageFailureThreshold = (int) ($th['storage_failure_threshold'] ?? 5);
+        if ($storageFailures > $storageFailureThreshold) {
+            $add('storage_operation_failure', 'P1', $storageFailures, $storageFailureThreshold, '对象存储操作失败次数超阈值');
+        }
+        $storageAuth = (int) $num('cos_auth_failures');
+        if ($storageAuth > 0) {
+            $add('storage_auth_failure', 'P1', $storageAuth, 0, '对象存储鉴权失败');
+        }
+        $storageChecksum = (int) $num('cos_checksum_mismatch');
+        if ($storageChecksum > 0) {
+            $add('storage_checksum_mismatch', 'P0', $storageChecksum, 0, '对象存储 SHA-256 校验不一致');
+        }
+        $retryExhausted = (int) $num('cos_retry_exhausted');
+        $retryThreshold = (int) ($th['storage_retry_exhausted_threshold'] ?? 3);
+        if ($retryExhausted > $retryThreshold) {
+            $add('storage_retry_exhausted', 'P1', $retryExhausted, $retryThreshold, '对象存储重试耗尽');
+        }
+        $mpStale = (int) $num('cos_multipart_stale');
+        if ($mpStale > 0) {
+            $add('storage_multipart_stale', 'P2', $mpStale, 0, '存在过期未清理的 Multipart 上传');
+        }
+        $migStalled = (int) $num('cos_migration_stalled');
+        if ($migStalled > 0) {
+            $add('storage_migration_stalled', 'P1', $migStalled, 0, '对象存储迁移任务长期卡住');
+        }
+        $orphanObjects = (int) $num('cos_orphan_objects');
+        if ($orphanObjects > 0) {
+            $add('storage_orphan_objects', 'P1', $orphanObjects, 0, '发现孤儿对象或元数据不一致');
+        }
         return $firing;
     }
 

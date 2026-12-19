@@ -17,6 +17,7 @@ final class MetricsCollector
      */
     public static function collect(?string $snapshotJson = null): array
     {
+        $injected = $snapshotJson !== null;
         if ($snapshotJson === null) {
             $snapshotJson = self::runSnapshot();
         }
@@ -26,6 +27,16 @@ final class MetricsCollector
         foreach ($raw as $key => $value) {
             if (is_numeric($value)) {
                 $metrics[(string) $key] = is_float($value) ? (float) $value : (int) $value;
+            }
+        }
+
+        // v3.2.0 Phase 2.1：仅现场采集时合并对象存储事件指标；
+        // 注入快照（snapshotJson）用于可控测试通道，不合并现场日志，避免污染测试输入。
+        if (!$injected) {
+            foreach (\App\Services\StorageOperationLog::aggregate() as $k => $v) {
+                if (!array_key_exists($k, $metrics)) {
+                    $metrics[$k] = $v;
+                }
             }
         }
 

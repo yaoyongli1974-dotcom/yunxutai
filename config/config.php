@@ -288,6 +288,7 @@ return [
         $connectTimeout = $numPick('COS_CONNECT_TIMEOUT', 'S3_CONNECT_TIMEOUT', 10, 1, 120);
         $readTimeout = $numPick('COS_READ_TIMEOUT', 'S3_READ_TIMEOUT', 120, 5, 3600);
         $retryLimit = $numPick('COS_RETRY_LIMIT', 'S3_RETRY_LIMIT', 0, 0, 10);
+        $retryBudgetMs = $numPick('COS_RETRY_BUDGET_MS', 'S3_RETRY_BUDGET_MS', 5000, 100, 60000);
         $uploadTimeout = $numPick('COS_UPLOAD_TIMEOUT', 'S3_UPLOAD_TIMEOUT', $readTimeout, 5, 3600);
         $downloadTimeout = $numPick('COS_DOWNLOAD_TIMEOUT', 'S3_DOWNLOAD_TIMEOUT', $readTimeout, 5, 3600);
         $headTimeout = $numPick('COS_HEAD_TIMEOUT', 'S3_HEAD_TIMEOUT', min($readTimeout, 30), 5, 3600);
@@ -298,6 +299,14 @@ return [
             'path' => BASE_PATH . '/storage',
             'uploads_path' => BASE_PATH . '/storage/uploads',
             'verification_path' => BASE_PATH . '/storage/verifications',
+            'operation_log_path' => getenv('STORAGE_OPERATION_LOG') ?: dirname(__DIR__) . '/storage/logs/storage-operations.jsonl',
+            'multipart' => [
+                'part_size' => max(1048576, min(536870912, (int) (getenv('COS_MULTIPART_PART_SIZE') ?: 8388608))),
+                'min_part_size' => 1048576,
+                'max_part_size' => 536870912,
+                'max_parts' => 10000,
+                'ttl_seconds' => max(300, min(604800, (int) (getenv('COS_MULTIPART_TTL_SECONDS') ?: 86400))),
+            ],
             's3' => [
                 'endpoint' => rtrim($pick('COS_ENDPOINT', 'S3_ENDPOINT', ''), '/'),
                 'bucket' => trim($pick('COS_BUCKET', 'S3_BUCKET', '')),
@@ -310,6 +319,7 @@ return [
                 'connect_timeout' => $connectTimeout,
                 'read_timeout' => $readTimeout,
                 'retry_limit' => $retryLimit,
+                'retry_budget_ms' => $retryBudgetMs,
                 'upload_timeout' => $uploadTimeout,
                 'download_timeout' => $downloadTimeout,
                 'head_timeout' => $headTimeout,
@@ -341,6 +351,8 @@ return [
             'backup_stale_hours' => (float) ($envNum('ALERT_BACKUP_STALE_HOURS', 26)),
             'consistency_anomalies' => (int) ($envNum('ALERT_CONSISTENCY_ANOMALIES', 0)),
             'accounting_anomalies' => (int) ($envNum('ALERT_ACCOUNTING_ANOMALIES', 0)),
+            'storage_failure_threshold' => (int) ($envNum('ALERT_STORAGE_FAILURE_THRESHOLD', 5)),
+            'storage_retry_exhausted_threshold' => (int) ($envNum('ALERT_STORAGE_RETRY_EXHAUSTED_THRESHOLD', 3)),
         ],
     ],
 ];
