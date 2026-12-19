@@ -83,3 +83,10 @@ php docs/releases/v3.2.0/tools/cos_real_provider_test.php
 - G4（真实云对象存储）仍 **BLOCKED**；
 - 其他 Provider 未实现（按要求保持未实现）；
 - 未合并 main、未创建 Tag/Release、未部署生产、未操作任何真实生产资源。
+
+## 7. CI 证据（最终代码 SHA `503e5e2`，Run `50500217021`）
+
+- 首次 Run `50496462538` @ `a413623`：4 个 tests 矩阵失败（均仅 1 个用例失败：`COS_ENABLED=true 且未显式设置 STORAGE_DRIVER 时启用 s3 驱动`，因 CI `.env` 含 `STORAGE_DRIVER=local` 覆盖了未显式设置的预期；本地 `.env` 无该键未复现）。load-matrix 2/2 success；release_gate 因上游失败 skipped。
+- 修复提交 `503e5e2`：`COS_ENABLED=true/false` 显式优先级（true 强制 s3、false 强制 local、留空跟随 STORAGE_DRIVER）；`.env.example` `COS_ENABLED=` 留空；测试生产 fail-closed 用 `COS_ENABLED=true`。本地 `TEST_DB=jidian_test_v320_phase2 TEST_PORT=8160 FAKE_S3_PORT=8161 bash bin/test.sh` → **596 通过 / 0 失败**；PHPStan `[OK] No errors`。
+- Run `50500217021` @ `503e5e2c5c9bf675cc41c103e2aeb8bce48c9bd3`：`workflow_dispatch`，`profile=full`；**4 tests 矩阵 + 2 load-matrix 全 success**；`Real COS provider test (NOT_RUN unless COS secrets are configured)` 步骤 **success**（无 COS secrets，脚本输出 `NOT_RUN`，未伪装 PASS）；`release_gate` failure **exit 2 = CONDITIONAL_GO**（`code=PASS, capacity=PASS, ci=PASS, restore=PASS, production_ready=false, release_authorized=false`，4 项发布授权证据未提供）。skipped 仅：3 个非 php84-mysql84 矩阵的 `Isolated backup and restore drill (one matrix)`（设计）与 `release_gate` 的 `Gate lint (PR)`（仅 PR 事件）。
+- 结论不变：Phase 2 = **BLOCKED**（缺真实 COS 凭据/测试桶，真实 COS 测试 NOT_RUN）。

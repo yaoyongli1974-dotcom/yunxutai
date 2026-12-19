@@ -73,3 +73,7 @@ php docs/releases/v3.2.0/tools/cos_real_provider_test.php | tee docs/releases/v3
 ```
 
 仅当该脚本与迁移/一致性真实回归全部通过后，才允许评估更新 `real_provider_verified` / `production_approved`。
+
+## 6. CI 中的真实 COS 步骤
+
+Run `50500217021` @ `503e5e2`：CI 步骤 `Real COS provider test (NOT_RUN unless COS secrets are configured)` 执行成功，因未配置 `COS_*` Secrets，脚本输出 `status=NOT_RUN`（exit 0）；未记为 PASS。配置 `COS_BUCKET/COS_REGION/COS_ENDPOINT/COS_ACCESS_KEY/COS_SECRET_KEY/COS_CONFIRM` Secrets 后才会真实执行探针。
