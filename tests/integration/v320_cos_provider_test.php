@@ -102,7 +102,7 @@ test('v3.2 Phase 2 COS：生产环境启用对象存储但配置缺失必须 fai
         'PAYMENT_DRIVER' => 'wechat',
         'DB_DATABASE' => 'jidian_test',
         'STORAGE_DRIVER' => 's3',
-        'COS_ENABLED' => 'false',
+        'COS_ENABLED' => 'true',
         'COS_ENDPOINT' => 'https://cos.ap-guangzhou.myqcloud.com',
         'COS_BUCKET' => '',
         'COS_ACCESS_KEY' => '',

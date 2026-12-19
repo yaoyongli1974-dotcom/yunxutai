@@ -268,12 +268,14 @@ return [
             ? filter_var($cosEnabledRaw, FILTER_VALIDATE_BOOL)
             : null;
         $driverRaw = strtolower(trim((string) (getenv('STORAGE_DRIVER') ?: '')));
-        if ($driverRaw === '') {
-            $driver = $cosEnabled === true ? 's3' : 'local';
+        if ($cosEnabled === true) {
+            $driver = 's3';
+        } elseif ($cosEnabled === false) {
+            $driver = 'local';
         } elseif ($driverRaw === 'cos') {
             $driver = 's3';
         } else {
-            $driver = $driverRaw;
+            $driver = $driverRaw !== '' ? $driverRaw : 'local';
         }
         $numPick = static function (string $cosKey, string $s3Key, int $default, int $min, int $max) use ($pick): int {
             $raw = trim($pick($cosKey, $s3Key, ''));
