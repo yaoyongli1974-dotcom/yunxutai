@@ -6,6 +6,7 @@ use App\Controllers\AiWorkshopController;
 use App\Controllers\BillingController;
 use App\Controllers\CalendarController;
 use App\Controllers\ChunkUploadController;
+use App\Controllers\CosMultipartUploadController;
 use App\Controllers\ExhibitionController;
 use App\Controllers\NotificationController;
 use App\Controllers\TimelineController;
@@ -487,5 +488,13 @@ $router->get('/uploads/chunks/{uid}/status', [ChunkUploadController::class, 'sta
 $router->post('/uploads/chunks/{uid}/part', [ChunkUploadController::class, 'part'], ['auth']);
 $router->post('/uploads/chunks/{uid}/complete', [ChunkUploadController::class, 'complete'], ['auth']);
 $router->post('/uploads/chunks/{uid}/abort', [ChunkUploadController::class, 'abort'], ['auth']);
+// v3.2.0 Phase 2.1.2：COS Multipart 业务上传（大文件，服务端转发分片）
+$router->post('/uploads/multipart', [CosMultipartUploadController::class, 'create'], ['auth']);
+$router->get('/uploads/multipart/{uploadKey}', [CosMultipartUploadController::class, 'status'], ['auth']);
+$router->get('/uploads/multipart/{uploadKey}/status', [CosMultipartUploadController::class, 'status'], ['auth']);
+$router->get('/uploads/multipart/{uploadKey}/parts', [CosMultipartUploadController::class, 'parts'], ['auth']);
+$router->post('/uploads/multipart/{uploadKey}/part/{partNumber}', [CosMultipartUploadController::class, 'part'], ['auth']);
+$router->post('/uploads/multipart/{uploadKey}/complete', [CosMultipartUploadController::class, 'complete'], ['auth']);
+$router->post('/uploads/multipart/{uploadKey}/abort', [CosMultipartUploadController::class, 'abort'], ['auth']);
 
 return $router;

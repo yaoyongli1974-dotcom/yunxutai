@@ -171,6 +171,19 @@
                 <ul class="batch-results" id="archive-batch-results" aria-live="polite"></ul>
                 <p class="muted small">上传完成后刷新页面即可看到新文件；上方的单个上传表单始终可用。</p>
             </div>
+            <div class="card" style="margin-top:1rem;" data-cos-multipart-uploader data-target-id="<?= (int) $archive['id'] ?>" data-csrf="<?= e(\App\Core\Csrf::token()) ?>" hidden>
+                <h3 style="margin-top:0;">COS Multipart 大文件归档（服务端安全校验）</h3>
+                <p class="small muted">分片经服务端转发至 COS；完成后执行 HEAD、SHA-256 与文件安全检查，未通过不会登记为正式档案。</p>
+                <div style="display:flex;gap:0.6rem;flex-wrap:wrap;align-items:center;margin-bottom:0.5rem;">
+                    <input type="file" data-cos-file>
+                    <button type="button" class="button button--small" data-cos-start>开始分片归档</button>
+                    <button type="button" class="button button--small button--ghost" data-cos-abort hidden>取消上传</button>
+                </div>
+                <p class="small muted" data-cos-status style="margin:0 0 0.4rem;"></p>
+                <div style="height:8px;background:var(--paper-deep);border-radius:4px;overflow:hidden;">
+                    <div data-cos-fill style="height:100%;width:0%;background:var(--accent);"></div>
+                </div>
+            </div>
             <div class="card" style="margin-top:1rem;" data-chunk-uploader data-target-type="archive_file" data-target-id="<?= (int) $archive['id'] ?>" data-csrf="<?= e(\App\Core\Csrf::token()) ?>" hidden>
                 <h3 style="margin-top:0;">大文件分片断点续传（最高 200 MB）</h3>
                 <p class="small muted">适合归档大型高清家族影像视频或扫描PDF，断网或刷新后选择同一文件可从断点续传。</p>
@@ -185,6 +198,7 @@
                 </div>
             </div>
             <script src="<?= e(url('assets/js/chunk-upload.js')) ?>" defer></script>
+            <script src="<?= e(url('assets/js/cos-multipart-upload.js')) ?>" defer></script>
         <?php endif; ?>
     </section>
 

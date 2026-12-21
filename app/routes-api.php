@@ -4,6 +4,7 @@ declare(strict_types=1);
 use App\Api\Api;
 use App\Api\Controllers\AuthController;
 use App\Api\Controllers\ClaimController;
+use App\Api\Controllers\CosMultipartUploadController;
 use App\Api\Controllers\EnhancementsV2Controller;
 use App\Api\Controllers\FamilyV2Controller;
 use App\Api\Controllers\ManageController;
@@ -94,6 +95,14 @@ return static function (Router $router): void {
     $router->post('/api/v1/archives/{id}/tags', Api::route([FamilyV2Controller::class, 'addArchiveTag']), ['api-auth']);
     $router->post('/api/v1/archives/{id}/persons', Api::route([FamilyV2Controller::class, 'linkArchivePerson']), ['api-auth']);
     $router->post('/api/v1/archives/{id}/upload-token', Api::route([FamilyV2Controller::class, 'archiveUploadToken']), ['api-auth']);
+    // v3.2.0 Phase 2.1.2：COS Multipart 业务上传（Bearer token；服务端转发分片）
+    $router->post('/api/v1/uploads/multipart', Api::route([CosMultipartUploadController::class, 'create']), ['api-auth']);
+    $router->get('/api/v1/uploads/multipart/{uploadKey}', Api::route([CosMultipartUploadController::class, 'status']), ['api-auth']);
+    $router->get('/api/v1/uploads/multipart/{uploadKey}/status', Api::route([CosMultipartUploadController::class, 'status']), ['api-auth']);
+    $router->get('/api/v1/uploads/multipart/{uploadKey}/parts', Api::route([CosMultipartUploadController::class, 'parts']), ['api-auth']);
+    $router->post('/api/v1/uploads/multipart/{uploadKey}/part/{partNumber}', Api::route([CosMultipartUploadController::class, 'part']), ['api-auth']);
+    $router->post('/api/v1/uploads/multipart/{uploadKey}/complete', Api::route([CosMultipartUploadController::class, 'complete']), ['api-auth']);
+    $router->post('/api/v1/uploads/multipart/{uploadKey}/abort', Api::route([CosMultipartUploadController::class, 'abort']), ['api-auth']);
     $router->post('/api/v1/archives/{id}/files', Api::route([FamilyV2Controller::class, 'uploadArchiveFile']), ['api-auth']);
     $router->post('/api/v1/families/{familyId}/archives/bulk', Api::route([FamilyV2Controller::class, 'bulkArchives']), ['api-auth']);
     $router->get('/api/v1/ai/workflows/{id}', Api::route([FamilyV2Controller::class, 'workflow']), ['api-auth']);
