@@ -1,6 +1,7 @@
 <?php
 /** @var array<string,mixed> $tx */
 /** @var bool $isDemoAllowed */
+/** @var string|null $wechatQrSvg */
 ?>
 <div class="shell" style="padding:2.5rem 0;max-width:38rem;">
     <div class="card">
@@ -21,6 +22,15 @@
                 <?= csrf_field() ?>
                 <button class="button button--wide" type="submit">模拟支付成功并开通权益</button>
             </form>
+        <?php elseif (!empty($wechatQrSvg)): ?>
+            <div class="notice-card" style="margin:1rem 0;text-align:center;">
+                <p style="margin:0 0 0.7rem;">请使用微信扫一扫下方二维码完成支付，支付成功后页面会自动核销并开通权益。</p>
+                <div style="display:inline-block;padding:10px;border:1px solid var(--line);border-radius:var(--radius);background:#fff;">
+                    <?= $wechatQrSvg ?>
+                </div>
+                <p class="small muted" style="margin:0.8rem 0 0;">二维码有效期 30 分钟；若已支付请刷新本页查看状态。</p>
+            </div>
+            <p><a class="button button--small" href="<?= e(url('/billing/pay/' . (string) $tx['trade_no'])) ?>">刷新支付状态</a></p>
         <?php else: ?>
             <p class="small muted">请使用已配置的微信支付或支付宝通道完成扫码/拉起支付，支付结果将通过签名回调自动核销。</p>
         <?php endif; ?>

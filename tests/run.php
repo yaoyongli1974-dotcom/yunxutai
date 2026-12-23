@@ -4447,6 +4447,9 @@ require __DIR__ . '/integration/v320_cos_multipart_business_test.php';
 echo "\n[v3.2.3 生产商业化关闭开关]\n";
 require __DIR__ . '/integration/v323_commerce_disabled_test.php';
 
+echo "\n[v3.2.4 微信支付 v3 Native 与回调验签]\n";
+require __DIR__ . '/integration/v324_wechat_pay_test.php';
+
 echo "\n========== 结果 ==========\n";
 echo "通过：{$passed}，失败：{$failed}\n";
 if ($failed > 0) {

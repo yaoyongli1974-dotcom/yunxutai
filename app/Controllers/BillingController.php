@@ -9,6 +9,7 @@ use App\Core\Db;
 use App\Core\Flash;
 use App\Core\HttpException;
 use App\Core\Policy;
+use App\Core\QrCode;
 use App\Core\Request;
 use App\Core\Response;
 use App\Core\View;
@@ -16,6 +17,7 @@ use App\Models\AiOrder;
 use App\Services\FamilyService;
 use App\Services\PaymentGatewayService;
 use App\Services\StorageQuotaService;
+use App\Services\WechatPayService;
 
 final class BillingController
 {
@@ -149,10 +151,20 @@ final class BillingController
         if ($tx === null || (int) $tx['user_id'] !== (int) ($user['id'] ?? 0)) {
             throw new HttpException(404, '交易单不存在');
         }
+        $codeUrl = (string) $tx['provider'] === 'wechat' ? WechatPayService::extractNotifyCodeUrl($tx) : '';
+        $wechatQrSvg = null;
+        if ($codeUrl !== '' && (string) $tx['status'] === 'pending') {
+            try {
+                $wechatQrSvg = QrCode::svg($codeUrl, 4, '#111111', '#ffffff');
+            } catch (\Throwable) {
+                $wechatQrSvg = null;
+            }
+        }
         return View::render('billing/checkout', [
             'title' => '收银台 · ' . (string) $tx['trade_no'],
             'tx' => $tx,
             'isDemoAllowed' => (string) config('payment.driver', 'demo') === 'demo' && !self::isProductionLike(),
+            'wechatQrSvg' => $wechatQrSvg,
             'noindex' => true,
         ]);
     }
@@ -174,9 +186,12 @@ final class BillingController
         return Response::redirect('/billing');
     }
 
-    /** 微信支付 / 支付宝异步回调核销端点（带 HMAC 签名校验）。 */
+    /** 微信支付 / 支付宝异步回调核销端点（带签名校验）。 */
     public function notify(Request $request, string $provider): Response
     {
+        if ($provider === 'wechat') {
+            return $this->notifyWechat($request);
+        }
         self::assertCommerceAvailable();
         if ($provider !== 'demo' || self::isProductionLike()) {
             // v3.1 U4：仅演示支付对外开放；真实渠道未接入时不得接受任何回调（生产环境关闭）。
@@ -199,6 +214,49 @@ final class BillingController
         $providerTradeNo = trim((string) ($data['provider_trade_no'] ?? ''));
         $tx = PaymentGatewayService::markPaid($tradeNo, $providerTradeNo, $data);
         return Response::json(['ok' => true, 'trade_no' => $tx['trade_no'], 'status' => $tx['status']]);
+    }
+
+    private function notifyWechat(Request $request): Response
+    {
+        try {
+            $rawBody = (string) file_get_contents('php://input');
+            $headers = [
+                'wechatpay-signature' => (string) ($request->header('Wechatpay-Signature') ?? ''),
+                'wechatpay-timestamp' => (string) ($request->header('Wechatpay-Timestamp') ?? ''),
+                'wechatpay-nonce' => (string) ($request->header('Wechatpay-Nonce') ?? ''),
+                'wechatpay-serial' => (string) ($request->header('Wechatpay-Serial') ?? ''),
+            ];
+            $transaction = WechatPayService::verifyAndDecryptNotify($headers, $rawBody);
+            if ((string) ($transaction['trade_state'] ?? '') !== 'SUCCESS') {
+                return Response::json(['code' => 'SUCCESS', 'message' => '已忽略非成功状态'], 200);
+            }
+            $tradeNo = trim((string) ($transaction['out_trade_no'] ?? ''));
+            $providerTradeNo = trim((string) ($transaction['transaction_id'] ?? ''));
+            if ($tradeNo === '') {
+                throw new HttpException(400, '微信支付回调缺少商户订单号');
+            }
+            $tx = PaymentGatewayService::findByTradeNo($tradeNo);
+            if ($tx === null) {
+                throw new HttpException(404, '交易单不存在');
+            }
+            if ((string) $tx['provider'] !== 'wechat') {
+                throw new HttpException(400, '交易单支付渠道不匹配');
+            }
+            $paidTotal = (int) ($transaction['amount']['total'] ?? 0);
+            if ($paidTotal !== (int) $tx['amount_cents']) {
+                throw new HttpException(400, '微信支付回调金额与交易单不一致');
+            }
+            PaymentGatewayService::markPaid($tradeNo, $providerTradeNo, [
+                'source' => 'wechat_notify',
+                'notification_id' => (string) ($transaction['transaction_id'] ?? ''),
+                'trade_state' => 'SUCCESS',
+            ]);
+            return Response::json(['code' => 'SUCCESS', 'message' => '成功'], 200);
+        } catch (HttpException $e) {
+            return Response::json(['code' => 'FAIL', 'message' => $e->getMessage()], $e->getStatusCode());
+        } catch (\Throwable) {
+            return Response::json(['code' => 'FAIL', 'message' => '处理失败'], 500);
+        }
     }
 
     private static function assertCommerceAvailable(): void

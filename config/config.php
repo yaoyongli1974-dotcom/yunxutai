@@ -55,7 +55,7 @@ return [
         'name'        => getenv('APP_NAME') ?: '云叙台',
         // 默认与 APP_VERSION 常量/.env.example 一致；环境变量覆盖行为由 bin/release-gate.php 强校验，
         // 部署环境显式设置不同版本不会在这里被静默接受为发布版本。
-        'version'     => getenv('APP_VERSION') ?: 'v3.2.3',
+        'version'     => getenv('APP_VERSION') ?: 'v3.2.4',
         'tagline'     => '记取来时路，安放未尽言',
         'url'         => rtrim((string) (getenv('APP_URL') ?: ''), '/'),
         'env'         => $appEnv,
@@ -192,11 +192,24 @@ return [
         'fulltext_enabled' => filter_var(getenv('SEARCH_FULLTEXT_ENABLED') ?: 'true', FILTER_VALIDATE_BOOLEAN),
     ],
     'payment' => [
-        // v3.1 U4：真实支付渠道（微信 v3 / 支付宝）未接入，仅保留本地演示支付。
-        // 服务层对非 demo 渠道显式拒绝（409），不会静默降级，避免演示单被误认为真实收款。
+        // v3.1 U4：真实支付渠道尚未接入时仅保留本地演示支付。
+        // 生产未接入真实支付时，须显式配置 COMMERCE_ENABLED=false 关闭商业化入口。
         'driver' => (string) (getenv('PAYMENT_DRIVER') ?: 'demo'),
         'webhook_secret' => (string) (getenv('PAYMENT_WEBHOOK_SECRET') ?: ''),
         'commerce_enabled' => $commerceEnabled,
+        'wechat' => [
+            'appid' => (string) (getenv('WECHAT_PAY_APPID') ?: ''),
+            'mchid' => (string) (getenv('WECHAT_PAY_MCHID') ?: ''),
+            'api_v3_key' => (string) (getenv('WECHAT_PAY_API_V3_KEY') ?: ''),
+            'merchant_serial' => (string) (getenv('WECHAT_PAY_MERCHANT_SERIAL') ?: ''),
+            'private_key_path' => (string) (getenv('WECHAT_PAY_PRIVATE_KEY_PATH') ?: ''),
+            'platform_serial' => (string) (getenv('WECHAT_PAY_PLATFORM_SERIAL') ?: ''),
+            'platform_public_key_path' => (string) (getenv('WECHAT_PAY_PLATFORM_PUBLIC_KEY_PATH') ?: ''),
+            'platform_cert_path' => (string) (getenv('WECHAT_PAY_PLATFORM_CERT_PATH') ?: ''),
+            'notify_url' => (string) (getenv('WECHAT_PAY_NOTIFY_URL') ?: ''),
+            'api_base' => rtrim((string) (getenv('WECHAT_PAY_API_BASE') ?: 'https://api.mch.weixin.qq.com'), '/'),
+            'timeout_seconds' => (int) $envNum('WECHAT_PAY_TIMEOUT_SECONDS', 15),
+        ],
     ],
     'quota' => [
         'default_user_bytes' => (int) ($envNum('QUOTA_DEFAULT_USER_BYTES', 524288000)),

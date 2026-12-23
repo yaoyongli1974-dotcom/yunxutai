@@ -11,6 +11,7 @@ define('BASE_PATH', dirname(__DIR__));
 require BASE_PATH . '/app/bootstrap.php';
 
 use App\Core\Db;
+use App\Services\WechatPayService;
 
 if (PHP_SAPI !== 'cli') {
     fwrite(STDERR, "仅限命令行运行\n");
@@ -103,6 +104,27 @@ if ($mailDriver === 'smtp') {
 $smsDriver = strtolower(trim((string) config('sms.driver', 'log')));
 if ($smsDriver === 'log' && config('app.env') === 'production') {
     fail('生产环境 SMS_DRIVER=log：短信验证码将明文写入日志，请配置真实通道或 none');
+}
+
+$commerceEnabled = (bool) config('payment.commerce_enabled', true);
+$paymentDriver = strtolower(trim((string) config('payment.driver', 'demo')));
+if (!in_array($paymentDriver, ['demo', 'wechat'], true)) {
+    if ($commerceEnabled) {
+        fail('支付驱动配置不受支持：' . $paymentDriver);
+    } else {
+        warn('支付驱动配置不受支持：' . $paymentDriver . '（商业化已关闭）');
+    }
+} elseif ($commerceEnabled) {
+    if ($paymentDriver === 'demo' && config('app.env') === 'production') {
+        fail('生产环境已开启商业化但支付驱动为 demo：请切换为微信支付或关闭商业化入口');
+    } elseif ($paymentDriver === 'wechat') {
+        $missingWechat = WechatPayService::missingConfig();
+        if ($missingWechat !== []) {
+            fail('已开启商业化且使用微信支付，但商户配置不完整：缺少 ' . implode('、', $missingWechat));
+        } else {
+            ok('微信支付 v3 Native 配置完整');
+        }
+    }
 }
 
 foreach (['storage', 'storage/uploads', 'storage/logs', 'storage/cache', 'storage/backups', 'storage/verifications'] as $dir) {

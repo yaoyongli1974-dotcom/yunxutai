@@ -63,15 +63,15 @@ test('v3.1 U2 检索对局外人仍保持 404', function (): void {
     check($blocked, '局外人检索私密家族应 404');
 });
 
-test('v3.1 U4 非 demo 支付渠道显式拒绝', function (): void {
+test('v3.1 U4 非 demo 未支持支付渠道显式拒绝', function (): void {
     $user = make_family_user('v31-u4');
     $rejected = false;
     try {
-        PaymentGatewayService::createTransaction($user, 'storage_plan', 1, 100, 'wechat');
+        PaymentGatewayService::createTransaction($user, 'storage_plan', 1, 100, 'alipay');
     } catch (HttpException $e) {
         $rejected = $e->getStatusCode() === 409;
     }
-    check($rejected, 'wechat 渠道应 409 拒绝，不得静默降级 demo');
+    check($rejected, 'alipay 渠道未接入应 409 拒绝，不得静默降级 demo');
 });
 
 test('v3.1 U4 demo 支付渠道仍可创建交易且默认驱动为 demo', function (): void {

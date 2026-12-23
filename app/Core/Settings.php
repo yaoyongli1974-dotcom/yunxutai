@@ -105,6 +105,23 @@ final class Settings
         'storage.s3.presign_ttl',
     ];
 
+    /** 在线商业化与微信支付 v3 Native 配置：后台覆盖 .env。 */
+    private const PAYMENT_KEYS = [
+        'payment.commerce_enabled',
+        'payment.driver',
+        'payment.wechat.appid',
+        'payment.wechat.mchid',
+        'payment.wechat.api_v3_key',
+        'payment.wechat.merchant_serial',
+        'payment.wechat.private_key_path',
+        'payment.wechat.platform_serial',
+        'payment.wechat.platform_public_key_path',
+        'payment.wechat.platform_cert_path',
+        'payment.wechat.notify_url',
+        'payment.wechat.api_base',
+        'payment.wechat.timeout_seconds',
+    ];
+
     private const SITE_KEYS = [
         'site.name',
         'site.tagline',
@@ -199,6 +216,7 @@ final class Settings
             self::WECHAT_KEYS,
             self::SITE_KEYS,
             self::STORAGE_KEYS,
+            self::PAYMENT_KEYS,
             self::quotaKeys()
         );
     }
@@ -418,6 +436,29 @@ final class Settings
                         : $raw;
                 } else {
                     $config['storage'][$segments[1]] = $raw;
+                }
+            }
+        }
+
+        if (isset($config['payment']) && is_array($config['payment'])) {
+            foreach (self::PAYMENT_KEYS as $key) {
+                $raw = $values[$key] ?? null;
+                if ($raw === null) {
+                    continue;
+                }
+                $raw = self::decodeSensitive($key, (string) $raw);
+                if ($key === 'payment.commerce_enabled') {
+                    $config['payment']['commerce_enabled'] = filter_var($raw, FILTER_VALIDATE_BOOL);
+                } elseif ($key === 'payment.driver') {
+                    $config['payment']['driver'] = $raw;
+                } elseif (str_starts_with($key, 'payment.wechat.')) {
+                    $field = substr($key, strlen('payment.wechat.'));
+                    if (!isset($config['payment']['wechat']) || !is_array($config['payment']['wechat'])) {
+                        $config['payment']['wechat'] = [];
+                    }
+                    $config['payment']['wechat'][$field] = $field === 'timeout_seconds'
+                        ? max(3, min(60, (int) $raw))
+                        : $raw;
                 }
             }
         }

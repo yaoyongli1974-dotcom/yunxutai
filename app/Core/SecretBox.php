@@ -24,6 +24,7 @@ final class SecretBox
     public const SENSITIVE_KEYS = [
         'storage.s3.secret_key',
         'storage.s3.access_key',
+        'payment.wechat.api_v3_key',
     ];
 
     public static function isSensitive(string $name): bool

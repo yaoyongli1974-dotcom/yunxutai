@@ -10,6 +10,7 @@ function config(string $key, mixed $default = null): mixed
         || $key === 'auth' || str_starts_with($key, 'auth.')
         || $key === 'mail' || str_starts_with($key, 'mail.')
         || $key === 'sms' || str_starts_with($key, 'sms.')
+        || $key === 'payment' || str_starts_with($key, 'payment.')
         || $key === 'wechat' || str_starts_with($key, 'wechat.')
         || $key === 'site' || str_starts_with($key, 'site.')
         || $key === 'quota' || str_starts_with($key, 'quota.')

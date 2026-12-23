@@ -21,6 +21,7 @@ use App\Controllers\Admin\FamilyController as AdminFamilyController;
 use App\Controllers\Admin\ArchiveController as AdminArchiveController;
 use App\Controllers\Admin\ExhibitionController as AdminExhibitionController;
 use App\Controllers\Admin\QuotaController as AdminQuotaController;
+use App\Controllers\Admin\PaymentSettingsController as AdminPaymentSettingsController;
 use App\Controllers\Admin\WechatSettingsController as AdminWechatSettingsController;
 use App\Controllers\Admin\GovernanceController as AdminGovernanceController;
 use App\Controllers\Admin\InstitutionController as AdminInstitutionController;
@@ -447,6 +448,8 @@ $router->post('/admin/auth-settings/test-mail', [AdminAuthSettingsController::cl
 $router->post('/admin/auth-settings/test-sms', [AdminAuthSettingsController::class, 'testSms'], ['admin']);
 $router->get('/admin/wechat-settings', [AdminWechatSettingsController::class, 'index'], ['admin']);
 $router->post('/admin/wechat-settings', [AdminWechatSettingsController::class, 'save'], ['admin']);
+$router->get('/admin/payment-settings', [AdminPaymentSettingsController::class, 'index'], ['admin']);
+$router->post('/admin/payment-settings', [AdminPaymentSettingsController::class, 'save'], ['admin']);
 $router->post('/admin/wechat-settings/test-miniapp', [AdminWechatSettingsController::class, 'testMiniapp'], ['admin']);
 $router->post('/admin/wechat-settings/test-oa', [AdminWechatSettingsController::class, 'testOa'], ['admin']);
 $router->get('/admin/site-settings', [AdminSiteSettingsController::class, 'index'], ['admin']);

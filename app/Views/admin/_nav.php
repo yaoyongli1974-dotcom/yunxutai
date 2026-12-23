@@ -29,6 +29,7 @@ $navGroups = [
         'site-settings' => ['/admin/site-settings', '站点基础信息'],
         'space-settings' => ['/admin/space-settings', '空间容量设置'],
         'oss-settings' => ['/admin/oss-settings', '对象存储（OSS）'],
+        'payment-settings' => ['/admin/payment-settings', '支付接口设置'],
         'storage-backends' => ['/admin/storage-backends', '存储池（扩容）'],
         'auth-settings' => ['/admin/auth-settings', '注册与登录设置'],
         'wechat-settings' => ['/admin/wechat-settings', '小程序与公众号'],

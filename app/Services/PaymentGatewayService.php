@@ -42,8 +42,14 @@ final class PaymentGatewayService
         if ($provider === '') {
             $provider = (string) config('payment.driver', 'demo');
         }
-        // v3.1 U4：真实支付渠道未开通时显式拒绝，禁止静默降级为 demo 造成账目错认。
-        if ($provider !== 'demo') {
+        // 真实支付渠道未开通时显式拒绝，禁止静默降级为 demo 造成账目错认。
+        // 微信支付 v3 Native 已实现协议适配，但仅当商户配置完整时才允许创建交易。
+        if ($provider === 'demo' && (string) config('app.env', '') === 'production') {
+            throw new HttpException(403, '生产环境禁止使用演示支付');
+        }
+        if ($provider === 'wechat') {
+            WechatPayService::assertConfigured();
+        } elseif ($provider !== 'demo') {
             throw new HttpException(409, '该支付渠道尚未开通，请使用演示支付或等待正式接入');
         }
 
@@ -73,7 +79,37 @@ final class PaymentGatewayService
             'provider' => $provider,
         ], (int) $user['id']);
 
-        return Db::fetch('SELECT * FROM payment_transactions WHERE id = ? LIMIT 1', [$id]) ?? [];
+        $tx = Db::fetch('SELECT * FROM payment_transactions WHERE id = ? LIMIT 1', [$id]) ?? [];
+        if ($provider === 'wechat') {
+            try {
+                $order = WechatPayService::createNativeOrder($tx);
+                $payload = array_merge($extraPayload, [
+                    'wechat_code_url' => $order['code_url'],
+                    'wechat_prepay_id' => $order['prepay_id'],
+                ]);
+                Db::update('payment_transactions', [
+                    'payload_json' => json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                ], 'id = ?', [$id]);
+                Audit::log('payment.wechat.native_created', 'payment_transaction', $id, [
+                    'trade_no' => $tradeNo,
+                    'amount_cents' => $amountCents,
+                ], (int) $user['id']);
+                $tx = Db::fetch('SELECT * FROM payment_transactions WHERE id = ? LIMIT 1', [$id]) ?? $tx;
+            } catch (\Throwable $e) {
+                Db::update('payment_transactions', [
+                    'status' => 'failed',
+                ], "id = ? AND status = 'pending'", [$id]);
+                Audit::log('payment.wechat.create_failed', 'payment_transaction', $id, [
+                    'trade_no' => $tradeNo,
+                    'error' => $e instanceof HttpException ? $e->getMessage() : '上游异常',
+                ], (int) $user['id']);
+                if ($e instanceof HttpException) {
+                    throw $e;
+                }
+                throw new HttpException(502, '微信支付下单失败');
+            }
+        }
+        return $tx;
     }
 
     /** @return array<string,mixed>|null */
