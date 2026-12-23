@@ -5,21 +5,27 @@
 /** @var array<string,array<string,mixed>> $plans */
 /** @var list<array<string,mixed>> $transactions */
 /** @var string $paymentDriver */
+/** @var bool $commerceEnabled */
 ?>
 <div class="shell" style="padding:2.5rem 0;">
     <div class="section-heading section-heading--row" style="flex-wrap:wrap;gap:0.75rem;">
         <div>
             <p class="eyebrow">存储配额与透明账单</p>
             <h1>存储空间与支付中心</h1>
+            <?php if (!$commerceEnabled): ?>
+                <p class="small muted" style="margin:0;">当前环境未启用在线商业化支付入口；基础纪念、家族记忆与现有存储配额不受影响。</p>
+            <?php else: ?>
             <p class="small muted" style="margin:0;">明码标价、无诱导充值；当前支付驱动：<code><?= e($paymentDriver) ?></code>
                 <?php if (($paymentDriver ?? '') === 'demo'): ?>
                     <strong>（演示支付：不产生真实资金流，仅用于流程验证）</strong>
                 <?php endif; ?>
             </p>
+            <?php endif; ?>
         </div>
         <a class="button button--small button--ghost" href="<?= e(url('/account')) ?>">返回账号设置</a>
     </div>
 
+    <?php if ($commerceEnabled): ?>
     <div class="grid grid--2" style="margin-bottom:1.5rem;">
         <section class="card">
             <h2 style="margin-top:0;">我的个人纪念馆空间</h2>
@@ -70,6 +76,8 @@
         </section>
     </div>
 
+    <?php endif; ?>
+
     <?php if ($familyQuotas !== []): ?>
     <section class="card" style="margin-bottom:1.5rem;">
         <h2>我所在的家族档案库容量</h2>
@@ -85,6 +93,7 @@
     </section>
     <?php endif; ?>
 
+    <?php if ($commerceEnabled): ?>
     <section class="card">
         <h2>支付交易记录</h2>
         <?php if ($transactions === []): ?>
@@ -113,4 +122,5 @@
             </table>
         <?php endif; ?>
     </section>
+    <?php endif; ?>
 </div>

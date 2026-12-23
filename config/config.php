@@ -26,8 +26,10 @@ if ($appEnv === 'production' && $appDebug) {
     throw new RuntimeException('生产环境禁止开启 APP_DEBUG（调试模式）；请将 APP_DEBUG 设为 false 后再启动。');
 }
 // 真实支付渠道未接入：生产环境不得以 demo 驱动启动，避免把演示支付误认为真实收款/权益履约。
-if ($appEnv === 'production' && (getenv('PAYMENT_DRIVER') ?: 'demo') === 'demo') {
-    throw new RuntimeException('生产环境未接入真实支付渠道：PAYMENT_DRIVER=demo 仅用于本地/测试流程验证，禁止在生产启用。');
+// 生产若明确关闭商业化入口（COMMERCE_ENABLED=false），可不接入支付启动；此时所有付费/收银台入口显式不可用。
+$commerceEnabled = filter_var(getenv('COMMERCE_ENABLED') ?: 'true', FILTER_VALIDATE_BOOL);
+if ($appEnv === 'production' && $commerceEnabled && (getenv('PAYMENT_DRIVER') ?: 'demo') === 'demo') {
+    throw new RuntimeException('生产环境未接入真实支付渠道：PAYMENT_DRIVER=demo 仅用于本地/测试流程验证，禁止在生产启用；如需关闭商业化入口请配置 COMMERCE_ENABLED=false。');
 }
 
 /** 整数配置：缺省/非法值回退默认值，并强制上下限，避免无限执行或负数。 */
@@ -53,7 +55,7 @@ return [
         'name'        => getenv('APP_NAME') ?: '云叙台',
         // 默认与 APP_VERSION 常量/.env.example 一致；环境变量覆盖行为由 bin/release-gate.php 强校验，
         // 部署环境显式设置不同版本不会在这里被静默接受为发布版本。
-        'version'     => getenv('APP_VERSION') ?: 'v3.2.0',
+        'version'     => getenv('APP_VERSION') ?: 'v3.2.3',
         'tagline'     => '记取来时路，安放未尽言',
         'url'         => rtrim((string) (getenv('APP_URL') ?: ''), '/'),
         'env'         => $appEnv,
@@ -194,6 +196,7 @@ return [
         // 服务层对非 demo 渠道显式拒绝（409），不会静默降级，避免演示单被误认为真实收款。
         'driver' => (string) (getenv('PAYMENT_DRIVER') ?: 'demo'),
         'webhook_secret' => (string) (getenv('PAYMENT_WEBHOOK_SECRET') ?: ''),
+        'commerce_enabled' => $commerceEnabled,
     ],
     'quota' => [
         'default_user_bytes' => (int) ($envNum('QUOTA_DEFAULT_USER_BYTES', 524288000)),

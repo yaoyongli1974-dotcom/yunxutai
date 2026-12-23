@@ -241,7 +241,7 @@ $hasPhotos = $photos !== [];
                                 <td>
                                     <?php if ((string) $order['status'] === 'paid' && $order['task_id']): ?>
                                         <a href="<?= e(url($base . '/ai/jobs/' . (int) $order['task_id'])) ?>">查看 #<?= (int) $order['task_id'] ?></a>
-                                    <?php elseif ((string) $order['status'] === 'pending'): ?>
+                                    <?php elseif ((string) $order['status'] === 'pending' && (bool) config('payment.commerce_enabled', true)): ?>
                                         <form method="post" action="<?= e(url('/billing/checkout')) ?>" style="display:inline-flex;gap:0.4rem;align-items:center;">
                                             <?= csrf_field() ?>
                                             <input type="hidden" name="biz_type" value="ai_order">

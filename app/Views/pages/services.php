@@ -1,3 +1,6 @@
+<?php
+$commerceEnabled = (bool) config('payment.commerce_enabled', true);
+?>
 <article>
     <div class="shell page-head">
         <p class="eyebrow">长期纪念服务</p>
@@ -149,7 +152,7 @@
                                 <?php endif; ?>
                             </td>
                             <td>
-                                <?php if ((int) ($req['quoted_price_cents'] ?? 0) > 0 && (string) $req['status'] === 'new'): ?>
+                                <?php if ($commerceEnabled && (int) ($req['quoted_price_cents'] ?? 0) > 0 && (string) $req['status'] === 'new'): ?>
                                     <form method="post" action="<?= e(url('/billing/checkout')) ?>" style="margin-bottom:0.4rem;">
                                         <?= csrf_field() ?>
                                         <input type="hidden" name="biz_type" value="service_request">

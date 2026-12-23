@@ -21,6 +21,7 @@ final class BillingController
 {
     public function index(Request $request): Response
     {
+        self::assertCommerceAvailable();
         $user = Auth::user();
         $userId = (int) ($user['id'] ?? 0);
         $families = FamilyService::forUser($user);
@@ -37,12 +38,14 @@ final class BillingController
             'plans' => StorageQuotaService::plans(),
             'transactions' => PaymentGatewayService::forUser($userId),
             'paymentDriver' => (string) config('payment.driver', 'demo'),
+            'commerceEnabled' => (bool) config('payment.commerce_enabled', true),
             'noindex' => true,
         ]);
     }
 
     public function checkout(Request $request): Response
     {
+        self::assertCommerceAvailable();
         Csrf::verify($request);
         $user = Auth::user();
         $userId = (int) ($user['id'] ?? 0);
@@ -140,6 +143,7 @@ final class BillingController
 
     public function pay(Request $request, string $tradeNo): Response
     {
+        self::assertCommerceAvailable();
         $user = Auth::user();
         $tx = PaymentGatewayService::findByTradeNo($tradeNo);
         if ($tx === null || (int) $tx['user_id'] !== (int) ($user['id'] ?? 0)) {
@@ -155,6 +159,7 @@ final class BillingController
 
     public function confirmDemo(Request $request, string $tradeNo): Response
     {
+        self::assertCommerceAvailable();
         Csrf::verify($request);
         $user = Auth::user();
         $tx = PaymentGatewayService::findByTradeNo($tradeNo);
@@ -172,6 +177,7 @@ final class BillingController
     /** 微信支付 / 支付宝异步回调核销端点（带 HMAC 签名校验）。 */
     public function notify(Request $request, string $provider): Response
     {
+        self::assertCommerceAvailable();
         if ($provider !== 'demo' || self::isProductionLike()) {
             // v3.1 U4：仅演示支付对外开放；真实渠道未接入时不得接受任何回调（生产环境关闭）。
             return Response::json(['error' => 'unsupported_provider'], 404);
@@ -193,6 +199,13 @@ final class BillingController
         $providerTradeNo = trim((string) ($data['provider_trade_no'] ?? ''));
         $tx = PaymentGatewayService::markPaid($tradeNo, $providerTradeNo, $data);
         return Response::json(['ok' => true, 'trade_no' => $tx['trade_no'], 'status' => $tx['status']]);
+    }
+
+    private static function assertCommerceAvailable(): void
+    {
+        if (!(bool) config('payment.commerce_enabled', true)) {
+            throw new HttpException(503, '当前环境未启用在线商业化支付入口；基础纪念与家族记忆功能永久免费且不受影响。');
+        }
     }
 
     private static function isProductionLike(): bool

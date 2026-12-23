@@ -30,6 +30,9 @@ final class PaymentGatewayService
         ?int $memorialId = null,
         array $extraPayload = []
     ): array {
+        if (!(bool) config('payment.commerce_enabled', true)) {
+            throw new HttpException(503, '当前环境未启用在线商业化支付入口');
+        }
         if (!in_array($bizType, ['ai_order', 'storage_plan', 'service_request'], true)) {
             throw new HttpException(422, '不支持的支付业务类型');
         }
