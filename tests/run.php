@@ -4450,6 +4450,9 @@ require __DIR__ . '/integration/v323_commerce_disabled_test.php';
 echo "\n[v3.2.4 微信支付 v3 Native 与回调验签]\n";
 require __DIR__ . '/integration/v324_wechat_pay_test.php';
 
+echo "\n[v3.2.5 对象存储媒体 CSP 白名单]\n";
+require __DIR__ . '/integration/v325_csp_media_test.php';
+
 echo "\n========== 结果 ==========\n";
 echo "通过：{$passed}，失败：{$failed}\n";
 if ($failed > 0) {
