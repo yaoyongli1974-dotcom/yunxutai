@@ -1,4 +1,4 @@
-# 云叙台 YunXuTai v3.1.0
+# 云叙台 YunXuTai v3.2.6（候选）
 
 [![CI](https://github.com/yaoyongli1974-dotcom/yunxutai/actions/workflows/ci.yml/badge.svg)](https://github.com/yaoyongli1974-dotcom/yunxutai/actions/workflows/ci.yml)
 
@@ -17,6 +17,7 @@
 - **后台运营**：家族/档案/展馆/配额的检索与处置（暂停、删除申请审批、下线），审核队列覆盖留言/文章/媒体/祭奠/记忆征集。
 - **小程序编辑对等**：档案编辑/恢复、家族事件新增/编辑/归档、纪念日订阅授权，复用 Web 端 Service 与 Policy。
 - **机构能力预留**：仅平台管理员管理，显式家族归属，不构成完整多租户。
+- **支付与权益履约**：微信支付 v3 Native 协议适配、回调验签与 AES-256-GCM 解密、后台支付接口设置；支付交易与业务订单一致性校验、履约状态分离、幂等与异常恢复入口；默认演示支付，真实商户联调与生产收款授权尚未完成，生产默认 fail-closed。
 
 ## 技术架构
 PHP 8.4+ 原生模块化、MySQL 8.4 / MariaDB 11、PDO、服务端渲染、原生 JavaScript；
@@ -73,13 +74,13 @@ php bin/ai-workflow-worker.php --limit=5 --max-runtime=300 --once
 常驻部署参考 `deploy/ai-workflow-worker.service`（systemd）。旧版 `bin/ai-worker.php` 仅处理现有 AiJob，不执行 2.0 工作流。
 
 ## 版本与许可
-当前版本：v3.1.0（人物主数据统一与运维加固）。`app/bootstrap.php` 的 `APP_VERSION`、`.env.example` 与版本号一致。生产环境需同步 `.env` 的 `APP_VERSION` 并通过 `release-gate` 版本一致性检查后正式放行。
+当前版本：v3.2.6（候选，支付业务一致性、订单履约安全与回调完整性专项）。`app/bootstrap.php` 的 `APP_VERSION`、`.env.example`、`config/config.php` 默认版本与文档一致；本版本尚未创建正式 Tag/Release，未经负责人批准不得发布或部署。生产环境需同步 `.env` 的 `APP_VERSION` 并通过 `release-gate` 版本一致性检查后正式放行。
 
 **状态与限制**：详见 `docs/CURRENT_STATE.md`（架构、十域成熟度、已知限制）。
 **版本历史**：详见 `CHANGELOG.md` 与 GitHub Releases。
 
-v3.1.0：人物主数据统一（`persons` 主表 + `person_directory` 兼容视图）、全文检索、定时任务编排（`deploy/systemd`、`docs/OPERATIONS.md`）、支付收敛（仅演示支付）。
-**真实在线支付（A9）仍未接入**；对象存储仅本地 S3 协议仿真，未取得真实云验证。
+v3.2.6（候选）：支付交易与业务订单一致性校验、支付/履约状态分离、AI Job 与存储套餐并发幂等、微信回调金额/币种/商户号校验、API 地址生产白名单、履约异常恢复与审计；后台新增支付交易履约查询与受控重试。v3.2.4 完成微信支付 v3 Native 协议适配与后台支付设置；v3.2.5 放宽启用对象存储时的媒体 CSP 白名单；v3.1.0 为人物主数据统一与运维加固。
+**真实在线支付尚未与真实微信商户完成联调，生产商业化收款未获授权且默认关闭**；GitHub Release 不等于生产部署，代码测试通过不等于真实支付联调通过，Fake COS 测试不等于真实 COS 验收通过。对象存储真实云验收仍为独立未完成任务。
 
 本仓库为专有/内部代码，仅公开审阅，详见 `LICENSE`；安全披露见 `SECURITY.md`。
 根目录 `需求.md` 为早期产品设计草稿，商业化设想不代表已实现功能。

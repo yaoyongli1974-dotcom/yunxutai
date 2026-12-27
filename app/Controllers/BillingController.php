@@ -60,11 +60,15 @@ final class BillingController
             if ($order === null || (int) $order['user_id'] !== $userId || (string) $order['status'] !== 'pending') {
                 throw new HttpException(404, '待支付 AI 订单不存在');
             }
+            $amountCents = (int) $order['price_cents'];
+            if ($amountCents <= 0) {
+                throw new HttpException(422, 'AI 订单金额不合法，请联系管理员核价后重试');
+            }
             $tx = PaymentGatewayService::createTransaction(
                 $user,
                 'ai_order',
                 $orderId,
-                max(100, (int) $order['price_cents']),
+                $amountCents,
                 $provider,
                 null,
                 (int) $order['memorial_id']
@@ -178,11 +182,27 @@ final class BillingController
         if ($tx === null || (int) $tx['user_id'] !== (int) ($user['id'] ?? 0)) {
             throw new HttpException(404, '交易单不存在');
         }
+        if ((string) $tx['provider'] !== 'demo') {
+            throw new HttpException(403, '仅演示支付交易允许使用模拟支付确认');
+        }
         if ((string) config('payment.driver', 'demo') !== 'demo' || self::isProductionLike()) {
             throw new HttpException(403, '生产环境禁止使用模拟支付确认');
         }
-        PaymentGatewayService::markPaid($tradeNo, 'DEMO-' . bin2hex(random_bytes(4)), ['source' => 'demo_checkout']);
-        Flash::success('模拟支付已完成，相应权益与存储配额已即时生效。');
+        $paid = PaymentGatewayService::markPaid(
+            $tradeNo,
+            'DEMO-' . bin2hex(random_bytes(4)),
+            ['source' => 'demo_checkout'],
+            'demo',
+            (int) $tx['amount_cents'],
+            (string) $tx['currency']
+        );
+        $fulfillmentStatus = (string) ($paid['fulfillment_status'] ?? PaymentGatewayService::FULFILLMENT_FULFILLED);
+        if ($fulfillmentStatus === PaymentGatewayService::FULFILLMENT_RECOVERY_REQUIRED
+            || $fulfillmentStatus === PaymentGatewayService::FULFILLMENT_FAILED) {
+            Flash::error('支付已完成，但权益履约暂未完成，系统已登记待人工核验恢复，请勿重复支付。');
+        } else {
+            Flash::success('模拟支付已完成，相应权益与存储配额已即时生效。');
+        }
         return Response::redirect('/billing');
     }
 
@@ -212,7 +232,7 @@ final class BillingController
             return Response::json(['error' => 'missing_trade_no'], 422);
         }
         $providerTradeNo = trim((string) ($data['provider_trade_no'] ?? ''));
-        $tx = PaymentGatewayService::markPaid($tradeNo, $providerTradeNo, $data);
+        $tx = PaymentGatewayService::markPaid($tradeNo, $providerTradeNo, $data, 'demo');
         return Response::json(['ok' => true, 'trade_no' => $tx['trade_no'], 'status' => $tx['status']]);
     }
 
@@ -228,12 +248,19 @@ final class BillingController
             ];
             $transaction = WechatPayService::verifyAndDecryptNotify($headers, $rawBody);
             if ((string) ($transaction['trade_state'] ?? '') !== 'SUCCESS') {
+                \App\Core\Audit::log('payment.wechat.notify_ignored', 'payment_transaction', null, [
+                    'trade_state' => mb_substr((string) ($transaction['trade_state'] ?? 'unknown'), 0, 32),
+                    'out_trade_no' => mb_substr(trim((string) ($transaction['out_trade_no'] ?? '')), 0, 64),
+                ]);
                 return Response::json(['code' => 'SUCCESS', 'message' => '已忽略非成功状态'], 200);
             }
             $tradeNo = trim((string) ($transaction['out_trade_no'] ?? ''));
             $providerTradeNo = trim((string) ($transaction['transaction_id'] ?? ''));
             if ($tradeNo === '') {
                 throw new HttpException(400, '微信支付回调缺少商户订单号');
+            }
+            if ($providerTradeNo === '') {
+                throw new HttpException(400, '微信支付回调缺少微信交易号');
             }
             $tx = PaymentGatewayService::findByTradeNo($tradeNo);
             if ($tx === null) {
@@ -242,15 +269,27 @@ final class BillingController
             if ((string) $tx['provider'] !== 'wechat') {
                 throw new HttpException(400, '交易单支付渠道不匹配');
             }
-            $paidTotal = (int) ($transaction['amount']['total'] ?? 0);
-            if ($paidTotal !== (int) $tx['amount_cents']) {
-                throw new HttpException(400, '微信支付回调金额与交易单不一致');
+            $paidTotalRaw = $transaction['amount']['total'] ?? null;
+            if (!is_int($paidTotalRaw) || $paidTotalRaw <= 0) {
+                throw new HttpException(400, '微信支付回调金额不合法');
             }
-            PaymentGatewayService::markPaid($tradeNo, $providerTradeNo, [
+            $currency = strtoupper(trim((string) ($transaction['amount']['currency'] ?? '')));
+            if ($currency === '') {
+                throw new HttpException(400, '微信支付回调缺少币种');
+            }
+            // 金额与币种先做结构校验，随后在 markPaid 的事务锁内与交易单权威比对；
+            // 任何不一致都会拒绝确认 PAID，并把失败原因记录在该交易履约状态上。
+            $paid = PaymentGatewayService::markPaid($tradeNo, $providerTradeNo, [
                 'source' => 'wechat_notify',
                 'notification_id' => (string) ($transaction['transaction_id'] ?? ''),
                 'trade_state' => 'SUCCESS',
-            ]);
+            ], 'wechat', $paidTotalRaw, $currency);
+            if ((string) ($paid['status'] ?? '') !== 'paid') {
+                throw new HttpException(500, '支付交易确认状态异常');
+            }
+            if ((string) ($paid['fulfillment_status'] ?? '') === PaymentGatewayService::FULFILLMENT_RECOVERY_REQUIRED) {
+                return Response::json(['code' => 'SUCCESS', 'message' => '已收款，履约待人工恢复'], 200);
+            }
             return Response::json(['code' => 'SUCCESS', 'message' => '成功'], 200);
         } catch (HttpException $e) {
             return Response::json(['code' => 'FAIL', 'message' => $e->getMessage()], $e->getStatusCode());
