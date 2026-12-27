@@ -234,7 +234,7 @@ Stage 0 只读审查交付见：`docs/development/v3.2.6/00-payment-baseline-aud
 | 项 | 结果 |
 |---|---|
 | 分支 | `fix/v326-payment-integrity` |
-| 最终提交 SHA | `PENDING_FINAL_SHA`（PR #25 创建后本报告更新提交） |
+| 最终提交 SHA | 代码与测试提交 `0d11039aea3117aae8711c013f8c3858e8ede1dd`；文档/报告更新提交 `26ba81838c3e29904c017f626ca6cf7c7dc049fa`；PR 最新 HEAD 以 GitHub PR #25 页面为准 |
 | PR 编号 | #25 |
 | PR 地址 | https://github.com/yaoyongli1974-dotcom/yunxutai/pull/25 |
 | CI 状态 | 首个 PR CI Run 已触发（SHA `0d11039aea3117aae8711c013f8c3858e8ede1dd`）：https://github.com/yaoyongli1974-dotcom/yunxutai/actions/runs/52051643672 — 创建本报告更新时状态为 `queued`；本报告更新提交会触发新的 CI Run，最终以 PR Checks 实际结果为准 |
