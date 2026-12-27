@@ -1,11 +1,11 @@
 # 云叙台 v3.2.6 支付业务一致性、订单履约安全、支付回调完整性与产品文档基线同步 — 最终报告
 
-**任务编号：** YXT-V3.2.6-PAYMENT-INTEGRITY-01  
-**基线分支：** main  
-**基线提交：** `cbf4426bfd91fdc04c4597d4d5b95a28725b2c2a`  
-**基线版本：** v3.2.5  
-**目标版本：** v3.2.6（候选版本，未经负责人批准不得正式发布）  
-**工作分支：** `fix/v326-payment-integrity`  
+**任务编号：** YXT-V3.2.6-PAYMENT-INTEGRITY-01
+**基线分支：** main
+**基线提交：** `cbf4426bfd91fdc04c4597d4d5b95a28725b2c2a`
+**基线版本：** v3.2.5
+**目标版本：** v3.2.6（候选版本，未经负责人批准不得正式发布）
+**工作分支：** `fix/v326-payment-integrity`
 **最终结论：** **CONDITIONAL_PASS** — 代码、迁移、本地完整测试、静态分析与安全检查通过；真实微信商户联调、MariaDB/PHP 8.5 CI 矩阵与腾讯云 COS 真实环境验收等外部证据尚未具备，不能描述为真实商户联调通过或生产收款已获准。
 
 ---
@@ -55,7 +55,7 @@ Stage 0 只读审查交付见：`docs/development/v3.2.6/00-payment-baseline-aud
 ### B.2 状态机（改造后）
 
 **支付状态（`payment_transactions.status`，沿用现有 ENUM）：**
-`pending → paid`；`pending → failed`（微信下单失败/关闭）；`paid → refunded`（既有保留）；`pending → closed`。  
+`pending → paid`；`pending → failed`（微信下单失败/关闭）；`paid → refunded`（既有保留）；`pending → closed`。
 **不把支付成功等同于履约成功。**
 
 **履约状态（新增 `payment_transactions.fulfillment_status`）：**
@@ -144,8 +144,8 @@ Stage 0 只读审查交付见：`docs/development/v3.2.6/00-payment-baseline-aud
 
 ## D. 数据库变更
 
-**新增迁移：** `database/migrations/20261227_001_v326_payment_fulfillment.php`  
-**迁移名称：** `payment_fulfillment_state`  
+**新增迁移：** `database/migrations/20261227_001_v326_payment_fulfillment.php`
+**迁移名称：** `payment_fulfillment_state`
 **目标表：** `payment_transactions`（未删除历史交易、未修改历史金额/币种/用户/支付状态）
 
 **新增字段：**
@@ -223,8 +223,8 @@ Stage 0 只读审查交付见：`docs/development/v3.2.6/00-payment-baseline-aud
 - **P2：** 当前仅支持人民币 CNY，其他币种显式拒绝；未实现真实退款与自动资金补偿；履约异常仅支持管理员核验后受控重试；历史已支付旧交易迁移标记 `LEGACY_UNVERIFIED`，需要人工逐笔核验（不自动重放以免重复发放权益）。
 - **P3：** 未执行真实微信商户端到端回归、真实证书自动轮换演练、MariaDB/PHP8.5 本地矩阵（由 CI 补证据）；腾讯云 COS Phase 2.2 真实环境验收仍是独立未完成任务（Fake COS 测试不等同真实 COS 验收）。
 
-**真实商户联调状态：** 未执行（本环境无真实商户凭据，任务书禁止真实支付交易）。  
-**生产收款授权状态：** 未获授权（本轮未启用生产商业化开关，未修改生产配置/数据）。  
+**真实商户联调状态：** 未执行（本环境无真实商户凭据，任务书禁止真实支付交易）。
+**生产收款授权状态：** 未获授权（本轮未启用生产商业化开关，未修改生产配置/数据）。
 **发布/部署状态：** 未发布正式版本，未部署生产。
 
 ---
