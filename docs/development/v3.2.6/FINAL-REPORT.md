@@ -188,6 +188,8 @@ Stage 0 只读审查交付见：`docs/development/v3.2.6/00-payment-baseline-aud
   - 后台恢复：普通用户 403、管理员查询、无 CSRF 419、带 CSRF 重试成功、审计记录
 - 测试隔离：不访问真实微信支付网络；使用测试 RSA 密钥、测试平台公钥、测试 AES-256-GCM 数据；使用隔离测试数据库与临时 MySQL 触发器故障注入并在 `finally`/shutdown 清理。
 
+**GitHub Actions CI 矩阵（验证提交 `b75ecd55df97d5ee3c5c94a37c536b05229018fc`，Run https://github.com/yaoyongli1974-dotcom/yunxutai/actions/runs/52051700503）：** 全部 success — `tests (8.4, mysql:8.4)`、`tests (8.5, mysql:8.4)`、`tests (8.4, mariadb:11)`、`tests (8.5, mariadb:11)`、`load-matrix (8.4, mysql:8.4)`、`load-matrix (8.5, mariadb:11)`、`release_gate`。
+
 ### E.2 静态分析与安全检查
 
 | 检查 | 命令 | 结果 |
@@ -198,7 +200,7 @@ Stage 0 只读审查交付见：`docs/development/v3.2.6/00-payment-baseline-aud
 | diff 检查 | `git diff --check` | **通过，EXIT=0** |
 | 迁移幂等 | `bin/test.sh` 内两次迁移执行 | 通过，第二次跳过已应用迁移 |
 | 数据库矩阵 | 本地 MySQL | **通过**；MariaDB 11 / PHP 8.5 CI 矩阵尚未在本地执行（等待 PR CI） |
-| CI | GitHub Actions | 首个 PR Run：https://github.com/yaoyongli1974-dotcom/yunxutai/actions/runs/52051643672（SHA `0d11039...`，PR 创建时 queued/pending）；详见 H 节与 PR Checks |
+| CI | GitHub Actions | **成功**：Run 52051700503（SHA `b75ecd55df97d5ee3c5c94a37c536b05229018fc`）全部 4 个测试矩阵（PHP 8.4/8.5 × MySQL 8.4/MariaDB 11）、2 个 load-matrix 与 release_gate 均 success；详见 H 节。真实 COS provider 测试仍为 NOT_RUN（未配置 COS secrets）。 |
 
 ---
 
@@ -234,10 +236,10 @@ Stage 0 只读审查交付见：`docs/development/v3.2.6/00-payment-baseline-aud
 | 项 | 结果 |
 |---|---|
 | 分支 | `fix/v326-payment-integrity` |
-| 最终提交 SHA | 代码与测试提交 `0d11039aea3117aae8711c013f8c3858e8ede1dd`；文档/报告更新提交 `26ba81838c3e29904c017f626ca6cf7c7dc049fa`；PR 最新 HEAD 以 GitHub PR #25 页面为准 |
+| 最终提交 SHA | 代码/测试/文档验证提交 `b75ecd55df97d5ee3c5c94a37c536b05229018fc`（CI 全绿）；本报告追加 CI 结果后的文档更新提交与 PR 最新 HEAD 以 GitHub PR #25 页面为准 |
 | PR 编号 | #25 |
 | PR 地址 | https://github.com/yaoyongli1974-dotcom/yunxutai/pull/25 |
-| CI 状态 | 首个 PR CI Run 已触发（SHA `0d11039aea3117aae8711c013f8c3858e8ede1dd`）：https://github.com/yaoyongli1974-dotcom/yunxutai/actions/runs/52051643672 — 创建本报告更新时状态为 `queued`；本报告更新提交会触发新的 CI Run，最终以 PR Checks 实际结果为准 |
+| CI 状态 | **成功**（验证提交 `b75ecd55df97d5ee3c5c94a37c536b05229018fc`）：Run https://github.com/yaoyongli1974-dotcom/yunxutai/actions/runs/52051700503 — 4 个 tests 矩阵（PHP 8.4/8.5 × MySQL 8.4/MariaDB 11）全部 success；2 个 load-matrix success；release_gate success。历史 Run：① https://github.com/yaoyongli1974-dotcom/yunxutai/actions/runs/52051643672（SHA `0d11039...`，failure：并发推送文档提交导致 gitleaks 扫描范围 `05d8b12^..b75ecd` 在旧 checkout 中缺少新提交，属 CI 并发/浅层时序问题，非代码或密钥泄露；已被后续 Run 取代）；② https://github.com/yaoyongli1974-dotcom/yunxutai/actions/runs/52051681198（SHA `26ba818...`，报告更新时 queued，仅文档提交）。本报告 CI 证据更新提交仅改文档，其触发的最终文档 CI Run 状态以 PR #25 Checks 为准。 |
 | 是否合并 | 否（仅创建 PR，等待负责人审查） |
 | 是否创建 v3.2.6 Tag/Release | 否 |
 | 是否部署生产 | 否 |
