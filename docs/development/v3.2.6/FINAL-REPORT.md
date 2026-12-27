@@ -198,7 +198,7 @@ Stage 0 只读审查交付见：`docs/development/v3.2.6/00-payment-baseline-aud
 | diff 检查 | `git diff --check` | **通过，EXIT=0** |
 | 迁移幂等 | `bin/test.sh` 内两次迁移执行 | 通过，第二次跳过已应用迁移 |
 | 数据库矩阵 | 本地 MySQL | **通过**；MariaDB 11 / PHP 8.5 CI 矩阵尚未在本地执行（等待 PR CI） |
-| CI | GitHub Actions | 见 H 节（PR 创建后记录真实 Run URL 与状态） |
+| CI | GitHub Actions | 首个 PR Run：https://github.com/yaoyongli1974-dotcom/yunxutai/actions/runs/52051643672（SHA `0d11039...`，PR 创建时 queued/pending）；详见 H 节与 PR Checks |
 
 ---
 
@@ -234,12 +234,12 @@ Stage 0 只读审查交付见：`docs/development/v3.2.6/00-payment-baseline-aud
 | 项 | 结果 |
 |---|---|
 | 分支 | `fix/v326-payment-integrity` |
-| 最终提交 SHA | 待首次提交后更新 |
-| PR 编号 | 待创建后更新 |
-| PR 地址 | 待创建后更新 |
-| CI 状态 | 待 PR 创建后记录真实 Run URL 与结果 |
+| 最终提交 SHA | `PENDING_FINAL_SHA`（PR #25 创建后本报告更新提交） |
+| PR 编号 | #25 |
+| PR 地址 | https://github.com/yaoyongli1974-dotcom/yunxutai/pull/25 |
+| CI 状态 | 首个 PR CI Run 已触发（SHA `0d11039aea3117aae8711c013f8c3858e8ede1dd`）：https://github.com/yaoyongli1974-dotcom/yunxutai/actions/runs/52051643672 — 创建本报告更新时状态为 `queued`；本报告更新提交会触发新的 CI Run，最终以 PR Checks 实际结果为准 |
 | 是否合并 | 否（仅创建 PR，等待负责人审查） |
 | 是否创建 v3.2.6 Tag/Release | 否 |
 | 是否部署生产 | 否 |
 
-本报告将在创建 PR 后补充真实 PR 编号、地址、最终提交 SHA 与 CI 运行证据；不会将“本地测试通过”描述为“真实商户联调通过”，也不会将“创建 PR”描述为“已合并/已发布/已部署”。
+PR #25 已创建（OPEN，未合并）；本报告随 PR 更新补充 PR 编号、地址与 CI 运行地址。不会将“本地测试通过”描述为“真实商户联调通过”，也不会将“创建 PR”描述为“已合并/已发布/已部署”。
