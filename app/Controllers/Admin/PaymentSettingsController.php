@@ -94,10 +94,9 @@ final class PaymentSettingsController
                 $errors['wechat_notify_url'] = '回调地址必须以 http(s) 开头。';
             }
         }
-        if (filter_var($wechat['api_base'], FILTER_VALIDATE_URL) === false || preg_match('#^https?://#i', $wechat['api_base']) !== 1) {
-            $errors['wechat_api_base'] = '微信支付 API 地址必须是合法 http(s) URL。';
-        } elseif ((string) config('app.env', '') === 'production' && !str_starts_with($wechat['api_base'], 'https://')) {
-            $errors['wechat_api_base'] = '生产环境微信支付 API 地址必须使用 HTTPS。';
+        $apiBaseProblem = WechatPayService::apiBaseProblem($wechat['api_base']);
+        if ($apiBaseProblem !== null) {
+            $errors['wechat_api_base'] = '微信支付 API 地址不合法：' . $apiBaseProblem;
         }
         $timeoutOk = preg_match('/^\d+$/', $wechat['timeout_seconds']) === 1 && (int) $wechat['timeout_seconds'] >= 3 && (int) $wechat['timeout_seconds'] <= 60;
         if (!$timeoutOk) {
@@ -128,6 +127,9 @@ final class PaymentSettingsController
             }
             if ($wechat['merchant_serial'] === '') {
                 $errors['wechat_merchant_serial'] = '开启商业化且使用微信支付时必须填写商户证书序列号。';
+            }
+            if ($wechat['platform_serial'] === '') {
+                $errors['wechat_platform_serial'] = '开启商业化且使用微信支付时必须填写平台证书序列号，用于校验回调签名头。';
             }
             if ($effectiveKey === '') {
                 $errors['wechat_api_v3_key'] = '开启商业化且使用微信支付时必须填写 APIv3 密钥。';

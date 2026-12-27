@@ -47,6 +47,26 @@ final class StorageQuotaService
     }
 
     /**
+     * 计算已存储配额行在当前时刻的有效上限，与 getQuota 展示口径保持一致。
+     * 付费套餐跟随当前套餐配置；已过期套餐回退基础免费额度；免费行以已存额度为准。
+     *
+     * @param array<string,mixed> $row
+     */
+    private static function effectiveQuotaBytes(array $row, string $ownerType): int
+    {
+        $defaultQuota = self::defaultQuotaBytes($ownerType);
+        $planSlug = (string) ($row['plan_slug'] ?? 'free');
+        $storedBytes = (int) ($row['quota_bytes'] ?? $defaultQuota);
+        if (!empty($row['expires_at']) && strtotime((string) $row['expires_at']) < time()) {
+            return $defaultQuota;
+        }
+        if ($planSlug === 'free') {
+            return $storedBytes > 0 ? $storedBytes : $defaultQuota;
+        }
+        return self::planQuotaBytes($ownerType, $planSlug, $storedBytes);
+    }
+
+    /**
      * 读取或初始化个人/家族配额，并同步当前真实已用字节数。
      *
      * @return array{owner_type:string,owner_id:int,plan_slug:string,plan_name:string,quota_bytes:int,used_bytes:int,percent:int,expires_at:?string}
@@ -79,16 +99,12 @@ final class StorageQuotaService
         }
 
         $planSlug = (string) ($row['plan_slug'] ?? 'free');
-        $storedBytes = (int) ($row['quota_bytes'] ?? $defaultQuota);
-        // 免费基础额度以配额行为准（后台保存时会同步刷新历史行）；付费套餐跟随当前套餐配置。
-        $quotaBytes = $planSlug === 'free'
-            ? ($storedBytes > 0 ? $storedBytes : $defaultQuota)
-            : self::planQuotaBytes($ownerType, $planSlug, $storedBytes);
         // 若付费套餐已过期，回退默认免费额度
-        if (!empty($row['expires_at']) && strtotime((string) $row['expires_at']) < time()) {
+        $expired = !empty($row['expires_at']) && strtotime((string) $row['expires_at']) < time();
+        if ($expired) {
             $planSlug = 'free';
-            $quotaBytes = $defaultQuota;
         }
+        $quotaBytes = self::effectiveQuotaBytes($row ?? [], $ownerType);
 
         $plans = self::plans();
         $planName = (string) ($plans[$planSlug]['name'] ?? '基础纪念空间');
@@ -218,10 +234,7 @@ final class StorageQuotaService
                            AND (expires_at IS NULL OR expires_at > NOW()) FOR UPDATE",
                         [$ownerType, $ownerId]
                     ) ?? 0);
-                    $limitNow = max(1, (int) $quota['quota_bytes']);
-                    if (!empty($quota['expires_at']) && strtotime((string) $quota['expires_at']) < time()) {
-                        $limitNow = self::defaultQuotaBytes($ownerType);
-                    }
+                    $limitNow = self::effectiveQuotaBytes($quota, $ownerType);
                     if ($usedNow + $heldNow > $limitNow) {
                         throw new HttpException(413, sprintf(
                             '存储空间不足（已用 %s + 处理中 %s / 上限 %s），请清理旧文件或扩容。',
@@ -243,11 +256,7 @@ final class StorageQuotaService
                    AND (expires_at IS NULL OR expires_at > NOW()) FOR UPDATE",
                 [$ownerType, $ownerId]
             ) ?? 0);
-            $quotaBytes = max(1, (int) $quota['quota_bytes']);
-            // 已过期套餐回退到免费基础额度（与 getQuota 的展示口径一致）。
-            if (!empty($quota['expires_at']) && strtotime((string) $quota['expires_at']) < time()) {
-                $quotaBytes = self::defaultQuotaBytes($ownerType);
-            }
+            $quotaBytes = max(1, self::effectiveQuotaBytes($quota, $ownerType));
             if ($used + $held + $bytes > $quotaBytes) {
                 throw new HttpException(413, sprintf(
                     '存储空间不足（已用 %s + 处理中 %s / 上限 %s），请清理旧文件或扩容。',

@@ -5,6 +5,50 @@
 
 ---
 
+## v3.2.6 — 支付业务一致性、订单履约安全与回调完整性（候选）
+
+状态：Implemented + Verified（本地隔离测试环境完整集成测试通过 620、失败 0；phpstan 0 错误；secret scan 未发现疑似凭据）。
+本版本为**候选版本**：尚未创建正式 Tag/Release，未合并、未发布、未部署生产；真实微信商户联调与生产商业化收款授权仍未完成。
+
+### Added
+- 数据库迁移 `20261227_001_v326_payment_fulfillment.php`：为 `payment_transactions` 增加履约状态（`not_required/pending/processing/fulfilled/failed/recovery_required`）、错误码/错误原因、尝试次数、完成时间与查询索引；历史已支付但无履约证据的旧交易回填为 `recovery_required` + `LEGACY_UNVERIFIED`，不自动重放。
+- 支付履约异常分类 `PaymentIntegrityException` 与履约运行失败包装 `PaymentFulfillmentFailure`。
+- 后台「支付交易履约」查询页与受控重试入口（仅平台管理员，CSRF 校验，保留审计）；普通用户无权访问。
+- v3.2.6 支付交易一致性、AI 订单履约、存储套餐幂等、微信回调安全及后台恢复测试（覆盖 PAY/AI/QUOTA/WX 矩阵与并发子进程）。
+
+### Changed
+- `PaymentGatewayService::markPaid()` 重构为「锁定交易 → 校验渠道/金额/币种/渠道交易号 → 锁定并核验业务订单 → 事务内履约 → 更新交易已支付与履约状态 → 审计」；支付成功与业务履约分离为独立状态。
+- `markPaid()` 支持回调侧传入期望渠道/金额/币种，在事务锁内与数据库权威记录比对；已支付重复回调严格幂等，冲突渠道交易号拒绝。
+- 新增 `PaymentGatewayService::retryFulfillment()`：仅对已支付但未履约交易执行幂等受控重试，绝不修改原始金额、币种、用户、渠道或支付状态。
+- `StorageQuotaService` 统一有效额度计算（`getQuota()` / `reserve()` 对免费、付费、过期回退使用一致口径）。
+- `BillingController`：AI 订单下单金额严格使用订单快照 `price_cents`（移除 `max(100, ...)`）；演示确认与微信回调改用锁内权威校验；履约待恢复时给出明确提示而非误报开通成功。
+- `WechatPayService`：新增 `platform_serial` 必填配置校验；`createNativeOrder()` / `assertConfigured()` 统一校验 API 基地址；回调解密要求算法为 `AEAD_AES_256_GCM` 且 nonce/配置完整。
+- `PaymentSettingsController` 同步 API 地址规则与 `platform_serial` 必填校验。
+
+### Fixed
+- 修复业务订单不存在、用户不一致、金额/币种不一致、订单取消/状态非法、AI 服务缺失或停用、`input_json` 损坏时交易仍被标记 PAID 却未履约的静默一致性问题。
+- 修复履约运行失败时可能部分更新或无法追踪的问题：事务回滚后交易保留付款事实并标记 `recovery_required` + `FULFILLMENT_FAILED`，等待管理员受控重试。
+- 修复同一支付回调并发/重复到达时重复创建 AI Job、重复顺延存储套餐有效期的问题（数据库行锁 + 条件更新 + 唯一/幂等约束 + 并发测试）。
+- 修复微信回调金额仅比较 `total`、未严格校验币种/商户号/渠道交易号/非成功交易状态的问题。
+- 修复付费套餐到期后 `getQuota()` 与 `reserve()` 额度口径可能不一致的问题。
+- 修复 AI 订单支付金额被最低 100 分抬高、与订单快照不一致的风险。
+
+### Security
+- 微信支付 API 基地址生产环境只允许官方 `https://api.mch.weixin.qq.com`（443、无额外路径）；拒绝非 HTTPS、URL 用户信息段、查询串/片段、第三方主机与非 443 端口；非生产 HTTP 仅允许本地回环 Mock。
+- 回调验签严格要求平台证书序列号匹配且 `platform_serial` 配置存在；拒绝非 `AEAD_AES_256_GCM` 算法、非法 nonce 与解密失败报文。
+- 非法回调不修改交易状态、不触发履约；数据库失败返回可重试错误，不返回虚假成功；敏感密钥仍加密存储且不页面回显、不写入日志。
+- 后台恢复入口仅管理员可用，强制 CSRF 校验并写审计；不提供自动资金退款/自动补偿。
+
+### Known Limitations
+- 微信支付仅完成协议适配与本地离线/模拟测试，**尚未与真实微信支付商户、真实证书轮换及真实回调网络环境联调**，不构成生产收款能力或商业化收款授权。
+- 支付币种当前仅支持人民币 `CNY`；其他币种显式拒绝。
+- 未实现自动退款与自动资金补偿；履约异常仅支持管理员核验后受控重试，历史旧交易需人工核对。
+- 生产商业化默认关闭；本轮未启用生产支付开关、未修改生产价格/权益、未操作生产数据库。
+- 腾讯云 COS Phase 2.2 真实环境验收仍为独立未完成任务，本轮 Fake COS 测试不等于真实 COS 验收。
+- GitHub Release 不等于生产部署；CI/本地测试通过不等于真实商户联调通过。
+
+---
+
 ## v3.1.0 — 人物主数据统一与运维加固
 
 状态：Implemented + Verified（本地集成测试通过 563、失败 0；phpstan 0 错误；已打 tag `v3.1.0`）。

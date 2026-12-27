@@ -29,7 +29,7 @@ final class WechatPayService
     {
         $cfg = self::config();
         $missing = [];
-        foreach (['appid', 'mchid', 'api_v3_key', 'merchant_serial', 'notify_url'] as $key) {
+        foreach (['appid', 'mchid', 'api_v3_key', 'merchant_serial', 'platform_serial', 'notify_url'] as $key) {
             if (trim((string) ($cfg[$key] ?? '')) === '') {
                 $missing[] = $key;
             }
@@ -65,6 +65,61 @@ final class WechatPayService
         if ($missing !== []) {
             throw new HttpException(503, '微信支付尚未配置完整，请联系管理员完成商户参数配置');
         }
+        $problem = self::apiBaseProblem((string) (self::config()['api_base'] ?? ''));
+        if ($problem !== null) {
+            throw new HttpException(503, '微信支付 API 地址配置不安全：' . $problem);
+        }
+    }
+
+    /**
+     * 校验微信支付 API 基地址。
+     *
+     * 生产环境只允许官方 HTTPS 主机；任意环境都拒绝 URL 用户信息段、非 http(s) 协议、非法端口与查询串；
+     * 非生产环境仅允许对本地回环地址使用 HTTP，便于受控 Mock 注入。
+     */
+    public static function apiBaseProblem(string $apiBase, ?string $env = null): ?string
+    {
+        $apiBase = trim($apiBase);
+        if ($apiBase === '') {
+            $apiBase = 'https://api.mch.weixin.qq.com';
+        }
+        $env ??= (string) config('app.env', '');
+        $parts = parse_url($apiBase);
+        if (!is_array($parts) || empty($parts['scheme']) || empty($parts['host'])) {
+            return '必须是合法的 http(s) URL。';
+        }
+        if (isset($parts['user']) || isset($parts['pass'])) {
+            return '禁止包含 URL 用户信息段（userinfo）。';
+        }
+        if (isset($parts['query']) || isset($parts['fragment'])) {
+            return '禁止包含查询串或片段。';
+        }
+        $scheme = strtolower((string) $parts['scheme']);
+        if (!in_array($scheme, ['https', 'http'], true)) {
+            return '仅支持 HTTPS（本地受控 Mock 可使用 HTTP 回环地址）。';
+        }
+        $host = strtolower((string) $parts['host']);
+        $isLoopback = in_array($host, ['127.0.0.1', 'localhost', '::1', '[::1]'], true);
+        if ($env === 'production') {
+            if ($scheme !== 'https') {
+                return '生产环境微信支付 API 地址必须使用 HTTPS。';
+            }
+            if ($host !== 'api.mch.weixin.qq.com') {
+                return '生产环境微信支付 API 地址只允许 api.mch.weixin.qq.com。';
+            }
+            if (isset($parts['port']) && (int) $parts['port'] !== 443) {
+                return '生产环境微信支付 API 地址只允许默认 443 端口。';
+            }
+            $path = (string) ($parts['path'] ?? '');
+            if ($path !== '' && $path !== '/') {
+                return '生产环境微信支付 API 地址不得包含额外路径。';
+            }
+            return null;
+        }
+        if ($scheme === 'http' && !$isLoopback) {
+            return '非生产环境仅允许对本机回环 Mock 地址使用 HTTP。';
+        }
+        return null;
     }
 
     /**
@@ -108,7 +163,7 @@ final class WechatPayService
             throw new HttpException(500, '微信支付请求序列化失败');
         }
         $authorization = self::buildAuthorization('POST', $path, $body, $cfg);
-        $base = rtrim((string) ($cfg['api_base'] ?? 'https://api.mch.weixin.qq.com'), '/');
+        $base = rtrim(self::assertApiBaseAllowed($cfg), '/');
         $timeout = max(self::API_TIMEOUT_MIN, min(self::API_TIMEOUT_MAX, (int) ($cfg['timeout_seconds'] ?? 15)));
         $ch = curl_init($base . $path);
         if ($ch === false) {
@@ -205,6 +260,26 @@ final class WechatPayService
      * @param array<string,mixed> $headers
      * @return array<string,mixed>
      */
+    /** @param array<string,mixed> $cfg */
+    public static function assertApiBaseAllowed(array $cfg): string
+    {
+        $base = trim((string) ($cfg['api_base'] ?? ''));
+        if ($base === '') {
+            $base = 'https://api.mch.weixin.qq.com';
+        }
+        $problem = self::apiBaseProblem($base);
+        if ($problem !== null) {
+            throw new HttpException(503, '微信支付 API 地址配置不安全：' . $problem);
+        }
+        return $base;
+    }
+
+    /**
+     * 验证微信支付回调签名并解密 resource，返回解密后的交易对象。
+     *
+     * @param array<string,mixed> $headers
+     * @return array<string,mixed>
+     */
     public static function verifyAndDecryptNotify(array $headers, string $rawBody, ?array $cfg = null): array
     {
         $cfg ??= self::config();
@@ -223,7 +298,10 @@ final class WechatPayService
             throw new HttpException(400, '微信支付回调时间戳超出允许范围');
         }
         $expectedSerial = trim((string) ($cfg['platform_serial'] ?? ''));
-        if ($expectedSerial !== '' && strcasecmp($expectedSerial, $serial) !== 0) {
+        if ($expectedSerial === '') {
+            throw new HttpException(503, '微信支付平台证书序列号未配置，拒绝回调');
+        }
+        if ($serial === '' || strcasecmp($expectedSerial, $serial) !== 0) {
             throw new HttpException(401, '微信支付平台证书序列号不匹配');
         }
         $publicKey = self::loadPlatformPublicKey($cfg);
@@ -243,6 +321,13 @@ final class WechatPayService
         if (!is_array($resource)) {
             throw new HttpException(400, '微信支付回调缺少 resource');
         }
+        if ((string) ($resource['algorithm'] ?? '') !== 'AEAD_AES_256_GCM') {
+            throw new HttpException(400, '微信支付回调解密算法不受支持');
+        }
+        $nonceStr = (string) ($resource['nonce'] ?? '');
+        if ($nonceStr === '' || strlen($nonceStr) > 16) {
+            throw new HttpException(400, '微信支付回调 nonce 不合法');
+        }
         $apiV3Key = (string) ($cfg['api_v3_key'] ?? '');
         if (strlen($apiV3Key) !== 32) {
             throw new HttpException(503, '微信支付 APIv3 密钥配置不合法');
@@ -258,7 +343,7 @@ final class WechatPayService
             'aes-256-gcm',
             $apiV3Key,
             OPENSSL_RAW_DATA,
-            (string) ($resource['nonce'] ?? ''),
+            $nonceStr,
             $tag,
             (string) ($resource['associated_data'] ?? '')
         );
@@ -269,12 +354,18 @@ final class WechatPayService
         if (!is_array($transaction)) {
             throw new HttpException(400, '微信支付回调交易内容不合法');
         }
-        $cfgMchid = (string) ($cfg['mchid'] ?? '');
-        $cfgAppid = (string) ($cfg['appid'] ?? '');
-        if ($cfgMchid !== '' && (string) ($transaction['mchid'] ?? '') !== $cfgMchid) {
+        $cfgMchid = trim((string) ($cfg['mchid'] ?? ''));
+        $cfgAppid = trim((string) ($cfg['appid'] ?? ''));
+        if ($cfgMchid === '') {
+            throw new HttpException(503, '微信支付商户号未配置，拒绝回调');
+        }
+        if ((string) ($transaction['mchid'] ?? '') !== $cfgMchid) {
             throw new HttpException(400, '微信支付回调商户号不匹配');
         }
-        if ($cfgAppid !== '' && (string) ($transaction['appid'] ?? '') !== $cfgAppid) {
+        if ($cfgAppid === '') {
+            throw new HttpException(503, '微信支付 AppID 未配置，拒绝回调');
+        }
+        if ((string) ($transaction['appid'] ?? '') !== $cfgAppid) {
             throw new HttpException(400, '微信支付回调 AppID 不匹配');
         }
         /** @var array<string,mixed> $transaction */
